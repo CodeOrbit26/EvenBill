@@ -62,8 +62,14 @@ class Settings(BaseSettings):
         validation_alias="DATABASE_URL"
     )
 
-    # Redis Cache & Message Broker
+    # Redis Cache, Voice Session Metadata, Quotas & Rate Limiting
     REDIS_URL: str = Field(default="redis://localhost:6379/0", validation_alias="REDIS_URL")
+    REDIS_REQUIRED: bool = Field(default=False, validation_alias="REDIS_REQUIRED")
+    REDIS_KEY_PREFIX: str = Field(default="evenbill", validation_alias="REDIS_KEY_PREFIX")
+    REDIS_MAX_CONNECTIONS: int = Field(default=8, validation_alias="REDIS_MAX_CONNECTIONS")
+    REDIS_CONNECT_TIMEOUT_SECONDS: float = Field(default=2.0, validation_alias="REDIS_CONNECT_TIMEOUT_SECONDS")
+    REDIS_SOCKET_TIMEOUT_SECONDS: float = Field(default=2.0, validation_alias="REDIS_SOCKET_TIMEOUT_SECONDS")
+    RATE_LIMIT_FAIL_CLOSED: bool = Field(default=False, validation_alias="RATE_LIMIT_FAIL_CLOSED")
 
     # S3 Object Storage (Receipts & Exports)
     STORAGE_PROVIDER: str = "MINIO"  # MINIO, S3, LOCAL
@@ -97,6 +103,36 @@ class Settings(BaseSettings):
     PRO_PRICE_MONTHLY_USD: Decimal = Decimal("4.99")
     PRO_PRICE_ANNUAL_USD: Decimal = Decimal("39.99")
 
+    # EvenBill Voice (Phase 1 — Temporary Realtime Audio, No Financial Actions)
+    OPENAI_API_KEY: Optional[str] = Field(default=None, validation_alias="OPENAI_API_KEY")
+    OPENAI_REALTIME_CLIENT_SECRETS_URL: str = Field(
+        default="https://api.openai.com/v1/realtime/client_secrets",
+        validation_alias="OPENAI_REALTIME_CLIENT_SECRETS_URL",
+    )
+    OPENAI_REALTIME_CALLS_URL: str = Field(
+        default="https://api.openai.com/v1/realtime/calls",
+        validation_alias="OPENAI_REALTIME_CALLS_URL",
+    )
+    OPENAI_REALTIME_MODEL: str = Field(
+        default="gpt-realtime",
+        validation_alias="OPENAI_REALTIME_MODEL",
+    )
+    OPENAI_REALTIME_TRANSCRIPTION_MODEL: str = Field(
+        default="gpt-4o-mini-transcribe",
+        validation_alias="OPENAI_REALTIME_TRANSCRIPTION_MODEL",
+    )
+    OPENAI_REALTIME_VOICE: str = Field(
+        default="marin",
+        validation_alias="OPENAI_REALTIME_VOICE",
+    )
+    VOICE_ASSISTANT_ENABLED: bool = Field(default=True, validation_alias="VOICE_ASSISTANT_ENABLED")
+    VOICE_SESSION_TTL_SECONDS: int = Field(default=180, validation_alias="VOICE_SESSION_TTL_SECONDS")
+    VOICE_FREE_DAILY_SESSION_LIMIT: int = Field(default=5, validation_alias="VOICE_FREE_DAILY_SESSION_LIMIT")
+    VOICE_PRO_DAILY_SESSION_LIMIT: int = Field(default=50, validation_alias="VOICE_PRO_DAILY_SESSION_LIMIT")
+    VOICE_RATE_LIMIT_MAX_REQUESTS: int = Field(default=10, validation_alias="VOICE_RATE_LIMIT_MAX_REQUESTS")
+    VOICE_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=60, validation_alias="VOICE_RATE_LIMIT_WINDOW_SECONDS")
+    VOICE_REQUIRE_SHARED_REDIS: bool = Field(default=True, validation_alias="VOICE_REQUIRE_SHARED_REDIS")
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -106,11 +142,28 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_configuration(self) -> "Settings":
+        # Normalize Valkey/Redis scheme aliases across Render / Upstash / standard Redis URLs
+        if self.REDIS_URL:
+            cleaned_redis = self.REDIS_URL.strip().strip('"\'')
+            if cleaned_redis.startswith("valkeys://"):
+                cleaned_redis = "rediss://" + cleaned_redis[len("valkeys://"):]
+            elif cleaned_redis.startswith("valkey://"):
+                cleaned_redis = "redis://" + cleaned_redis[len("valkey://"):]
+            self.REDIS_URL = cleaned_redis
+
         env = self.ENVIRONMENT.lower()
         if env in ("production", "staging"):
             # Strip accidental surrounding quotes or whitespace
             if self.DATABASE_URL:
                 self.DATABASE_URL = self.DATABASE_URL.strip().strip('"\'')
+
+            # 6. Strict fail-fast when REDIS_REQUIRED is explicitly enabled without non-local REDIS_URL
+            if self.REDIS_REQUIRED:
+                lower_redis = (self.REDIS_URL or "").lower()
+                if not lower_redis or "localhost" in lower_redis or "127.0.0.1" in lower_redis or "::1" in lower_redis:
+                    raise ValueError(
+                        "REDIS_REQUIRED=true in production/staging requires a non-local REDIS_URL."
+                    )
 
             # 1. DATABASE_URL must not silently fall back to SQLite in production/staging
             if not self.DATABASE_URL or "sqlite" in self.DATABASE_URL.lower():

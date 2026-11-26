@@ -31,4 +31,9 @@ class ApiConstants {
   static const String searchExpenses = '/expenses/search';
   static const String bankStatus = '/bank/status';
   static const String bankSync = '/bank/sync-transactions';
+
+  // EvenBill Voice (Phase 1)
+  static const String voiceSessions = '/voice/sessions';
+  static String voiceSessionStatus(String sessionId) => '/voice/sessions/$sessionId';
+  static String voiceSessionEnd(String sessionId) => '/voice/sessions/$sessionId/end';
 }

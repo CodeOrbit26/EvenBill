@@ -1,78 +1,96 @@
 """
 EvenBill Rate Limiting Infrastructure
-Implements sliding-window rate limiting for authentication, invitations,
-expensive search queries, and receipt uploads.
-Returns HTTP 429 Too Many Requests with Retry-After header upon violation.
+Implements Redis-backed atomic sliding-window rate limiting shared across workers,
+with explicit dev-only non-production fallback handled inside SharedStore.
+Returns HTTP 429 Too Many Requests with Retry-After header upon violation,
+or HTTP 503 when shared Redis store is required (production/staging/strict) and unavailable.
 """
 
-import time
-from typing import Dict, List, Optional
-from collections import defaultdict
+import hashlib
+from typing import Optional
 from fastapi import Request, HTTPException, status
 from app.core.config import settings
+from app.core.redis_store import RedisSharedStore, SharedStoreUnavailableError, shared_store
 
 
 class SlidingWindowRateLimiter:
-    def __init__(self):
-        # Maps key -> list of float timestamps
-        self._history: Dict[str, List[float]] = defaultdict(list)
+    def __init__(self, store: Optional[RedisSharedStore] = None):
+        self._store = store or shared_store
 
-    def is_allowed(self, key: str, max_requests: int, window_seconds: int) -> tuple[bool, int]:
-        """
-        Evaluates whether a request with `key` is allowed within the sliding window.
-        Returns (is_allowed, retry_after_seconds).
-        """
-        now = time.time()
-        window_start = now - window_seconds
-
-        # Prune outdated timestamps
-        timestamps = [ts for ts in self._history[key] if ts > window_start]
-        self._history[key] = timestamps
-
-        if len(timestamps) >= max_requests:
-            # Calculate oldest timestamp in current window
-            oldest = timestamps[0]
-            retry_after = int(max(1, window_seconds - (now - oldest)))
-            return False, retry_after
-
-        # Record this request
-        self._history[key].append(now)
-        return True, 0
+    async def is_allowed_async(
+        self,
+        key: str,
+        max_requests: int,
+        window_seconds: int,
+        scope: str = "global",
+        strict: bool = False,
+        strict_in_production: bool = False,
+    ) -> tuple[bool, int]:
+        """Evaluates shared sliding-window rate limit atomically."""
+        effective_strict = (
+            strict
+            or bool(getattr(settings, "RATE_LIMIT_FAIL_CLOSED", False))
+            or (strict_in_production and self._store.is_production_like())
+        )
+        try:
+            return await self._store.check_rate_limit(
+                scope=scope,
+                identifier=key,
+                max_requests=max_requests,
+                window_seconds=window_seconds,
+                strict=effective_strict,
+            )
+        except SharedStoreUnavailableError:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Rate limiting service temporarily unavailable. Please retry shortly.",
+            )
 
     def reset(self):
-        """Resets all tracking (useful for unit testing)."""
-        self._history.clear()
+        """Resets development/test-only rate-limit windows cleanly without wiping session/quota state."""
+        self._store.reset_rate_limits_dev_state()
 
 
-# Global limiter instance
+# Global shared limiter instance
 limiter = SlidingWindowRateLimiter()
 
 
-def rate_limit(max_requests: int, window_seconds: int, scope: str = "global"):
+def rate_limit(
+    max_requests: int,
+    window_seconds: int,
+    scope: str = "global",
+    key_by: str = "auto",
+    strict: bool = False,
+    strict_in_production: bool = False,
+):
     """
-    FastAPI dependency for endpoint-level rate limiting.
-    Uses Client IP for unauthenticated callers, or User-ID if authenticated.
+    FastAPI dependency for shared cross-worker rate limiting.
+    Uses verified IP or SHA-256 hashed Bearer credential.
     """
     async def dependency(request: Request):
         if not getattr(settings, "RATE_LIMIT_ENABLED", True):
             return
 
-        # Derive client identifier
         auth_header = request.headers.get("authorization", "")
         client_ip = request.client.host if request.client else "unknown"
-        
-        # Build rate limit bucket key
-        key = f"{scope}:{client_ip}"
-        if auth_header.startswith("Bearer "):
-            # Key by token substring to rate limit per user session
-            key = f"{scope}:{auth_header[-16:]}"
 
-        allowed, retry_after = limiter.is_allowed(key, max_requests, window_seconds)
+        identifier = client_ip
+        if key_by != "ip" and auth_header.startswith("Bearer "):
+            identifier = hashlib.sha256(auth_header.encode("utf-8")).hexdigest()[:16]
+
+        allowed, retry_after = await limiter.is_allowed_async(
+            key=identifier,
+            max_requests=max_requests,
+            window_seconds=window_seconds,
+            scope=scope,
+            strict=strict,
+            strict_in_production=strict_in_production,
+        )
         if not allowed:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail=f"Rate limit exceeded. Maximum {max_requests} requests per {window_seconds} seconds permitted for {scope}.",
-                headers={"Retry-After": str(retry_after)}
+                headers={"Retry-After": str(retry_after)},
             )
 
     return dependency

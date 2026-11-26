@@ -16,6 +16,7 @@ import '../screens/expenses/add_edit_expense_screen.dart';
 import '../screens/settlements/record_settlement_screen.dart';
 import '../screens/analytics/spending_insights_screen.dart';
 import '../screens/subscription/pro_paywall_screen.dart';
+import '../features/voice/evenbill_voice_screen.dart';
 import 'route_names.dart';
 
 /// Global provider for GoRouter instance with Riverpod bindings and Auth Guarding
@@ -183,6 +184,11 @@ GoRouter createAppRouter({
         path: AppRoutes.proPaywall,
         builder: (context, state) =>
             ProPaywallScreen(onBack: () => context.pop()),
+      ),
+      GoRoute(
+        path: AppRoutes.voice,
+        builder: (context, state) =>
+            EvenBillVoiceScreen(onBack: () => context.pop()),
       ),
     ],
   );

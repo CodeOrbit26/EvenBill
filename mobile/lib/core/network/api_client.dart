@@ -242,9 +242,19 @@ class ApiClient {
         final data = res.data as Map<String, dynamic>;
         String? message;
         if (data.containsKey('detail') && data['detail'] != null) {
-          message = data['detail'].toString();
+          final rawDetail = data['detail'];
+          if (rawDetail is Map<String, dynamic> && rawDetail['detail'] != null) {
+            message = rawDetail['detail'].toString();
+          } else {
+            message = rawDetail.toString();
+          }
         } else if (data.containsKey('error') && data['error'] != null) {
-          message = data['error'].toString();
+          final rawError = data['error'];
+          if (rawError is Map<String, dynamic> && rawError['detail'] != null) {
+            message = rawError['detail'].toString();
+          } else {
+            message = rawError.toString();
+          }
         }
 
         if (message != null) {

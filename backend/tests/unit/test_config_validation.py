@@ -82,3 +82,41 @@ def test_production_valid_configuration_and_url_normalization():
     assert settings.ENVIRONMENT == "production"
     assert "*" not in settings.CORS_ORIGINS
 
+
+def test_redis_valkey_url_normalization_and_required_guard():
+    norm = Settings(
+        ENVIRONMENT="production",
+        DATABASE_URL="postgresql+asyncpg://evenbill_user:pass@host:5432/evenbill_prod",
+        SECRET_KEY="a" * 64,
+        CORS_ORIGINS=["https://evenbill.app"],
+        STORAGE_PROVIDER="LOCAL",
+        EMAIL_PROVIDER="MOCK",
+        REDIS_URL="valkey://red-render-id:6379",
+        REDIS_REQUIRED=True,
+    )
+    assert norm.REDIS_URL == "redis://red-render-id:6379"
+
+    norm_tls = Settings(
+        ENVIRONMENT="production",
+        DATABASE_URL="postgresql+asyncpg://evenbill_user:pass@host:5432/evenbill_prod",
+        SECRET_KEY="a" * 64,
+        CORS_ORIGINS=["https://evenbill.app"],
+        STORAGE_PROVIDER="LOCAL",
+        EMAIL_PROVIDER="MOCK",
+        REDIS_URL="valkeys://default:tok@upstash.io:6379",
+        REDIS_REQUIRED=True,
+    )
+    assert norm_tls.REDIS_URL == "rediss://default:tok@upstash.io:6379"
+
+    with pytest.raises(ValueError, match="REDIS_REQUIRED=true"):
+        Settings(
+            ENVIRONMENT="production",
+            DATABASE_URL="postgresql+asyncpg://evenbill_user:pass@host:5432/evenbill_prod",
+            SECRET_KEY="a" * 64,
+            CORS_ORIGINS=["https://evenbill.app"],
+            STORAGE_PROVIDER="LOCAL",
+            EMAIL_PROVIDER="MOCK",
+            REDIS_URL="redis://localhost:6379/0",
+            REDIS_REQUIRED=True,
+        )
+

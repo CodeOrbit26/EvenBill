@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError, DBAPIError
 from app.core.config import settings
 from app.core.security_headers import SecurityHeadersMiddleware
 from app.core.logging import CorrelationIdMiddleware, logger, redact_sensitive_data
+from app.core.redis_store import shared_store
 from app.db.session import engine, Base
 import app.models  # Ensure all ORM models are registered with Base.metadata
 from app.api.v1.router import api_router
@@ -26,6 +27,7 @@ async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     yield
+    await shared_store.close()
     await engine.dispose()
 
 

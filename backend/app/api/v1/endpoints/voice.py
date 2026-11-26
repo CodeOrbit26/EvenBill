@@ -1,0 +1,150 @@
+"""
+EvenBill Voice Endpoints (Phase 1)
+Handles short-lived Realtime session initialization, temporary session status inspection,
+and explicit session termination. Zero financial mutations or audio storage.
+"""
+
+from typing import Any, Dict, Optional
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_user
+from app.core.config import settings
+from app.core.rate_limit import rate_limit
+from app.db.session import get_db
+from app.models.user import User
+from app.schemas.common import APIResponse, validate_uuid_str
+from app.services.voice_service import VoiceLanguage, voice_session_service
+
+router = APIRouter(prefix="/voice", tags=["EvenBill Voice (Phase 1)"])
+
+
+class VoiceSessionCreateRequest(BaseModel):
+    """Strict allowlist payload: rejects untrusted model, prompt instructions, or tool overrides."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    preferred_language: VoiceLanguage = Field(
+        default="auto",
+        description="Preferred conversation language: auto, en, hi, or hinglish",
+    )
+    client_platform: Optional[str] = Field(
+        default=None,
+        max_length=24,
+        description="Optional client OS label (android, ios)",
+    )
+
+
+class VoiceSessionEndRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    call_id: Optional[str] = Field(
+        default=None,
+        max_length=128,
+        description="Optional WebRTC call ID returned by OpenAI Location header for server-side hangup",
+    )
+
+
+@router.post(
+    "/sessions",
+    response_model=APIResponse[Dict[str, Any]],
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[
+        Depends(
+            rate_limit(
+                max_requests=max(1, settings.VOICE_RATE_LIMIT_MAX_REQUESTS),
+                window_seconds=max(1, settings.VOICE_RATE_LIMIT_WINDOW_SECONDS),
+                scope="voice_sessions_ip",
+                key_by="ip",
+                strict_in_production=True,
+            )
+        )
+    ],
+)
+async def create_voice_session(
+    payload: VoiceSessionCreateRequest = VoiceSessionCreateRequest(),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Create a short-lived WebRTC voice session credential using server-controlled
+    Hindi, English, and Hinglish instructions. Does not accept arbitrary models,
+    prompts, or tools from callers.
+    """
+    session_data = await voice_session_service.create_realtime_session(
+        db=db,
+        user=current_user,
+        preferred_language=payload.preferred_language,
+    )
+    return APIResponse(data=session_data)
+
+
+@router.get(
+    "/sessions/{session_id}",
+    response_model=APIResponse[Dict[str, Any]],
+)
+async def get_voice_session_status(
+    session_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    """Inspect temporary voice session status and expiration without re-issuing credentials."""
+    try:
+        normalized_id = validate_uuid_str(session_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid voice session identifier.",
+        )
+    status_data = await voice_session_service.get_session_status(normalized_id, str(current_user.id))
+    return APIResponse(data=status_data)
+
+
+@router.post(
+    "/sessions/{session_id}/end",
+    response_model=APIResponse[Dict[str, Any]],
+)
+async def end_voice_session(
+    session_id: str,
+    payload: VoiceSessionEndRequest = VoiceSessionEndRequest(),
+    current_user: User = Depends(get_current_user),
+):
+    """Terminate an active voice session and expire temporary session metadata immediately."""
+    try:
+        normalized_id = validate_uuid_str(session_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid voice session identifier.",
+        )
+    result = await voice_session_service.terminate_session(
+        session_id=normalized_id,
+        user_id=str(current_user.id),
+        call_id=payload.call_id,
+    )
+    return APIResponse(data=result)
+
+
+@router.delete(
+    "/sessions/{session_id}",
+    response_model=APIResponse[Dict[str, Any]],
+)
+async def delete_voice_session(
+    session_id: str,
+    call_id: Optional[str] = None,
+    current_user: User = Depends(get_current_user),
+):
+    """Terminate and purge temporary voice session metadata via DELETE semantics."""
+    try:
+        normalized_id = validate_uuid_str(session_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid voice session identifier.",
+        )
+    result = await voice_session_service.terminate_session(
+        session_id=normalized_id,
+        user_id=str(current_user.id),
+        call_id=call_id,
+    )
+    return APIResponse(data=result)

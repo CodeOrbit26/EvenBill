@@ -20,6 +20,7 @@ import '../subscription/pro_paywall_screen.dart';
 import '../analytics/spending_insights_screen.dart';
 import '../expenses/search_expenses_sheet.dart';
 import '../payments/scan_and_pay_screen.dart';
+import '../../features/voice/evenbill_voice_screen.dart';
 
 class AppNavigationShell extends StatefulWidget {
   final ThemeMode currentThemeMode;
@@ -50,6 +51,7 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
   bool _isOpenInsights = false;
   bool _isOpenSearch = false;
   bool _isOpenActivity = false;
+  bool _isOpenVoice = false;
   bool _isScanningAndPaying = false;
   late String _activeCurrency;
   late GroupLoadStatus _groupLoadStatus;
@@ -165,6 +167,10 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     // Sub-screen routing
     if (_isOpenActivity) {
       return ActivityScreen(onBack: () => setState(() => _isOpenActivity = false));
+    }
+
+    if (_isOpenVoice) {
+      return EvenBillVoiceScreen(onBack: () => setState(() => _isOpenVoice = false));
     }
 
     if (_isOpenPaywall) {
@@ -300,6 +306,11 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
           ? AppBar(
               title: const EvenBillLogo(size: 28, showWordmark: true),
               actions: [
+                IconButton(
+                  icon: const Icon(Icons.graphic_eq_rounded),
+                  tooltip: 'EvenBill Voice',
+                  onPressed: () => setState(() => _isOpenVoice = true),
+                ),
                 IconButton(
                   icon: const Icon(Icons.search_rounded),
                   tooltip: 'Search Expenses',

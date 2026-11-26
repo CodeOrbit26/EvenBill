@@ -18,7 +18,10 @@ from starlette.responses import Response
 # Patterns for sensitive financial and PII redaction
 REDACTION_PATTERNS = [
     # Passwords and secrets
-    (re.compile(r'(["\']?(?:password|secret|token|api_key|access_token|refresh_token)["\']?\s*[:=]\s*["\'])([^"\']+)(["\'])', re.IGNORECASE), r'\1[REDACTED]\3'),
+    (re.compile(r'(["\']?(?:password|secret|token|api_key|access_token|refresh_token|client_secret|sdp)["\']?\s*[:=]\s*["\'])([^"\']+)(["\'])', re.IGNORECASE), r'\1[REDACTED]\3'),
+    # OpenAI permanent and ephemeral keys
+    (re.compile(r'\bsk-[A-Za-z0-9_-]{12,}\b'), '[REDACTED_OPENAI_KEY]'),
+    (re.compile(r'\bek_[A-Za-z0-9_-]{12,}\b'), '[REDACTED_EPHEMERAL_KEY]'),
     # Credit Card numbers (13-19 digits, possibly hyphen/space separated)
     (re.compile(r'\b(?:\d[ -]*?){13,19}\b'), '[CARD_REDACTED]'),
     # Authorization header Bearer tokens
@@ -46,7 +49,7 @@ class StructuredJsonFormatter(logging.Formatter):
             "message": redact_sensitive_data(record.getMessage())
         }
         if record.exc_info:
-            log_obj["exception"] = self.formatException(record.exc_info)
+            log_obj["exception"] = redact_sensitive_data(self.formatException(record.exc_info))
         return json.dumps(log_obj)
 
 

@@ -18,5 +18,6 @@ class AppRoutes {
   static const String recordSettlement = '/settlements/record';
   static const String spendingInsights = '/analytics/spending';
   static const String proPaywall = '/subscription/pro';
+  static const String voice = '/voice';
 }
 

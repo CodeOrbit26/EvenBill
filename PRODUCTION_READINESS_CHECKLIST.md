@@ -107,3 +107,28 @@ If 5xx error rate exceeds 0.1% or latency p99 exceeds 500ms post-deployment:
    ```bash
    ./scripts/restore_db.sh /var/backups/evenbill/evenbill_pre_release_snapshot.sql.gz
    ```
+
+---
+
+## 6. Render Multi-Worker Configuration & Redis Setup (EvenBill Voice Phase 1)
+
+`backend/Dockerfile` runs Uvicorn with `--workers 4`. Voice session metadata, rolling 24-hour quotas, and rate limits share state across workers via **Redis / Render Key Value** (`backend/app/core/redis_store.py`). In `ENVIRONMENT=production` or `staging`, Voice endpoints **fail closed (`HTTP 503`)** when Redis is missing, set to `localhost`, or unreachable (never silently falling back to process-local memory).
+
+### Cost & Alternatives
+- **Render Key Value Free (\$0/mo):** 25 MB RAM, max 50 concurrent connections, non-persistent on restart. Fits Phase 1 metadata (~250 bytes/session) with `REDIS_MAX_CONNECTIONS=8` per worker (`4 × 8 = 32` max connections < 50).
+- **Render Key Value Starter (\$10/mo):** 256 MB RAM with disk persistence across restarts if durable 24h quota counters across Redis restarts are needed.
+- **No-Redis Alternatives:** Running `--workers 1` (\$0 extra, lower API concurrency) or adding a PostgreSQL ephemeral table (\$0 extra, higher DB write churn vs Redis native TTLs).
+
+### Required Render Environment Variables
+| Variable | Recommended Value / Source | Purpose |
+| :--- | :--- | :--- |
+| `ENVIRONMENT` | `production` | Activates production fail-closed checks |
+| `REDIS_URL` | Render Key Value **Internal URL** (`redis://red-...:6379` or `rediss://...`, same region) | Shared store across all 4 workers (`valkey://` auto-normalized) |
+| `REDIS_MAX_CONNECTIONS` | `8` | Bounds pool to `32` max connections across 4 workers (fits Free 50-conn limit) |
+| `REDIS_KEY_PREFIX` | `evenbill` | Namespace isolation |
+| `VOICE_ASSISTANT_ENABLED` | `true` (or `false` kill-switch) | Feature toggle for Voice endpoints |
+| `VOICE_REQUIRE_SHARED_REDIS` | `true` | Forces `HTTP 503` if Redis is down/local in production |
+| `OPENAI_API_KEY` | Secret key in Render Env | Server-only Realtime ephemeral key minting (`POST /client_secrets`) |
+| `OPENAI_REALTIME_MODEL` | `gpt-realtime` | Realtime model locked server-side |
+| `OPENAI_REALTIME_TRANSCRIPTION_MODEL` | `gpt-4o-mini-transcribe` | Server-side speech transcription model |
+| `OPENAI_REALTIME_VOICE` | `marin` | Assistant output voice |
