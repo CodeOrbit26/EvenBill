@@ -23,6 +23,7 @@ import uuid
 
 from fastapi import HTTPException
 import httpx
+from httpx import AsyncClient
 import pytest
 import redis.asyncio as aioredis
 from redis.exceptions import ConnectionError as RedisConnectionError, TimeoutError as RedisTimeoutError
@@ -59,6 +60,11 @@ class _AtomicSharedMockRedis:
         if z_exp is not None and now >= z_exp:
             self._zset_expiries.pop(key, None)
             self._zsets.pop(key, None)
+
+    async def ping(self) -> bool:
+        if self.fail_with:
+            raise self.fail_with
+        return True
 
     async def get(self, key: str) -> Optional[str]:
         if self.fail_with:
@@ -560,3 +566,32 @@ async def test_live_redis_multiworker_lua_atomic_operations(
         if keys:
             await live_client.delete(*keys)
         await live_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_health_redis_probe_connected_and_fail_closed(client: AsyncClient):
+    """
+    Verifies /health and /health/redis report safe Redis status without leaking credentials
+    and fail closed with HTTP 503 in production when Redis is unconfigured or unreachable.
+    """
+    fake_redis = _AtomicSharedMockRedis()
+    try:
+        shared_store.set_test_client(fake_redis, require_shared=True)
+        resp_ok = await client.get("/health/redis")
+        assert resp_ok.status_code == 200
+        assert resp_ok.json()["redis"] == "connected"
+
+        root_health = await client.get("/health")
+        assert root_health.status_code == 200
+        assert root_health.json()["redis"] == "connected"
+
+        class _BrokenPingRedis:
+            async def ping(self):
+                raise ConnectionError("Redis unreachable")
+
+        shared_store.set_test_client(_BrokenPingRedis(), require_shared=True)
+        resp_fail = await client.get("/health/redis")
+        assert resp_fail.status_code == 503
+        assert resp_fail.json()["redis"] == "unavailable"
+    finally:
+        shared_store.set_test_client(None, require_shared=None)

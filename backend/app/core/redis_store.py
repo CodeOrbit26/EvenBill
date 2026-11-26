@@ -397,6 +397,26 @@ class RedisSharedStore:
             self._pool_client = None
             self._pool_url = None
 
+    async def ping_status(self) -> str:
+        """
+        Safely probes shared Redis connectivity without exposing connection strings or credentials.
+        Returns one of: 'connected', 'dev_in_memory', 'unconfigured', 'unavailable'.
+        """
+        if self._should_use_dev_store_by_default():
+            return "dev_in_memory"
+        if self._injected_client is None and self.is_production_like():
+            url = self._effective_redis_url()
+            if is_local_or_empty_redis_url(url):
+                return "unconfigured"
+        try:
+            client = self._get_redis_client()
+            pong = await client.ping()
+            return "connected" if pong else "unavailable"
+        except SharedStoreUnavailableError:
+            return "unconfigured" if self.is_production_like() else "dev_in_memory"
+        except (RedisError, OSError, TimeoutError, Exception):
+            return "unavailable" if self.is_production_like() else "dev_in_memory"
+
     async def check_rate_limit(
         self,
         scope: str,
