@@ -10,6 +10,7 @@ import '../repositories/friend_repository.dart';
 import '../repositories/activity_repository.dart';
 import '../repositories/subscription_repository.dart';
 import '../repositories/pro_repository.dart';
+import '../repositories/notification_repository.dart';
 
 class Injection {
   static TokenStorage? _tokenStorage;
@@ -24,6 +25,7 @@ class Injection {
   static ActivityRepository? _activityRepository;
   static SubscriptionRepository? _subscriptionRepository;
   static ProRepository? _proRepository;
+  static NotificationRepository? _notificationRepository;
 
   static TokenStorage get tokenStorage => _tokenStorage ??= TokenStorage();
   static ApiClient get apiClient => _apiClient ??= ApiClient(customTokenStorage: tokenStorage);
@@ -55,6 +57,9 @@ class Injection {
   static ProRepository get proRepository =>
       _proRepository ??= ProRepository(apiClient: apiClient);
 
+  static NotificationRepository get notificationRepository =>
+      _notificationRepository ??= NotificationRepository(apiClient: apiClient);
+
   /// Allows tests to swap in custom or mock implementations
   static void setMockRepositories({
     AuthRepository? auth,
@@ -65,6 +70,7 @@ class Injection {
     ActivityRepository? activity,
     SubscriptionRepository? subscription,
     ProRepository? pro,
+    NotificationRepository? notification,
     TokenStorage? tokens,
     ApiClient? client,
   }) {
@@ -76,6 +82,7 @@ class Injection {
     if (activity != null) _activityRepository = activity;
     if (subscription != null) _subscriptionRepository = subscription;
     if (pro != null) _proRepository = pro;
+    if (notification != null) _notificationRepository = notification;
     if (tokens != null) _tokenStorage = tokens;
     if (client != null) _apiClient = client;
     _currencyPreference = CurrencyPreference(tokenStorage: tokenStorage);
@@ -98,5 +105,6 @@ class Injection {
     _activityRepository = null;
     _subscriptionRepository = null;
     _proRepository = null;
+    _notificationRepository = null;
   }
 }

@@ -9,6 +9,7 @@ import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/widgets/feedback/loading_skeleton.dart';
 import '../../core/widgets/inputs/currency_picker_sheet.dart';
 import '../../core/di/injection.dart';
+import '../../core/models/notification_model.dart';
 import '../../core/models/user_model.dart';
 import '../../core/models/entitlement_model.dart';
 import '../../core/utils/identity_utils.dart';
@@ -47,24 +48,36 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   String? _refreshError;
   bool _mfaEnabled = false;
   bool _pushNotifications = true;
+  bool _groupInviteNotifications = true;
   bool _emailDigests = true;
+  bool _pushConfigured = false;
 
   @override
   void initState() {
     super.initState();
     final cachedProfile = Injection.dataCache.cachedProfile;
     final cachedEnt = Injection.dataCache.cachedEntitlement;
+    final cachedPrefs = Injection.dataCache.cachedNotificationPreferences;
     if (cachedProfile != null && !isPlaceholderUserId(cachedProfile.id)) {
       _user = cachedProfile;
       _entitlement = cachedEnt;
       _isLoading = false;
+    }
+    if (cachedPrefs != null) {
+      _pushNotifications = cachedPrefs.pushEnabled;
+      _groupInviteNotifications = cachedPrefs.groupInvitations;
+      _emailDigests = cachedPrefs.weeklyDigest;
+      _pushConfigured = cachedPrefs.pushConfigured;
     }
     _loadProfile(forceRefresh: true);
   }
 
   Future<void> _loadProfile({bool forceRefresh = true}) async {
     final hasCached = _user != null && !isPlaceholderUserId(_user!.id);
-    if (!forceRefresh && hasCached && Injection.dataCache.isProfileFresh()) {
+    if (!forceRefresh &&
+        hasCached &&
+        Injection.dataCache.isProfileFresh() &&
+        Injection.dataCache.isNotificationPreferencesFresh()) {
       return;
     }
 
@@ -93,17 +106,35 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
               .then<EntitlementModel?>((value) => value)
               .catchError((_) => null),
         ),
+        Injection.dataCache.deduplicate(
+          'profile:notification_prefs',
+          () => Injection.notificationRepository
+              .getPreferences()
+              .timeout(timeout)
+              .then<NotificationPreferenceModel?>((value) => value)
+              .catchError((_) => null),
+        ),
       ]);
 
       final user = results[0] as UserModel;
       final ent = results[1] as EntitlementModel?;
+      final prefs = results[2] as NotificationPreferenceModel?;
       Injection.currencyPreference.syncFromUser(user);
       Injection.dataCache.setProfile(user, entitlement: ent);
+      if (prefs != null) {
+        Injection.dataCache.setNotificationPreferences(prefs);
+      }
 
       if (mounted) {
         setState(() {
           _user = user;
           _entitlement = ent ?? _entitlement;
+          if (prefs != null) {
+            _pushNotifications = prefs.pushEnabled;
+            _groupInviteNotifications = prefs.groupInvitations;
+            _emailDigests = prefs.weeklyDigest;
+            _pushConfigured = prefs.pushConfigured;
+          }
           _isLoading = false;
           _isRefreshing = false;
           _loadError = null;
@@ -527,12 +558,53 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                       SwitchListTile(
                         secondary: const Icon(Icons.notifications_active_outlined),
                         title: const Text('Push Notifications', style: TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: const Text('Get notified when expenses are added or settled', style: TextStyle(fontSize: 12)),
+                        subtitle: Text(
+                          _pushConfigured
+                              ? 'Get notified when expenses are added or settled'
+                              : 'Preference saved. Push delivery provider is not configured on this server.',
+                          style: const TextStyle(fontSize: 12),
+                        ),
                         value: _pushNotifications,
                         activeColor: isDark ? AppColors.mintAccent : AppColors.forestGreen,
-                        onChanged: (val) {
+                        onChanged: (val) async {
+                          final prev = _pushNotifications;
                           setState(() => _pushNotifications = val);
-                          AppSnackbar.showInfo(context, val ? 'Push notifications enabled' : 'Push notifications disabled');
+                          try {
+                            final updated = await Injection.notificationRepository
+                                .updatePreferences(pushEnabled: val);
+                            Injection.dataCache.setNotificationPreferences(updated);
+                          } catch (_) {}
+                          if (!context.mounted) return;
+                          AppSnackbar.showInfo(
+                            context,
+                            val
+                                ? (_pushConfigured
+                                    ? 'Push notifications enabled'
+                                    : 'Preference saved (push provider not configured on server)')
+                                : 'Push notifications disabled',
+                          );
+                          if (!mounted && prev != val) {}
+                        },
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.group_add_outlined),
+                        title: const Text('Group & Invite Alerts', style: TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: const Text('Receive in-app notifications for group additions and invitations', style: TextStyle(fontSize: 12)),
+                        value: _groupInviteNotifications,
+                        activeColor: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                        onChanged: (val) async {
+                          setState(() => _groupInviteNotifications = val);
+                          try {
+                            final updated = await Injection.notificationRepository
+                                .updatePreferences(groupInvitations: val);
+                            Injection.dataCache.setNotificationPreferences(updated);
+                          } catch (_) {}
+                          if (!context.mounted) return;
+                          AppSnackbar.showInfo(
+                            context,
+                            val ? 'Group & invitation notifications enabled' : 'Group & invitation notifications muted',
+                          );
                         },
                       ),
                       const Divider(height: 1),
@@ -542,8 +614,14 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                         subtitle: const Text('Receive a weekly email summary of your balances', style: TextStyle(fontSize: 12)),
                         value: _emailDigests,
                         activeColor: isDark ? AppColors.mintAccent : AppColors.forestGreen,
-                        onChanged: (val) {
+                        onChanged: (val) async {
                           setState(() => _emailDigests = val);
+                          try {
+                            final updated = await Injection.notificationRepository
+                                .updatePreferences(weeklyDigest: val);
+                            Injection.dataCache.setNotificationPreferences(updated);
+                          } catch (_) {}
+                          if (!context.mounted) return;
                           AppSnackbar.showInfo(context, val ? 'Email digest enabled' : 'Email digest disabled');
                         },
                       ),

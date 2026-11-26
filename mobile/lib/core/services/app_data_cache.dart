@@ -5,6 +5,7 @@ import '../models/entitlement_model.dart';
 import '../models/friend_model.dart';
 import '../models/group_invitation_model.dart';
 import '../models/group_model.dart';
+import '../models/notification_model.dart';
 import '../models/user_model.dart';
 
 /// Lifecycle states for loading group availability without confusing loading/errors with 0 groups.
@@ -53,9 +54,15 @@ class AppDataCache {
   List<GroupInvitationModel>? _pendingInvitations;
   DateTime? _pendingInvitationsFetchedAt;
 
+  NotificationPreferenceModel? _notificationPreferences;
+  DateTime? _notificationPreferencesFetchedAt;
+  NotificationFeedPage? _notificationsFeed;
+
   final ValueNotifier<GroupLoadStatus> groupStatusNotifier =
       ValueNotifier<GroupLoadStatus>(GroupLoadStatus.loading);
   final ValueNotifier<int> overviewVersion = ValueNotifier<int>(0);
+  final ValueNotifier<int> unreadNotificationsNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<int> notificationsVersion = ValueNotifier<int>(0);
 
   final Map<String, Future<dynamic>> _inFlight = <String, Future<dynamic>>{};
 
@@ -79,6 +86,9 @@ class AppDataCache {
   DateTime? get profileFetchedAt => _profileFetchedAt;
   List<FriendModel>? get cachedFriends => _friends;
   List<GroupInvitationModel>? get cachedPendingInvitations => _pendingInvitations;
+  NotificationPreferenceModel? get cachedNotificationPreferences => _notificationPreferences;
+  NotificationFeedPage? get cachedNotificationsFeed => _notificationsFeed;
+  int get unreadNotificationsCount => unreadNotificationsNotifier.value;
 
   List<GroupModel> get activeGroups =>
       (_groups ?? const <GroupModel>[]).where((g) => !g.isArchived).toList();
@@ -114,19 +124,41 @@ class AppDataCache {
     return DateTime.now().difference(_friendsFetchedAt!) <= defaultStaleDuration;
   }
 
-  void setFriends(List<FriendModel> friends) {
-    _friends = List.unmodifiable(friends);
-    _friendsFetchedAt = DateTime.now();
-  }
-
   bool isPendingInvitationsFresh() {
     if (_pendingInvitations == null || _pendingInvitationsFetchedAt == null) return false;
     return DateTime.now().difference(_pendingInvitationsFetchedAt!) <= defaultStaleDuration;
   }
 
+  bool isNotificationPreferencesFresh() {
+    if (_notificationPreferences == null || _notificationPreferencesFetchedAt == null) return false;
+    return DateTime.now().difference(_notificationPreferencesFetchedAt!) <= const Duration(seconds: 30);
+  }
+
+  void setFriends(List<FriendModel> friends) {
+    _friends = List.unmodifiable(friends);
+    _friendsFetchedAt = DateTime.now();
+  }
+
   void setPendingInvitations(List<GroupInvitationModel> invitations) {
     _pendingInvitations = List.unmodifiable(invitations);
     _pendingInvitationsFetchedAt = DateTime.now();
+  }
+
+  void setNotificationPreferences(NotificationPreferenceModel prefs) {
+    _notificationPreferences = prefs;
+    _notificationPreferencesFetchedAt = DateTime.now();
+  }
+
+  void setNotificationsFeed(NotificationFeedPage page) {
+    _notificationsFeed = page;
+    setUnreadNotificationsCount(page.unreadCount);
+  }
+
+  void setUnreadNotificationsCount(int count) {
+    final safe = count < 0 ? 0 : count;
+    if (unreadNotificationsNotifier.value != safe) {
+      unreadNotificationsNotifier.value = safe;
+    }
   }
 
   /// Coalesces identical concurrent network futures under [key].
@@ -238,13 +270,21 @@ class AppDataCache {
     _groupsFetchedAt = null;
     _friendsFetchedAt = null;
     _pendingInvitationsFetchedAt = null;
+    notificationsVersion.value++;
     if (notifyOverview) {
       overviewVersion.value++;
     }
   }
 
+  void invalidateNotifications() {
+    _notificationsFeed = null;
+    _pendingInvitationsFetchedAt = null;
+    notificationsVersion.value++;
+  }
+
   void invalidateProfile() {
     _profileFetchedAt = null;
+    _notificationPreferencesFetchedAt = null;
   }
 
   void _syncGroupStatus() {
@@ -272,8 +312,13 @@ class AppDataCache {
     _friendsFetchedAt = null;
     _pendingInvitations = null;
     _pendingInvitationsFetchedAt = null;
+    _notificationPreferences = null;
+    _notificationPreferencesFetchedAt = null;
+    _notificationsFeed = null;
     _inFlight.clear();
     groupStatusNotifier.value = GroupLoadStatus.loading;
+    unreadNotificationsNotifier.value = 0;
     overviewVersion.value = 0;
+    notificationsVersion.value = 0;
   }
 }

@@ -5,7 +5,7 @@ EvenBill API v1 Router Aggregator
 from fastapi import APIRouter
 from app.api.v1.endpoints import (
     health, auth, users, groups, expenses, settlements, friends,
-    activity, subscriptions, receipts, split_templates, analytics, fx, bank, voice
+    activity, subscriptions, receipts, split_templates, analytics, fx, bank, voice, notifications
 )
 
 api_router = APIRouter()
@@ -18,6 +18,7 @@ api_router.include_router(expenses.router)
 api_router.include_router(settlements.router)
 api_router.include_router(friends.router)
 api_router.include_router(activity.router)
+api_router.include_router(notifications.router)
 api_router.include_router(subscriptions.router)
 api_router.include_router(receipts.router)
 api_router.include_router(split_templates.router)

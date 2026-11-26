@@ -50,12 +50,14 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
   void initState() {
     super.initState();
     Injection.dataCache.overviewVersion.addListener(_onCacheInvalidated);
+    Injection.dataCache.notificationsVersion.addListener(_onCacheInvalidated);
     _restoreFromCacheAndLoad();
   }
 
   @override
   void dispose() {
     Injection.dataCache.overviewVersion.removeListener(_onCacheInvalidated);
+    Injection.dataCache.notificationsVersion.removeListener(_onCacheInvalidated);
     super.dispose();
   }
 
@@ -150,6 +152,7 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
     try {
       await Injection.groupRepository.acceptInvitation(inv.id).timeout(_loadTimeout);
       Injection.dataCache.invalidateAfterMutation();
+      Injection.dataCache.invalidateNotifications();
       await _loadGroups(forceRefresh: true);
       if (mounted) {
         AppSnackbar.showSuccess(
@@ -172,6 +175,7 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
     setState(() => _processingInvites.add(inv.id));
     try {
       await Injection.groupRepository.declineInvitation(inv.id).timeout(_loadTimeout);
+      Injection.dataCache.invalidateNotifications();
       await _loadGroups(forceRefresh: true);
     } catch (e) {
       if (mounted) {

@@ -1,0 +1,408 @@
+"""
+EvenBill In-App Notification Service
+Handles preference enforcement, recipient isolation, idempotent deduplication, and deep links.
+"""
+
+import json
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.models.group import Group, GroupInvitation, GroupMember
+from app.models.notification import Notification
+from app.models.notification_preference import NotificationPreference
+from app.models.user import User
+
+
+class NotificationType:
+    GROUP_MEMBER_ADDED = "GROUP_MEMBER_ADDED"
+    GROUP_INVITATION_SENT = "GROUP_INVITATION_SENT"
+    GROUP_INVITATION_ACCEPTED = "GROUP_INVITATION_ACCEPTED"
+    GROUP_MEMBERSHIP_CHANGED = "GROUP_MEMBERSHIP_CHANGED"
+
+
+class NotificationService:
+    """Service layer for EvenBill notifications and preferences."""
+
+    @staticmethod
+    def is_push_configured() -> bool:
+        """Push provider (FCM/APNs/OneSignal) is not configured in this deployment."""
+        return False
+
+    @staticmethod
+    async def get_or_create_preferences(
+        db: AsyncSession,
+        user_id: str,
+        *,
+        commit: bool = False,
+    ) -> NotificationPreference:
+        res = await db.execute(
+            select(NotificationPreference).where(NotificationPreference.user_id == user_id)
+        )
+        prefs = res.scalar_one_or_none()
+        if not prefs:
+            prefs = NotificationPreference(
+                user_id=user_id,
+                email_enabled=True,
+                push_enabled=True,
+                expense_added=True,
+                settlement_recorded=True,
+                group_invitations=True,
+                weekly_digest=True,
+            )
+            db.add(prefs)
+            await db.flush()
+            if commit:
+                await db.commit()
+                await db.refresh(prefs)
+        return prefs
+
+    @staticmethod
+    async def _is_category_enabled(
+        db: AsyncSession,
+        recipient_user_id: str,
+        notification_type: str,
+    ) -> bool:
+        res = await db.execute(
+            select(NotificationPreference).where(NotificationPreference.user_id == recipient_user_id)
+        )
+        prefs = res.scalar_one_or_none()
+        if not prefs:
+            return True
+        if notification_type in (
+            NotificationType.GROUP_MEMBER_ADDED,
+            NotificationType.GROUP_INVITATION_SENT,
+            NotificationType.GROUP_INVITATION_ACCEPTED,
+            NotificationType.GROUP_MEMBERSHIP_CHANGED,
+        ):
+            return bool(prefs.group_invitations)
+        return True
+
+    @classmethod
+    async def create_notification(
+        cls,
+        db: AsyncSession,
+        *,
+        recipient_user_id: str,
+        notification_type: str,
+        title: str,
+        body: str,
+        deep_link: Optional[str] = None,
+        actor_user_id: Optional[str] = None,
+        group_id: Optional[str] = None,
+        invitation_id: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+        dedupe_key: Optional[str] = None,
+    ) -> Optional[Notification]:
+        if not recipient_user_id:
+            return None
+
+        if not await cls._is_category_enabled(db, recipient_user_id, notification_type):
+            return None
+
+        if dedupe_key:
+            existing = await db.execute(
+                select(Notification).where(
+                    Notification.recipient_user_id == recipient_user_id,
+                    Notification.dedupe_key == dedupe_key,
+                )
+            )
+            found = existing.scalar_one_or_none()
+            if found:
+                return found
+
+        notif = Notification(
+            id=str(uuid.uuid4()),
+            recipient_user_id=recipient_user_id,
+            actor_user_id=actor_user_id,
+            group_id=group_id,
+            invitation_id=invitation_id,
+            notification_type=notification_type,
+            title=title[:160],
+            body=body,
+            deep_link=deep_link,
+            metadata_json=json.dumps(metadata or {}),
+            dedupe_key=dedupe_key,
+            is_read=False,
+        )
+        try:
+            async with db.begin_nested():
+                db.add(notif)
+                await db.flush()
+            return notif
+        except IntegrityError:
+            if dedupe_key:
+                existing = await db.execute(
+                    select(Notification).where(
+                        Notification.recipient_user_id == recipient_user_id,
+                        Notification.dedupe_key == dedupe_key,
+                    )
+                )
+                return existing.scalar_one_or_none()
+            return None
+
+    @classmethod
+    async def notify_member_added(
+        cls,
+        db: AsyncSession,
+        *,
+        group: Group,
+        added_user: User,
+        actor: User,
+        was_existing_group: bool = False,
+        version_token: Optional[str] = None,
+    ) -> None:
+        """
+        Notifies the added user (GROUP_MEMBER_ADDED) and active co-members (GROUP_MEMBERSHIP_CHANGED)
+        when a registered user is added directly to a group.
+        """
+        event_ref = version_token or f"v1:{added_user.id}"
+        if added_user.id != actor.id:
+            await cls.create_notification(
+                db,
+                recipient_user_id=added_user.id,
+                actor_user_id=actor.id,
+                group_id=group.id,
+                notification_type=NotificationType.GROUP_MEMBER_ADDED,
+                title=f"Added to {group.name}",
+                body=f"{actor.full_name} added you to '{group.name}'.",
+                deep_link=f"/groups/{group.id}",
+                metadata={
+                    "group_id": group.id,
+                    "group_name": group.name,
+                    "actor_id": actor.id,
+                    "actor_name": actor.full_name,
+                    "existing_group": was_existing_group,
+                },
+                dedupe_key=f"group_added:{group.id}:{added_user.id}:{event_ref}",
+            )
+
+        # Notify other existing active members about the membership change
+        co_res = await db.execute(
+            select(GroupMember.user_id).where(
+                GroupMember.group_id == group.id,
+                GroupMember.is_active == True,
+                GroupMember.user_id.notin_([actor.id, added_user.id]),
+            )
+        )
+        for (member_uid,) in co_res.fetchall():
+            await cls.create_notification(
+                db,
+                recipient_user_id=member_uid,
+                actor_user_id=actor.id,
+                group_id=group.id,
+                notification_type=NotificationType.GROUP_MEMBERSHIP_CHANGED,
+                title=f"New member in {group.name}",
+                body=f"{actor.full_name} added {added_user.full_name} to '{group.name}'.",
+                deep_link=f"/groups/{group.id}",
+                metadata={
+                    "group_id": group.id,
+                    "group_name": group.name,
+                    "subject_user_id": added_user.id,
+                    "subject_user_name": added_user.full_name,
+                    "change": "ADDED",
+                },
+                dedupe_key=f"group_change_add:{group.id}:{added_user.id}:{member_uid}:{event_ref}",
+            )
+
+    @classmethod
+    async def notify_invitation_sent(
+        cls,
+        db: AsyncSession,
+        *,
+        group: Group,
+        invitation: GroupInvitation,
+        inviter: User,
+    ) -> None:
+        """
+        Creates an in-app notification for the invited verified user (if already registered),
+        using a deterministic dedupe_key so repeated invitation calls do not spam duplicates.
+        """
+        clean_email = invitation.email.lower().strip()
+        target_res = await db.execute(
+            select(User).where(
+                func.lower(User.email) == clean_email,
+                User.is_active == True,
+                User.is_verified == True,
+            )
+        )
+        recipient = target_res.scalar_one_or_none()
+        if not recipient or recipient.id == inviter.id:
+            return
+
+        await cls.create_notification(
+            db,
+            recipient_user_id=recipient.id,
+            actor_user_id=inviter.id,
+            group_id=group.id,
+            invitation_id=invitation.id,
+            notification_type=NotificationType.GROUP_INVITATION_SENT,
+            title=f"Group invitation: {group.name}",
+            body=f"{inviter.full_name} invited you to join '{group.name}'.",
+            deep_link=f"/invitations/{invitation.id}",
+            metadata={
+                "group_id": group.id,
+                "group_name": group.name,
+                "invitation_id": invitation.id,
+                "inviter_id": inviter.id,
+                "inviter_name": inviter.full_name,
+            },
+            dedupe_key=f"inv_sent:{invitation.id}",
+        )
+
+    @classmethod
+    async def notify_invitation_accepted(
+        cls,
+        db: AsyncSession,
+        *,
+        group: Group,
+        invitation: Optional[GroupInvitation],
+        accepted_user: User,
+    ) -> None:
+        """Notifies the original inviter (and active admins/members) when an invitation is accepted or code joined."""
+        notified_uids: set[str] = {accepted_user.id}
+
+        if invitation and invitation.invited_by and invitation.invited_by not in notified_uids:
+            notified_uids.add(invitation.invited_by)
+            await cls.create_notification(
+                db,
+                recipient_user_id=invitation.invited_by,
+                actor_user_id=accepted_user.id,
+                group_id=group.id,
+                invitation_id=invitation.id,
+                notification_type=NotificationType.GROUP_INVITATION_ACCEPTED,
+                title=f"Invitation accepted in {group.name}",
+                body=f"{accepted_user.full_name} accepted your invitation to join '{group.name}'.",
+                deep_link=f"/groups/{group.id}",
+                metadata={
+                    "group_id": group.id,
+                    "group_name": group.name,
+                    "invitation_id": invitation.id,
+                    "member_id": accepted_user.id,
+                    "member_name": accepted_user.full_name,
+                },
+                dedupe_key=f"inv_accepted:{invitation.id}",
+            )
+
+        co_res = await db.execute(
+            select(GroupMember).where(
+                GroupMember.group_id == group.id,
+                GroupMember.is_active == True,
+                GroupMember.user_id.notin_(list(notified_uids)),
+            )
+        )
+        ref_id = invitation.id if invitation else f"code:{accepted_user.id}"
+        for member in co_res.scalars().all():
+            if invitation is None and member.role in ("OWNER", "ADMIN"):
+                ntype = NotificationType.GROUP_INVITATION_ACCEPTED
+                title = f"Member joined {group.name}"
+            else:
+                ntype = NotificationType.GROUP_MEMBERSHIP_CHANGED
+                title = f"Group membership updated in {group.name}"
+            await cls.create_notification(
+                db,
+                recipient_user_id=member.user_id,
+                actor_user_id=accepted_user.id,
+                group_id=group.id,
+                invitation_id=invitation.id if invitation else None,
+                notification_type=ntype,
+                title=title,
+                body=f"{accepted_user.full_name} joined '{group.name}'.",
+                deep_link=f"/groups/{group.id}",
+                metadata={
+                    "group_id": group.id,
+                    "group_name": group.name,
+                    "member_id": accepted_user.id,
+                    "member_name": accepted_user.full_name,
+                    "change": "JOINED",
+                },
+                dedupe_key=f"group_joined:{group.id}:{accepted_user.id}:{member.user_id}:{ref_id}",
+            )
+
+    @classmethod
+    async def notify_membership_removed(
+        cls,
+        db: AsyncSession,
+        *,
+        group: Group,
+        removed_user: User,
+        actor: User,
+    ) -> None:
+        if removed_user.id != actor.id:
+            await cls.create_notification(
+                db,
+                recipient_user_id=removed_user.id,
+                actor_user_id=actor.id,
+                group_id=group.id,
+                notification_type=NotificationType.GROUP_MEMBERSHIP_CHANGED,
+                title=f"Removed from {group.name}",
+                body=f"{actor.full_name} removed you from '{group.name}'.",
+                deep_link=f"/groups/{group.id}",
+                metadata={
+                    "group_id": group.id,
+                    "group_name": group.name,
+                    "change": "REMOVED",
+                },
+                dedupe_key=f"group_removed:{group.id}:{removed_user.id}:{datetime.now(timezone.utc).strftime('%Y%m%d%H%M')}",
+            )
+
+    @classmethod
+    async def materialize_pending_invitation_notifications(
+        cls,
+        db: AsyncSession,
+        user: User,
+    ) -> int:
+        """
+        For a verified authenticated user, creates any missing deduplicated in-app notifications
+        for active PENDING invitations addressed to their email before registration.
+        """
+        if not user.is_verified or not user.email or user.email.endswith("@member.evenbill.local"):
+            return 0
+
+        now = datetime.now(timezone.utc)
+        inv_res = await db.execute(
+            select(GroupInvitation)
+            .where(
+                func.lower(GroupInvitation.email) == user.email.lower().strip(),
+                GroupInvitation.status == "PENDING",
+            )
+            .options(selectinload(GroupInvitation.group), selectinload(GroupInvitation.inviter))
+        )
+        created_count = 0
+        for inv in inv_res.scalars().all():
+            exp_at = inv.expires_at
+            if exp_at and exp_at.tzinfo is None:
+                exp_at = exp_at.replace(tzinfo=timezone.utc)
+            if exp_at and exp_at < now:
+                continue
+            if not inv.group or inv.group.is_archived:
+                continue
+            inviter_name = inv.inviter.full_name if inv.inviter else "A group member"
+            notif = await cls.create_notification(
+                db,
+                recipient_user_id=user.id,
+                actor_user_id=inv.invited_by,
+                group_id=inv.group_id,
+                invitation_id=inv.id,
+                notification_type=NotificationType.GROUP_INVITATION_SENT,
+                title=f"Group invitation: {inv.group.name}",
+                body=f"{inviter_name} invited you to join '{inv.group.name}'.",
+                deep_link=f"/invitations/{inv.id}",
+                metadata={
+                    "group_id": inv.group_id,
+                    "group_name": inv.group.name,
+                    "invitation_id": inv.id,
+                    "inviter_id": inv.invited_by,
+                    "inviter_name": inviter_name,
+                },
+                dedupe_key=f"inv_sent:{inv.id}",
+            )
+            if notif:
+                created_count += 1
+        if created_count > 0:
+            await db.flush()
+        return created_count

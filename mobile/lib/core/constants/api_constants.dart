@@ -21,6 +21,11 @@ class ApiConstants {
   static String removeGroupMember(String groupId, String userId) => '/groups/$groupId/members/$userId';
   static const String expenses = '/expenses/';
   static const String settlements = '/settlements/';
+  static const String notifications = '/notifications/';
+  static const String notificationsUnreadCount = '/notifications/unread-count';
+  static String markNotificationRead(String id) => '/notifications/$id/read';
+  static const String markAllNotificationsRead = '/notifications/read-all';
+  static const String notificationPreferences = '/notifications/preferences';
   static const String subscriptionsMe = '/subscriptions/me';
   static const String mockUpgrade = '/subscriptions/mock-upgrade';
   static const String verifyReceipt = '/subscriptions/verify-receipt';

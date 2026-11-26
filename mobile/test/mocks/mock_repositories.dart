@@ -22,6 +22,8 @@ import 'package:evenbill/core/models/split_template_model.dart';
 import 'package:evenbill/core/models/spending_insights_model.dart';
 import 'package:evenbill/core/models/fx_model.dart';
 import 'package:evenbill/core/models/bank_model.dart';
+import 'package:evenbill/core/models/notification_model.dart';
+import 'package:evenbill/core/repositories/notification_repository.dart';
 
 class MockAuthRepository extends AuthRepository {
   UserModel currentUser = const UserModel(
@@ -1058,6 +1060,94 @@ class MockProRepository extends ProRepository {
       'status': 'ACTIVE',
       'grace_period': false,
     };
+  }
+}
+
+class MockNotificationRepository extends NotificationRepository {
+  final List<AppNotificationModel> notifications = <AppNotificationModel>[];
+  NotificationPreferenceModel prefs = const NotificationPreferenceModel(
+    userId: 'user_1',
+    emailEnabled: true,
+    pushEnabled: true,
+    expenseAdded: true,
+    settlementRecorded: true,
+    groupInvitations: true,
+    weeklyDigest: true,
+    pushConfigured: false,
+  );
+
+  MockNotificationRepository() : super(apiClient: ApiClient());
+
+  @override
+  Future<NotificationFeedPage> listNotifications({
+    bool unreadOnly = false,
+    int limit = 30,
+    int offset = 0,
+  }) async {
+    final filtered = unreadOnly
+        ? notifications.where((n) => !n.isRead).toList()
+        : List<AppNotificationModel>.from(notifications);
+    final unreadCount = notifications.where((n) => !n.isRead).length;
+    return NotificationFeedPage(
+      items: filtered.skip(offset).take(limit).toList(),
+      unreadCount: unreadCount,
+      totalCount: filtered.length,
+      hasMore: (offset + limit) < filtered.length,
+      pushConfigured: false,
+    );
+  }
+
+  @override
+  Future<int> getUnreadCount() async {
+    return notifications.where((n) => !n.isRead).length;
+  }
+
+  @override
+  Future<AppNotificationModel> markAsRead(String notificationId) async {
+    final idx = notifications.indexWhere((n) => n.id == notificationId);
+    if (idx >= 0) {
+      notifications[idx] = notifications[idx].copyWith(
+        isRead: true,
+        readAt: DateTime.now(),
+      );
+      return notifications[idx];
+    }
+    throw ApiException('Notification not found', statusCode: 404);
+  }
+
+  @override
+  Future<int> markAllAsRead() async {
+    int count = 0;
+    for (int i = 0; i < notifications.length; i++) {
+      if (!notifications[i].isRead) {
+        notifications[i] = notifications[i].copyWith(isRead: true, readAt: DateTime.now());
+        count++;
+      }
+    }
+    return count;
+  }
+
+  @override
+  Future<NotificationPreferenceModel> getPreferences() async => prefs;
+
+  @override
+  Future<NotificationPreferenceModel> updatePreferences({
+    bool? emailEnabled,
+    bool? pushEnabled,
+    bool? expenseAdded,
+    bool? settlementRecorded,
+    bool? groupInvitations,
+    bool? weeklyDigest,
+  }) async {
+    prefs = prefs.copyWith(
+      emailEnabled: emailEnabled,
+      pushEnabled: pushEnabled,
+      expenseAdded: expenseAdded,
+      settlementRecorded: settlementRecorded,
+      groupInvitations: groupInvitations,
+      weeklyDigest: weeklyDigest,
+    );
+    return prefs;
   }
 }
 

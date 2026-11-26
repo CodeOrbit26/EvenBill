@@ -20,6 +20,7 @@ from app.models.settlement import Settlement
 from app.models.audit import FinancialAuditLog
 from app.models.comment import ExpenseComment
 from app.models.activity_event import ActivityEvent
+from app.models.notification import Notification
 from app.models.notification_preference import NotificationPreference
 from app.models.exchange_rate import ExchangeRateSnapshot
 
@@ -49,6 +50,7 @@ __all__ = [
     "FinancialAuditLog",
     "ExpenseComment",
     "ActivityEvent",
+    "Notification",
     "NotificationPreference",
     "ExchangeRateSnapshot",
 ]

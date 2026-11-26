@@ -20,6 +20,7 @@ import '../subscription/pro_paywall_screen.dart';
 import '../analytics/spending_insights_screen.dart';
 import '../expenses/search_expenses_sheet.dart';
 import '../payments/scan_and_pay_screen.dart';
+import '../notifications/notifications_screen.dart';
 import '../../features/voice/evenbill_voice_screen.dart';
 
 class AppNavigationShell extends StatefulWidget {
@@ -51,10 +52,12 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
   bool _isOpenInsights = false;
   bool _isOpenSearch = false;
   bool _isOpenActivity = false;
+  bool _isOpenNotifications = false;
   bool _isOpenVoice = false;
   bool _isScanningAndPaying = false;
   late String _activeCurrency;
   late GroupLoadStatus _groupLoadStatus;
+  int _unreadNotifications = 0;
 
   // Settlement prefill
   FriendModel? _settlementFriend;
@@ -69,16 +72,68 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     super.initState();
     _activeCurrency = Injection.currencyPreference.current;
     _groupLoadStatus = Injection.dataCache.groupLoadStatus;
+    _unreadNotifications = Injection.dataCache.unreadNotificationsCount;
     Injection.currencyPreference.notifier.addListener(_onCurrencyPrefChanged);
     Injection.dataCache.groupStatusNotifier.addListener(_onGroupStatusChanged);
+    Injection.dataCache.unreadNotificationsNotifier.addListener(_onUnreadChanged);
+    Injection.dataCache.notificationsVersion.addListener(_refreshUnreadCount);
     _loadUserCurrency();
+    _refreshUnreadCount();
   }
 
   @override
   void dispose() {
     Injection.currencyPreference.notifier.removeListener(_onCurrencyPrefChanged);
     Injection.dataCache.groupStatusNotifier.removeListener(_onGroupStatusChanged);
+    Injection.dataCache.unreadNotificationsNotifier.removeListener(_onUnreadChanged);
+    Injection.dataCache.notificationsVersion.removeListener(_refreshUnreadCount);
     super.dispose();
+  }
+
+  void _onUnreadChanged() {
+    final next = Injection.dataCache.unreadNotificationsCount;
+    if (mounted && next != _unreadNotifications) {
+      setState(() => _unreadNotifications = next);
+    }
+  }
+
+  Future<void> _refreshUnreadCount() async {
+    try {
+      final count = await Injection.dataCache.deduplicate(
+        'notifications:unread_count',
+        () => Injection.notificationRepository
+            .getUnreadCount()
+            .timeout(const Duration(seconds: 12)),
+      );
+      Injection.dataCache.setUnreadNotificationsCount(count);
+    } catch (_) {}
+  }
+
+  Future<void> _openGroupFromDeepLink(String groupId) async {
+    final cachedList = Injection.dataCache.cachedGroups ?? const <GroupModel>[];
+    final localMatch = cachedList.where((g) => g.id == groupId).firstOrNull;
+    if (localMatch != null && mounted) {
+      setState(() {
+        _isOpenNotifications = false;
+        _selectedGroup = localMatch;
+      });
+      return;
+    }
+    try {
+      final detail = await Injection.groupRepository
+          .getGroupDetails(groupId)
+          .timeout(const Duration(seconds: 15));
+      if (mounted) {
+        setState(() {
+          _isOpenNotifications = false;
+          _selectedGroup = detail.group;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        AppSnackbar.showError(context, 'Unable to open group: $e');
+      }
+    }
   }
 
   void _onCurrencyPrefChanged() {
@@ -165,6 +220,20 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     // Sub-screen routing
+    if (_isOpenNotifications) {
+      return NotificationsScreen(
+        onBack: () {
+          setState(() => _isOpenNotifications = false);
+          _refreshUnreadCount();
+        },
+        onOpenGroup: _openGroupFromDeepLink,
+        onOpenActivity: () => setState(() {
+          _isOpenNotifications = false;
+          _isOpenActivity = true;
+        }),
+      );
+    }
+
     if (_isOpenActivity) {
       return ActivityScreen(onBack: () => setState(() => _isOpenActivity = false));
     }
@@ -317,7 +386,19 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
                   onPressed: () => setState(() => _isOpenSearch = true),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.notifications_outlined),
+                  icon: Badge(
+                    isLabelVisible: _unreadNotifications > 0,
+                    label: Text(
+                      _unreadNotifications > 99 ? '99+' : '$_unreadNotifications',
+                      style: const TextStyle(fontSize: 10),
+                    ),
+                    child: const Icon(Icons.notifications_outlined),
+                  ),
+                  tooltip: 'Notifications',
+                  onPressed: () => setState(() => _isOpenNotifications = true),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.history_rounded),
                   tooltip: 'Activity',
                   onPressed: () => setState(() => _isOpenActivity = true),
                 ),
@@ -382,7 +463,7 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
         return GroupsListScreen(
           defaultCurrency: _activeCurrency,
           onGroupTap: (grp) => setState(() => _selectedGroup = grp),
-          onActivityTap: () => setState(() => _isOpenActivity = true),
+          onActivityTap: () => setState(() => _isOpenNotifications = true),
         );
       case 2:
         return ProfileSettingsScreen(
@@ -396,7 +477,7 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
           },
           onOpenPaywall: () => setState(() => _isOpenPaywall = true),
           onSignOut: widget.onSignOut,
-          onActivityTap: () => setState(() => _isOpenActivity = true),
+          onActivityTap: () => setState(() => _isOpenNotifications = true),
         );
       default:
         return const Center(child: Text('EvenBill'));

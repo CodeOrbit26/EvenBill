@@ -16,6 +16,7 @@ from app.core.rate_limit import rate_limit
 from app.core.security import SecurityUtils
 from app.db.session import get_db
 from app.models.group import Group, GroupInvitation, GroupMember
+from app.models.notification import Notification
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.group import (
@@ -32,6 +33,7 @@ from app.schemas.group import (
     SimplifiedDebtItem,
 )
 from app.services.ledger_service import LedgerService
+from app.services.notification_service import NotificationService
 
 router = APIRouter(prefix="/groups", tags=["Groups"])
 
@@ -164,6 +166,9 @@ async def list_my_pending_invitations(
     """Lists active pending group invitations addressed to the authenticated verified user's email."""
     if not current_user.is_verified or current_user.email.endswith("@member.evenbill.local"):
         return APIResponse(data=[])
+
+    if await NotificationService.materialize_pending_invitation_notifications(db, current_user):
+        await db.commit()
 
     now = datetime.now(timezone.utc)
     stmt = (
@@ -343,6 +348,12 @@ async def join_group_by_code(
 
     try:
         await db.flush()
+        await NotificationService.notify_invitation_accepted(
+            db,
+            group=group,
+            invitation=matched_inv,
+            accepted_user=current_user,
+        )
         await db.commit()
     except (IntegrityError, DBAPIError):
         await db.rollback()
@@ -466,6 +477,7 @@ async def add_group_member(
                 detail="User is already a member of this group",
             )
 
+        was_existing_group = True
         if existing_mem:
             existing_mem.is_active = True
             existing_mem.joined_at = datetime.now(timezone.utc)
@@ -491,6 +503,14 @@ async def add_group_member(
 
         try:
             await db.flush()
+            await NotificationService.notify_member_added(
+                db,
+                group=group,
+                added_user=target_user,
+                actor=current_user,
+                was_existing_group=was_existing_group,
+                version_token=member_row.joined_at.isoformat() if member_row.joined_at else None,
+            )
             await db.commit()
             await db.refresh(member_row)
         except (IntegrityError, DBAPIError):
@@ -515,12 +535,19 @@ async def add_group_member(
         )
 
     # Unregistered or unverified email: create/reuse pending invitation without creating fake accounts
-    invitation, _is_new_invitation = await _find_or_create_pending_invitation(
+    invitation, is_new_invitation = await _find_or_create_pending_invitation(
         db,
         group=group,
         email=clean_email,
         inviter=current_user,
     )
+    if is_new_invitation:
+        await NotificationService.notify_invitation_sent(
+            db,
+            group=group,
+            invitation=invitation,
+            inviter=current_user,
+        )
     await db.commit()
     await db.refresh(invitation)
 
@@ -605,6 +632,13 @@ async def remove_group_member(
             )
 
     target_mem.is_active = False
+    if target_mem.user:
+        await NotificationService.notify_membership_removed(
+            db,
+            group=group,
+            removed_user=target_mem.user,
+            actor=current_user,
+        )
     await db.commit()
     return APIResponse(data={"removed": True, "group_id": group_id, "user_id": member_user_id})
 
@@ -726,12 +760,19 @@ async def create_invitation(
     if existing_active:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="User is already a member of this group")
 
-    invitation, _is_new = await _find_or_create_pending_invitation(
+    invitation, is_new = await _find_or_create_pending_invitation(
         db,
         group=group,
         email=clean_email,
         inviter=current_user,
     )
+    if is_new:
+        await NotificationService.notify_invitation_sent(
+            db,
+            group=group,
+            invitation=invitation,
+            inviter=current_user,
+        )
     await db.commit()
     await db.refresh(invitation)
 
@@ -832,6 +873,16 @@ async def decline_invitation(
         )
     if inv.status == "PENDING":
         inv.status = "REVOKED"
+        notif_res = await db.execute(
+            select(Notification).where(
+                Notification.recipient_user_id == current_user.id,
+                Notification.invitation_id == inv.id,
+                Notification.is_read == False,
+            )
+        )
+        for n in notif_res.scalars().all():
+            n.is_read = True
+            n.read_at = datetime.now(timezone.utc)
         await db.commit()
     return APIResponse(data={"declined": True, "invitation_id": invitation_id})
 
@@ -885,8 +936,27 @@ async def accept_invitation(
 
     inv.status = "ACCEPTED"
 
+    # Auto-mark recipient's invitation notification as read
+    notif_res = await db.execute(
+        select(Notification).where(
+            Notification.recipient_user_id == current_user.id,
+            Notification.invitation_id == inv.id,
+            Notification.is_read == False,
+        )
+    )
+    for n in notif_res.scalars().all():
+        n.is_read = True
+        n.read_at = now
+
     try:
         await db.flush()
+        if inv.group and not inv.group.is_archived:
+            await NotificationService.notify_invitation_accepted(
+                db,
+                group=inv.group,
+                invitation=inv,
+                accepted_user=current_user,
+            )
         await db.commit()
     except (IntegrityError, DBAPIError):
         await db.rollback()
