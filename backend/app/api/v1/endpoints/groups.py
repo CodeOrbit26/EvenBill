@@ -2,28 +2,36 @@
 EvenBill Group Management REST Endpoints
 """
 
-import uuid
+from datetime import datetime, timezone
 from decimal import Decimal
-from typing import List
+from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, DBAPIError
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.db.session import get_db
+
 from app.api.deps import get_current_user
+from app.core.rate_limit import rate_limit
 from app.core.security import SecurityUtils
+from app.db.session import get_db
+from app.models.group import Group, GroupInvitation, GroupMember
 from app.models.user import User
-from app.models.group import Group, GroupMember, GroupInvitation
-from app.models.pending_participant import GroupPendingParticipant
-from app.schemas.group import (
-    GroupCreate, GroupUpdate, GroupResponse, GroupDetailResponse,
-    GroupMemberAdd, GroupMemberResponse, NetBalanceItem, SimplifiedDebtItem, BilateralDebtItem,
-    GroupInvitationCreate, GroupInvitationResponse
-)
 from app.schemas.common import APIResponse
+from app.schemas.group import (
+    BilateralDebtItem,
+    GroupCreate,
+    GroupDetailResponse,
+    GroupInvitationCreate,
+    GroupInvitationResponse,
+    GroupMemberAdd,
+    GroupMemberResponse,
+    GroupResponse,
+    GroupUpdate,
+    NetBalanceItem,
+    SimplifiedDebtItem,
+)
 from app.services.ledger_service import LedgerService
-from app.services.auth_service import AuthService
 
 router = APIRouter(prefix="/groups", tags=["Groups"])
 
@@ -50,11 +58,42 @@ def _build_group_response(
     )
 
 
+def _serialize_invitation(
+    inv: GroupInvitation,
+    *,
+    status_override: Optional[str] = None,
+    inviter_name: Optional[str] = None,
+    group_name: Optional[str] = None,
+    group_type: Optional[str] = None,
+    base_currency: Optional[str] = None,
+) -> GroupInvitationResponse:
+    return GroupInvitationResponse(
+        id=inv.id,
+        group_id=inv.group_id,
+        email=inv.email,
+        invited_by=inv.invited_by,
+        inviter_name=inviter_name or (inv.inviter.full_name if getattr(inv, "inviter", None) else None),
+        group_name=group_name or (inv.group.name if getattr(inv, "group", None) else None),
+        group_type=group_type or (inv.group.group_type if getattr(inv, "group", None) else None),
+        base_currency=base_currency or (inv.group.base_currency if getattr(inv, "group", None) else None),
+        status=status_override or inv.status,
+        created_at=inv.created_at,
+        expires_at=inv.expires_at,
+    )
+
+
+def _is_invitation_expired(inv: GroupInvitation, now: datetime) -> bool:
+    exp_at = inv.expires_at
+    if exp_at and exp_at.tzinfo is None:
+        exp_at = exp_at.replace(tzinfo=timezone.utc)
+    return bool(exp_at and exp_at < now)
+
+
 @router.post("/", response_model=APIResponse[GroupResponse], status_code=status.HTTP_201_CREATED)
 async def create_group(
     data: GroupCreate,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     invite_code = SecurityUtils.generate_invite_code(8)
     group = Group(
@@ -63,16 +102,15 @@ async def create_group(
         base_currency=data.base_currency.upper(),
         simplify_debts=data.simplify_debts,
         invite_code=invite_code,
-        created_by=current_user.id
+        created_by=current_user.id,
     )
     db.add(group)
     await db.flush()
 
-    # Add creator as OWNER member
     member = GroupMember(
         group_id=group.id,
         user_id=current_user.id,
-        role="OWNER"
+        role="OWNER",
     )
     db.add(member)
     await db.commit()
@@ -118,13 +156,51 @@ async def list_groups(
     return APIResponse(data=resp_list)
 
 
+@router.get("/invitations/pending", response_model=APIResponse[List[GroupInvitationResponse]])
+async def list_my_pending_invitations(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Lists active pending group invitations addressed to the authenticated verified user's email."""
+    if not current_user.is_verified or current_user.email.endswith("@member.evenbill.local"):
+        return APIResponse(data=[])
+
+    now = datetime.now(timezone.utc)
+    stmt = (
+        select(GroupInvitation)
+        .join(Group, Group.id == GroupInvitation.group_id)
+        .where(
+            func.lower(GroupInvitation.email) == current_user.email.lower().strip(),
+            GroupInvitation.status == "PENDING",
+            Group.is_archived == False,
+        )
+        .options(selectinload(GroupInvitation.inviter), selectinload(GroupInvitation.group))
+        .order_by(GroupInvitation.created_at.desc())
+    )
+    res = await db.execute(stmt)
+    invitations = res.scalars().all()
+
+    pending_list: List[GroupInvitationResponse] = []
+    dirty = False
+    for inv in invitations:
+        if _is_invitation_expired(inv, now):
+            inv.status = "EXPIRED"
+            dirty = True
+            continue
+        pending_list.append(_serialize_invitation(inv))
+    if dirty:
+        await db.commit()
+
+    return APIResponse(data=pending_list)
+
+
 @router.get("/{group_id}", response_model=APIResponse[GroupDetailResponse])
 async def get_group_details(
     group_id: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
-    # Verify active membership
+    """Fetch group details, members, and computed balances for an active member."""
     mem_stmt = select(GroupMember).where(
         GroupMember.group_id == group_id,
         GroupMember.user_id == current_user.id,
@@ -132,26 +208,29 @@ async def get_group_details(
     )
     mem_res = await db.execute(mem_stmt)
     if not mem_res.scalar_one_or_none():
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: Not an active member of this group")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Not an active member of this group",
+        )
 
-    # Fetch group with members
-    stmt = select(Group).where(Group.id == group_id).options(
-        selectinload(Group.members).selectinload(GroupMember.user)
+    stmt = (
+        select(Group)
+        .where(Group.id == group_id)
+        .options(selectinload(Group.members).selectinload(GroupMember.user))
     )
     result = await db.execute(stmt)
     group = result.scalar_one_or_none()
     if not group:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
 
-    # Calculate balances and debt simplification
-    net_balances, simplified_debts, bilateral_debts, currency = await LedgerService.get_group_balances(db, group_id)
+    net_balances, simplified_debts, bilateral_debts, currency = await LedgerService.get_group_balances(
+        db,
+        group_id,
+    )
 
-    # Build member dictionary for name lookup (includes former members so historical balances preserve names)
-    members_dict = {m.user.id: m.user.full_name for m in group.members}
+    members_dict = {m.user.id: m.user.full_name for m in group.members if m.user}
+    active_members = [m for m in group.members if m.is_active and m.user]
 
-    active_members = [m for m in group.members if m.is_active]
-
-    # Format active member responses
     member_responses = [
         GroupMemberResponse(
             id=m.id,
@@ -160,23 +239,22 @@ async def get_group_details(
             email=m.user.email,
             avatar_url=m.user.avatar_url,
             role=m.role,
-            joined_at=m.joined_at
+            joined_at=m.joined_at,
+            membership_status="ADDED",
         )
         for m in active_members
     ]
 
-    # Format net balance responses
     net_balance_items = [
         NetBalanceItem(
             user_id=uid,
             full_name=members_dict.get(uid, "Unknown User"),
             net_balance=amt,
-            currency=currency
+            currency=currency,
         )
         for uid, amt in net_balances.items()
     ]
 
-    # Format simplified debt items
     simplified_items = [
         SimplifiedDebtItem(
             debtor_id=d.debtor_id,
@@ -184,12 +262,11 @@ async def get_group_details(
             creditor_id=d.creditor_id,
             creditor_name=members_dict.get(d.creditor_id, "Unknown User"),
             amount=d.amount,
-            currency=d.currency
+            currency=d.currency,
         )
         for d in simplified_debts
     ]
 
-    # Format bilateral debt items
     bilateral_items = [
         BilateralDebtItem(
             debtor_id=b.debtor_id,
@@ -197,7 +274,7 @@ async def get_group_details(
             creditor_id=b.creditor_id,
             creditor_name=members_dict.get(b.creditor_id, "Unknown User"),
             amount=b.amount,
-            currency=b.currency
+            currency=b.currency,
         )
         for b in bilateral_debts
     ]
@@ -208,21 +285,22 @@ async def get_group_details(
         net_balance=net_balances.get(current_user.id, Decimal("0")),
     )
 
-    detail_resp = GroupDetailResponse(
-        group=group_resp,
-        members=member_responses,
-        net_balances=net_balance_items,
-        simplified_debts=simplified_items,
-        bilateral_debts=bilateral_items
+    return APIResponse(
+        data=GroupDetailResponse(
+            group=group_resp,
+            members=member_responses,
+            net_balances=net_balance_items,
+            simplified_debts=simplified_items,
+            bilateral_debts=bilateral_items,
+        )
     )
-    return APIResponse(data=detail_resp)
 
 
 @router.post("/join/{invite_code}", response_model=APIResponse[GroupResponse])
 async def join_group_by_code(
     invite_code: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     stmt = select(Group).where(Group.invite_code == invite_code.upper().strip(), Group.is_archived == False)
     result = await db.execute(stmt)
@@ -230,10 +308,9 @@ async def join_group_by_code(
     if not group:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invalid invite code")
 
-    # Check if already a member (reactivate if previously deactivated)
     mem_stmt = select(GroupMember).where(
         GroupMember.group_id == group.id,
-        GroupMember.user_id == current_user.id
+        GroupMember.user_id == current_user.id,
     )
     mem_res = await db.execute(mem_stmt)
     existing_member = mem_res.scalar_one_or_none()
@@ -249,13 +326,29 @@ async def join_group_by_code(
                 role="MEMBER",
             )
         )
+
+    # Mark matching pending email invitation accepted when verified user joins
+    matched_inv: Optional[GroupInvitation] = None
+    if current_user.is_verified and current_user.email:
+        inv_res = await db.execute(
+            select(GroupInvitation).where(
+                GroupInvitation.group_id == group.id,
+                func.lower(GroupInvitation.email) == current_user.email.lower().strip(),
+                GroupInvitation.status == "PENDING",
+            )
+        )
+        matched_inv = inv_res.scalar_one_or_none()
+        if matched_inv:
+            matched_inv.status = "ACCEPTED"
+
     try:
+        await db.flush()
         await db.commit()
     except (IntegrityError, DBAPIError):
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Conflict joining group: membership or claim already exists."
+            detail="Conflict joining group: membership or claim already exists.",
         )
 
     net_bals, _, _, _ = await LedgerService.get_group_balances(db, group.id)
@@ -274,151 +367,246 @@ async def join_group_by_code(
     )
 
 
+async def _find_or_create_pending_invitation(
+    db: AsyncSession,
+    *,
+    group: Group,
+    email: str,
+    inviter: User,
+) -> tuple[GroupInvitation, bool]:
+    now = datetime.now(timezone.utc)
+    existing_res = await db.execute(
+        select(GroupInvitation).where(
+            GroupInvitation.group_id == group.id,
+            func.lower(GroupInvitation.email) == email,
+            GroupInvitation.status == "PENDING",
+        )
+    )
+    for inv in existing_res.scalars().all():
+        if _is_invitation_expired(inv, now):
+            inv.status = "EXPIRED"
+        else:
+            return inv, False
+
+    invitation = GroupInvitation(
+        group_id=group.id,
+        email=email,
+        invited_by=inviter.id,
+        status="PENDING",
+    )
+    db.add(invitation)
+    await db.flush()
+    return invitation, True
+
+
 @router.post("/{group_id}/members", response_model=APIResponse[GroupMemberResponse], status_code=status.HTTP_201_CREATED)
 async def add_group_member(
     group_id: str,
     data: GroupMemberAdd,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
-    """Directly add an existing user or a named offline member to a group."""
+    """
+    Email-based member identification & group invitation:
+    - Verified registered account matching normalized email -> adds real user_id + profile full_name.
+    - Unregistered (or unverified) email -> creates pending GroupInvitation (never creates fake users).
+    """
     grp_res = await db.execute(select(Group).where(Group.id == group_id, Group.is_archived == False))
     group = grp_res.scalar_one_or_none()
     if not group:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
 
-    caller_res = await db.execute(select(GroupMember).where(
-        GroupMember.group_id == group_id,
-        GroupMember.user_id == current_user.id,
-        GroupMember.is_active == True,
-    ))
-    if not caller_res.scalar_one_or_none():
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: Not an active member of this group")
+    caller_res = await db.execute(
+        select(GroupMember).where(
+            GroupMember.group_id == group_id,
+            GroupMember.user_id == current_user.id,
+            GroupMember.is_active == True,
+        )
+    )
+    caller_membership = caller_res.scalar_one_or_none()
+    if not caller_membership or caller_membership.role not in ("OWNER", "ADMIN"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only group owners or admins can add members",
+        )
 
-    clean_name = data.full_name.strip()
-    if not clean_name:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Member name cannot be empty")
-    clean_email = data.email.strip().lower() if data.email and data.email.strip() else None
-    clean_phone = data.phone_number.strip() if data.phone_number and data.phone_number.strip() else None
+    clean_email = str(data.email).strip().lower()
+    if clean_email.endswith("@member.evenbill.local"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Synthetic placeholder emails cannot be invited or added",
+        )
 
-    target_user = None
-    if clean_email:
-        u_res = await db.execute(select(User).where(User.email == clean_email))
-        target_user = u_res.scalar_one_or_none()
-    if not target_user and clean_phone:
-        u_res = await db.execute(select(User).where(User.phone_number == clean_phone))
-        target_user = u_res.scalar_one_or_none()
+    clean_name = data.full_name.strip() if data.full_name and data.full_name.strip() else None
+
+    # Match strictly against active, email-verified non-synthetic users
+    u_res = await db.execute(
+        select(User).where(
+            func.lower(User.email) == clean_email,
+            User.is_active == True,
+            User.is_verified == True,
+            ~User.email.like("%@member.evenbill.local"),
+        )
+    )
+    target_user = u_res.scalar_one_or_none()
 
     if target_user:
-        existing_mem = (await db.execute(select(GroupMember).where(
-            GroupMember.group_id == group_id,
-            GroupMember.user_id == target_user.id
-        ))).scalar_one_or_none()
+        existing_mem = (
+            await db.execute(
+                select(GroupMember).where(
+                    GroupMember.group_id == group_id,
+                    GroupMember.user_id == target_user.id,
+                )
+            )
+        ).scalar_one_or_none()
+
+        if existing_mem and existing_mem.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="User is already a member of this group",
+            )
+
         if existing_mem:
-            if existing_mem.is_active:
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="User is already a member of this group")
             existing_mem.is_active = True
+            existing_mem.joined_at = datetime.now(timezone.utc)
+            member_row = existing_mem
+        else:
+            member_row = GroupMember(
+                group_id=group.id,
+                user_id=target_user.id,
+                role="MEMBER",
+            )
+            db.add(member_row)
+
+        # Mark any open pending invitations for this email & group as ACCEPTED
+        open_invs = await db.execute(
+            select(GroupInvitation).where(
+                GroupInvitation.group_id == group_id,
+                func.lower(GroupInvitation.email) == clean_email,
+                GroupInvitation.status == "PENDING",
+            )
+        )
+        for inv in open_invs.scalars().all():
+            inv.status = "ACCEPTED"
+
+        try:
+            await db.flush()
             await db.commit()
-            await db.refresh(existing_mem)
-            return APIResponse(data=GroupMemberResponse(
-                id=existing_mem.id,
+            await db.refresh(member_row)
+        except (IntegrityError, DBAPIError):
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Conflict adding member: user may already be a member or concurrently added.",
+            )
+
+        return APIResponse(
+            data=GroupMemberResponse(
+                id=member_row.id,
                 user_id=target_user.id,
                 full_name=target_user.full_name,
                 email=target_user.email,
                 avatar_url=target_user.avatar_url,
-                role=existing_mem.role,
-                joined_at=existing_mem.joined_at,
-            ))
-    else:
-        if not clean_email and not clean_phone:
-            dup_stmt = (
-                select(GroupMember)
-                .join(User, User.id == GroupMember.user_id)
-                .where(
-                    GroupMember.group_id == group_id,
-                    GroupMember.is_active == True,
-                    User.full_name.ilike(clean_name),
-                )
+                role=member_row.role,
+                joined_at=member_row.joined_at,
+                membership_status="ADDED",
+                message=f"Added {target_user.full_name} to {group.name}.",
             )
-            dup_res = await db.execute(dup_stmt)
-            if dup_res.scalar_one_or_none():
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="A member with this name is already in the group (add email or phone to distinguish)"
-                )
-
-        # Synthetic domain keeps future real signups with clean_email free of 409 collisions.
-        synthetic_email = f"member.{uuid.uuid4().hex[:12]}@member.evenbill.local"
-        user_id = str(uuid.uuid4())
-
-        has_auth = await AuthService._check_auth_users_exists(db)
-        if has_auth:
-            await AuthService._insert_auth_user(
-                db=db,
-                user_id=user_id,
-                email=synthetic_email,
-                hashed_pw=None,
-                full_name=clean_name,
-                default_currency=group.base_currency,
-            )
-
-        p_stmt = select(User).where(User.id == user_id)
-        p_res = await db.execute(p_stmt)
-        target_user = p_res.scalar_one_or_none()
-
-        if not target_user:
-            target_user = User(
-                id=user_id,
-                email=synthetic_email,
-                hashed_password=None,
-                full_name=clean_name,
-                phone_number=clean_phone,
-                default_currency=group.base_currency,
-                is_active=True,
-                is_verified=False,
-            )
-            db.add(target_user)
-            await db.flush()
-        else:
-            target_user.full_name = clean_name
-            target_user.phone_number = clean_phone
-            target_user.default_currency = group.base_currency
-            await db.flush()
-
-        if clean_email or clean_phone:
-            db.add(GroupPendingParticipant(
-                group_id=group.id,
-                display_name=clean_name,
-                email=clean_email,
-                phone_number=clean_phone,
-                status="ACTIVE",
-            ))
-
-    new_member = GroupMember(
-        group_id=group.id,
-        user_id=target_user.id,
-        role="MEMBER",
-    )
-    db.add(new_member)
-    try:
-        await db.commit()
-        await db.refresh(new_member)
-    except (IntegrityError, DBAPIError):
-        await db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Conflict adding member: user may already be a member or concurrently added."
         )
 
-    return APIResponse(data=GroupMemberResponse(
-        id=new_member.id,
-        user_id=target_user.id,
-        full_name=target_user.full_name,
-        email=target_user.email,
-        avatar_url=target_user.avatar_url,
-        role=new_member.role,
-        joined_at=new_member.joined_at,
-    ))
+    # Unregistered or unverified email: create/reuse pending invitation without creating fake accounts
+    invitation, _is_new_invitation = await _find_or_create_pending_invitation(
+        db,
+        group=group,
+        email=clean_email,
+        inviter=current_user,
+    )
+    await db.commit()
+    await db.refresh(invitation)
+
+    display_name = clean_name or clean_email.split("@")[0]
+    inv_resp = _serialize_invitation(
+        invitation,
+        inviter_name=current_user.full_name,
+        group_name=group.name,
+        group_type=group.group_type,
+        base_currency=group.base_currency,
+    )
+    return APIResponse(
+        data=GroupMemberResponse(
+            id=None,
+            user_id=None,
+            full_name=display_name,
+            email=clean_email,
+            avatar_url=None,
+            role="PENDING",
+            joined_at=None,
+            membership_status="INVITATION_PENDING",
+            invitation=inv_resp,
+            message="Invitation sent. They can accept and join after verifying or registering this email.",
+        )
+    )
+
+
+@router.delete("/{group_id}/members/{member_user_id}", response_model=APIResponse[dict])
+async def remove_group_member(
+    group_id: str,
+    member_user_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Deactivates a group membership (or lets a non-last owner leave) while preserving historical ledger integrity."""
+    grp_res = await db.execute(select(Group).where(Group.id == group_id, Group.is_archived == False))
+    group = grp_res.scalar_one_or_none()
+    if not group:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
+
+    caller_mem = (
+        await db.execute(
+            select(GroupMember).where(
+                GroupMember.group_id == group_id,
+                GroupMember.user_id == current_user.id,
+                GroupMember.is_active == True,
+            )
+        )
+    ).scalar_one_or_none()
+    if not caller_mem:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    if member_user_id != current_user.id and caller_mem.role not in ("OWNER", "ADMIN"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only owners or admins can remove other members")
+
+    target_mem = (
+        await db.execute(
+            select(GroupMember)
+            .where(
+                GroupMember.group_id == group_id,
+                GroupMember.user_id == member_user_id,
+                GroupMember.is_active == True,
+            )
+            .options(selectinload(GroupMember.user))
+        )
+    ).scalar_one_or_none()
+    if not target_mem:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Active group member not found")
+
+    if target_mem.role == "OWNER":
+        owners_res = await db.execute(
+            select(GroupMember).where(
+                GroupMember.group_id == group_id,
+                GroupMember.role == "OWNER",
+                GroupMember.is_active == True,
+            )
+        )
+        if len(owners_res.scalars().all()) <= 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot remove the last active group owner",
+            )
+
+    target_mem.is_active = False
+    await db.commit()
+    return APIResponse(data={"removed": True, "group_id": group_id, "user_id": member_user_id})
 
 
 @router.put("/{group_id}", response_model=APIResponse[GroupResponse])
@@ -426,7 +614,7 @@ async def update_group(
     group_id: str,
     data: GroupUpdate,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     mem_stmt = select(GroupMember).where(
         GroupMember.group_id == group_id,
@@ -469,7 +657,7 @@ async def update_group(
 async def delete_group(
     group_id: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     mem_stmt = select(GroupMember).where(
         GroupMember.group_id == group_id,
@@ -492,57 +680,77 @@ async def delete_group(
     return APIResponse(data={"deleted": True, "group_id": group_id})
 
 
-from app.core.rate_limit import rate_limit
-
-
 @router.post(
     "/{group_id}/invitations",
     response_model=APIResponse[GroupInvitationResponse],
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(rate_limit(max_requests=25, window_seconds=3600, scope="create_invitation"))]
+    dependencies=[Depends(rate_limit(max_requests=25, window_seconds=3600, scope="create_invitation"))],
 )
 async def create_invitation(
     group_id: str,
     data: GroupInvitationCreate,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
+    group_res = await db.execute(select(Group).where(Group.id == group_id, Group.is_archived == False))
+    group = group_res.scalar_one_or_none()
+    if not group:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
+
     mem_stmt = select(GroupMember).where(
         GroupMember.group_id == group_id,
         GroupMember.user_id == current_user.id,
         GroupMember.is_active == True,
     )
-    mem_res = await db.execute(mem_stmt)
-    if not mem_res.scalar_one_or_none():
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    caller_mem = (await db.execute(mem_stmt)).scalar_one_or_none()
+    if not caller_mem or caller_mem.role not in ("OWNER", "ADMIN"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only group owners or admins can send invitations")
 
-    invitation = GroupInvitation(
-        group_id=group_id,
-        email=data.email.lower().strip(),
-        invited_by=current_user.id,
-        status="PENDING"
+    clean_email = str(data.email).lower().strip()
+    if clean_email.endswith("@member.evenbill.local"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid invitation email")
+
+    # Prevent duplicate invite if verified email is already an active group member
+    existing_active = (
+        await db.execute(
+            select(GroupMember)
+            .join(User, User.id == GroupMember.user_id)
+            .where(
+                GroupMember.group_id == group_id,
+                GroupMember.is_active == True,
+                func.lower(User.email) == clean_email,
+                User.is_verified == True,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing_active:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="User is already a member of this group")
+
+    invitation, _is_new = await _find_or_create_pending_invitation(
+        db,
+        group=group,
+        email=clean_email,
+        inviter=current_user,
     )
-    db.add(invitation)
     await db.commit()
     await db.refresh(invitation)
 
-    return APIResponse(data=GroupInvitationResponse(
-        id=invitation.id,
-        group_id=invitation.group_id,
-        email=invitation.email,
-        invited_by=invitation.invited_by,
-        inviter_name=current_user.full_name,
-        status=invitation.status,
-        created_at=invitation.created_at,
-        expires_at=invitation.expires_at
-    ))
+    return APIResponse(
+        data=_serialize_invitation(
+            invitation,
+            inviter_name=current_user.full_name,
+            group_name=group.name,
+            group_type=group.group_type,
+            base_currency=group.base_currency,
+        )
+    )
 
 
 @router.get("/{group_id}/invitations", response_model=APIResponse[List[GroupInvitationResponse]])
 async def list_invitations(
     group_id: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     mem_stmt = select(GroupMember).where(
         GroupMember.group_id == group_id,
@@ -553,33 +761,22 @@ async def list_invitations(
     if not mem_res.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
-    from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
-
-    inv_stmt = select(GroupInvitation).where(GroupInvitation.group_id == group_id).options(selectinload(GroupInvitation.inviter))
+    inv_stmt = (
+        select(GroupInvitation)
+        .where(GroupInvitation.group_id == group_id)
+        .options(selectinload(GroupInvitation.inviter), selectinload(GroupInvitation.group))
+        .order_by(GroupInvitation.created_at.desc())
+    )
     inv_res = await db.execute(inv_stmt)
     invitations = inv_res.scalars().all()
 
     resp_list = []
     for inv in invitations:
-        # Check if expired
         st = inv.status
-        exp_at = inv.expires_at
-        if exp_at and exp_at.tzinfo is None:
-            exp_at = exp_at.replace(tzinfo=timezone.utc)
-        if st == "PENDING" and exp_at and exp_at < now:
+        if st == "PENDING" and _is_invitation_expired(inv, now):
             st = "EXPIRED"
-
-        resp_list.append(GroupInvitationResponse(
-            id=inv.id,
-            group_id=inv.group_id,
-            email=inv.email,
-            invited_by=inv.invited_by,
-            inviter_name=inv.inviter.full_name if inv.inviter else None,
-            status=st,
-            created_at=inv.created_at,
-            expires_at=inv.expires_at
-        ))
+        resp_list.append(_serialize_invitation(inv, status_override=st))
     return APIResponse(data=resp_list)
 
 
@@ -587,7 +784,7 @@ async def list_invitations(
 async def revoke_invitation(
     invitation_id: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     stmt = select(GroupInvitation).where(GroupInvitation.id == invitation_id)
     res = await db.execute(stmt)
@@ -595,7 +792,6 @@ async def revoke_invitation(
     if not inv:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation not found")
 
-    # IDOR protection: only the original inviter or a group OWNER/ADMIN can revoke
     is_inviter = inv.invited_by == current_user.id
     if not is_inviter:
         mem_stmt = select(GroupMember).where(
@@ -613,14 +809,40 @@ async def revoke_invitation(
     return APIResponse(data={"revoked": True, "invitation_id": invitation_id})
 
 
+@router.post("/invitations/{invitation_id}/decline", response_model=APIResponse[dict])
+async def decline_invitation(
+    invitation_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = select(GroupInvitation).where(GroupInvitation.id == invitation_id)
+    inv = (await db.execute(stmt)).scalar_one_or_none()
+    if not inv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation not found")
+
+    if not current_user.is_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please verify your email address before managing invitations",
+        )
+    if current_user.email.lower().strip() != inv.email.lower().strip():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This invitation was issued to a different email address",
+        )
+    if inv.status == "PENDING":
+        inv.status = "REVOKED"
+        await db.commit()
+    return APIResponse(data={"declined": True, "invitation_id": invitation_id})
+
+
 @router.post("/invitations/{invitation_id}/accept", response_model=APIResponse[dict])
 async def accept_invitation(
     invitation_id: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
-    from datetime import datetime, timezone
-    stmt = select(GroupInvitation).where(GroupInvitation.id == invitation_id)
+    stmt = select(GroupInvitation).where(GroupInvitation.id == invitation_id).options(selectinload(GroupInvitation.group))
     res = await db.execute(stmt)
     inv = res.scalar_one_or_none()
     if not inv:
@@ -632,26 +854,27 @@ async def accept_invitation(
     if inv.status == "REVOKED":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This invitation has been revoked")
 
-    exp_at = inv.expires_at
-    if exp_at and exp_at.tzinfo is None:
-        exp_at = exp_at.replace(tzinfo=timezone.utc)
-
-    if exp_at and exp_at < datetime.now(timezone.utc):
+    now = datetime.now(timezone.utc)
+    if _is_invitation_expired(inv, now):
         inv.status = "EXPIRED"
         await db.commit()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This invitation has expired")
 
-    # IDOR / Interception protection: current user email must match invitation target email
+    # Security: prevent claiming email invitations unless current user's email matches AND is verified
     if current_user.email.lower().strip() != inv.email.lower().strip():
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="This invitation was issued to a different email address"
+            detail="This invitation was issued to a different email address",
+        )
+    if not current_user.is_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please verify your email address before accepting group invitations",
         )
 
-    # Add as member (or reactivate deactivated membership)
     mem_stmt = select(GroupMember).where(
         GroupMember.group_id == inv.group_id,
-        GroupMember.user_id == current_user.id
+        GroupMember.user_id == current_user.id,
     )
     mem_res = await db.execute(mem_stmt)
     existing_mem = mem_res.scalar_one_or_none()
@@ -661,13 +884,14 @@ async def accept_invitation(
         existing_mem.is_active = True
 
     inv.status = "ACCEPTED"
+
     try:
+        await db.flush()
         await db.commit()
     except (IntegrityError, DBAPIError):
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Conflict accepting invitation: already accepted or member already in group."
+            detail="Conflict accepting invitation: already accepted or member already in group.",
         )
     return APIResponse(data={"accepted": True, "group_id": inv.group_id})
-

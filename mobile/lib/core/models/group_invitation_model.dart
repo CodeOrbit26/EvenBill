@@ -4,6 +4,9 @@ class GroupInvitationModel {
   final String email;
   final String invitedBy;
   final String? inviterName;
+  final String? groupName;
+  final String? groupType;
+  final String? baseCurrency;
   final String status;
   final DateTime createdAt;
   final DateTime expiresAt;
@@ -14,6 +17,9 @@ class GroupInvitationModel {
     required this.email,
     required this.invitedBy,
     this.inviterName,
+    this.groupName,
+    this.groupType,
+    this.baseCurrency,
     required this.status,
     required this.createdAt,
     required this.expiresAt,
@@ -26,6 +32,9 @@ class GroupInvitationModel {
       email: json['email'] as String,
       invitedBy: json['invited_by'] as String,
       inviterName: json['inviter_name'] as String?,
+      groupName: json['group_name'] as String?,
+      groupType: json['group_type'] as String?,
+      baseCurrency: json['base_currency'] as String?,
       status: json['status'] as String? ?? 'PENDING',
       createdAt: DateTime.parse(json['created_at'] as String),
       expiresAt: DateTime.parse(json['expires_at'] as String),
@@ -43,6 +52,9 @@ class GroupInvitationModel {
     String? email,
     String? invitedBy,
     String? inviterName,
+    String? groupName,
+    String? groupType,
+    String? baseCurrency,
     String? status,
     DateTime? createdAt,
     DateTime? expiresAt,
@@ -53,6 +65,9 @@ class GroupInvitationModel {
       email: email ?? this.email,
       invitedBy: invitedBy ?? this.invitedBy,
       inviterName: inviterName ?? this.inviterName,
+      groupName: groupName ?? this.groupName,
+      groupType: groupType ?? this.groupType,
+      baseCurrency: baseCurrency ?? this.baseCurrency,
       status: status ?? this.status,
       createdAt: createdAt ?? this.createdAt,
       expiresAt: expiresAt ?? this.expiresAt,

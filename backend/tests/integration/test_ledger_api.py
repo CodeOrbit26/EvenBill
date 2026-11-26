@@ -539,17 +539,19 @@ async def test_direct_add_group_member_and_directional_settlement(client: AsyncC
     assert grp_resp.status_code == 201
     group_id = grp_resp.json()["data"]["id"]
 
-    # 1. Directly add a non-registered offline member by name + email
-    add_offline = await client.post(f"/api/v1/groups/{group_id}/members", headers=owner["headers"], json={
+    # 1. Adding an unregistered email creates a pending invitation (no fake user created)
+    add_unreg = await client.post(f"/api/v1/groups/{group_id}/members", headers=owner["headers"], json={
         "full_name": "Rahul Offline",
         "email": "rahul.offline@evenbill.app"
     })
-    assert add_offline.status_code == 201
-    offline_member = add_offline.json()["data"]
-    assert offline_member["full_name"] == "Rahul Offline"
-    offline_uid = offline_member["user_id"]
+    assert add_unreg.status_code == 201
+    unreg_data = add_unreg.json()["data"]
+    assert unreg_data["membership_status"] == "INVITATION_PENDING"
+    assert unreg_data["user_id"] is None
+    assert unreg_data["email"] == "rahul.offline@evenbill.app"
+    inv_id = unreg_data["invitation"]["id"]
 
-    # 2. Future real signup with that same email must NOT collide (no 409)
+    # 2. Future real signup with that same email must NOT collide (no 409) and can accept invitation
     signup_later = await client.post("/api/v1/auth/register", json={
         "email": "rahul.offline@evenbill.app",
         "password": "StrongPassword123!",
@@ -557,6 +559,14 @@ async def test_direct_add_group_member_and_directional_settlement(client: AsyncC
         "default_currency": "INR"
     })
     assert signup_later.status_code == 201
+    rahul_id = signup_later.json()["data"]["id"]
+    rahul_login = await client.post("/api/v1/auth/login", json={
+        "email": "rahul.offline@evenbill.app",
+        "password": "StrongPassword123!"
+    })
+    rahul_headers = {"Authorization": f"Bearer {rahul_login.json()['data']['access_token']}"}
+    accept_resp = await client.post(f"/api/v1/groups/invitations/{inv_id}/accept", headers=rahul_headers)
+    assert accept_resp.status_code == 200
 
     # 3. Directly add existing registered user by email
     add_existing = await client.post(f"/api/v1/groups/{group_id}/members", headers=owner["headers"], json={
@@ -564,13 +574,14 @@ async def test_direct_add_group_member_and_directional_settlement(client: AsyncC
         "email": "existing_friend@evenbill.app"
     })
     assert add_existing.status_code == 201
+    assert add_existing.json()["data"]["membership_status"] == "ADDED"
     assert add_existing.json()["data"]["user_id"] == friend_user["id"]
 
     # 4. Friends list immediately sees co-members (settlement partners available)
     friends_resp = await client.get("/api/v1/friends/", headers=owner["headers"])
     assert friends_resp.status_code == 200
     friend_ids = {f["id"] for f in friends_resp.json()["data"]}
-    assert offline_uid in friend_ids
+    assert rahul_id in friend_ids
     assert friend_user["id"] in friend_ids
 
     # 5. Record directional settlement where Existing Friend paid Owner ('Member paid You')

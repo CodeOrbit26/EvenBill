@@ -11,6 +11,7 @@ import '../../core/widgets/feedback/loading_skeleton.dart';
 import '../../core/widgets/feedback/empty_state_view.dart';
 import '../../core/widgets/feedback/error_state_view.dart';
 import '../../core/di/injection.dart';
+import '../../core/models/group_invitation_model.dart';
 import '../../core/models/group_model.dart';
 import '../../core/network/api_client.dart';
 import 'create_group_bottom_sheet.dart';
@@ -42,6 +43,8 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
   String? _errorMessage;
   String? _refreshErrorMessage;
   List<GroupModel> _groups = [];
+  List<GroupInvitationModel> _pendingInvitations = [];
+  final Set<String> _processingInvites = <String>{};
 
   @override
   void initState() {
@@ -73,6 +76,7 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
         mounted) {
       setState(() {
         _groups = Injection.dataCache.cachedGroups!;
+        _pendingInvitations = Injection.dataCache.cachedPendingInvitations ?? const [];
         _hasCachedContent = true;
         _isLoading = false;
       });
@@ -80,7 +84,8 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
       Injection.dataCache.markGroupsLoading();
     }
 
-    if (!Injection.dataCache.isGroupsFresh()) {
+    if (!Injection.dataCache.isGroupsFresh() ||
+        !Injection.dataCache.isPendingInvitationsFresh()) {
       await _loadGroups(forceRefresh: !_hasCachedContent);
     }
   }
@@ -109,12 +114,23 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
           : Injection.dataCache
               .deduplicate('list_groups', () => Injection.groupRepository.listGroups())
               .timeout(_loadTimeout);
+      final pendingFuture = Injection.dataCache
+          .deduplicate(
+            'pending_invitations',
+            () => Injection.groupRepository.listMyPendingInvitations(),
+          )
+          .timeout(_loadTimeout)
+          .catchError((_) => <GroupInvitationModel>[]);
 
-      final groups = await groupsFuture;
+      final results = await Future.wait([groupsFuture, pendingFuture]);
+      final groups = results[0] as List<GroupModel>;
+      final pending = results[1] as List<GroupInvitationModel>;
       Injection.dataCache.setGroups(groups);
+      Injection.dataCache.setPendingInvitations(pending);
       if (mounted) {
         setState(() {
           _groups = groups;
+          _pendingInvitations = pending;
           _hasCachedContent = true;
           _isLoading = false;
           _isRefreshing = false;
@@ -126,6 +142,45 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
       _handleGroupsFailure('Request timed out while loading groups. Tap Retry to try again.');
     } catch (e) {
       _handleGroupsFailure(e.toString());
+    }
+  }
+
+  Future<void> _acceptPendingInvitation(GroupInvitationModel inv) async {
+    setState(() => _processingInvites.add(inv.id));
+    try {
+      await Injection.groupRepository.acceptInvitation(inv.id).timeout(_loadTimeout);
+      Injection.dataCache.invalidateAfterMutation();
+      await _loadGroups(forceRefresh: true);
+      if (mounted) {
+        AppSnackbar.showSuccess(
+          context,
+          'Joined ${inv.groupName ?? 'group'}!',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        AppSnackbar.showError(context, 'Could not accept invitation: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _processingInvites.remove(inv.id));
+      }
+    }
+  }
+
+  Future<void> _declinePendingInvitation(GroupInvitationModel inv) async {
+    setState(() => _processingInvites.add(inv.id));
+    try {
+      await Injection.groupRepository.declineInvitation(inv.id).timeout(_loadTimeout);
+      await _loadGroups(forceRefresh: true);
+    } catch (e) {
+      if (mounted) {
+        AppSnackbar.showError(context, 'Could not decline invitation: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _processingInvites.remove(inv.id));
+      }
     }
   }
 
@@ -331,6 +386,74 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
             message: _refreshErrorMessage!,
             onRetry: () => _loadGroups(forceRefresh: true),
           ),
+
+        if (_pendingInvitations.isNotEmpty) ...[
+          Text(
+            'Pending Invitations (${_pendingInvitations.length})',
+            style: AppTypography.labelLarge(isDark).copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          ..._pendingInvitations.map((inv) {
+            final busy = _processingInvites.contains(inv.id);
+            return Card(
+              margin: const EdgeInsets.only(bottom: AppSpacing.xs),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.mail_outline_rounded,
+                          color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                inv.groupName ?? 'Group Invitation',
+                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                              ),
+                              Text(
+                                'Invited by ${inv.inviterName ?? 'Group Admin'}',
+                                style: const TextStyle(fontSize: 12, color: Colors.grey),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: busy ? null : () => _declinePendingInvitation(inv),
+                          child: const Text('Decline'),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          onPressed: busy ? null : () => _acceptPendingInvitation(inv),
+                          child: busy
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                )
+                              : const Text('Accept'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+          const SizedBox(height: AppSpacing.sm),
+        ],
 
         // Frosted Info banner for invite code
         Container(

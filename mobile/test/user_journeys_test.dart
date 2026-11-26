@@ -441,17 +441,27 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Add Member to '), findsOneWidget);
-    final nameField = find.byType(TextField).first;
-    await tester.enterText(nameField, 'Rahul Sharma');
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Add to Group'));
+    final emailField = find
+        .descendant(of: find.byType(BottomSheet), matching: find.byType(TextField))
+        .first;
+    await tester.enterText(emailField, 'friend@evenbill.app');
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Add or Invite Member'));
     await tester.pumpAndSettle();
 
     expect(mockGroup.extraMembers.length, 1);
-    expect(mockGroup.extraMembers.first.fullName, 'Rahul Sharma');
+    expect(mockGroup.extraMembers.first.fullName, 'Verified Friend');
+    expect(mockGroup.extraMembers.first.email, 'friend@evenbill.app');
+
+    // Dismiss sheet and verify member in Members tab
+    await tester.tap(find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.byIcon(Icons.close_rounded),
+    ));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Members'));
     await tester.pumpAndSettle();
-    expect(find.text('Rahul Sharma'), findsOneWidget);
-    expect(find.text('MEMBER • Added directly'), findsOneWidget);
+    expect(find.text('Verified Friend'), findsOneWidget);
+    expect(find.text('MEMBER • friend@evenbill.app'), findsOneWidget);
   });
 
   testWidgets('Journey 14: Start a new group directly from OverviewScreen', (tester) async {

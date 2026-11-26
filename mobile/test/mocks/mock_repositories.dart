@@ -344,24 +344,68 @@ class MockGroupRepository extends GroupRepository {
     return found;
   }
 
+  final Map<String, String> registeredVerifiedUsers = {
+    'friend@evenbill.app': 'Verified Friend',
+    'abhay@evenbill.app': 'Abhay Gupta',
+  };
+
   @override
-  Future<GroupMemberModel> addGroupMember({
+  Future<GroupMemberAddResult> addGroupMember({
     required String groupId,
-    required String fullName,
-    String? email,
-    String? phoneNumber,
+    String? fullName,
+    required String email,
   }) async {
-    final member = GroupMemberModel(
-      id: 'm_${extraMembers.length + 4}',
-      userId: 'user_new_${fullName.hashCode}',
-      fullName: fullName.trim(),
-      email: (email != null && email.trim().isNotEmpty)
-          ? email.trim().toLowerCase()
-          : 'member.mock@member.evenbill.local',
-      role: 'MEMBER',
+    final cleanEmail = email.trim().toLowerCase();
+    final matchedName = registeredVerifiedUsers[cleanEmail];
+    if (matchedName != null) {
+      final member = GroupMemberModel(
+        id: 'm_${extraMembers.length + 4}',
+        userId: '11111111-1111-4111-8111-${(extraMembers.length + 100000000000).toString().padLeft(12, '0')}',
+        fullName: matchedName,
+        email: cleanEmail,
+        role: 'MEMBER',
+      );
+      extraMembers.add(member);
+      return GroupMemberAddResult(
+        membershipStatus: 'ADDED',
+        member: member,
+        fullName: matchedName,
+        email: cleanEmail,
+        message: 'Added $matchedName to group.',
+      );
+    }
+
+    final inv = await createInvitation(groupId: groupId, email: cleanEmail);
+    return GroupMemberAddResult(
+      membershipStatus: 'INVITATION_PENDING',
+      invitation: inv,
+      fullName: (fullName != null && fullName.trim().isNotEmpty)
+          ? fullName.trim()
+          : cleanEmail.split('@').first,
+      email: cleanEmail,
+      message: 'Pending invitation created for $cleanEmail.',
     );
-    extraMembers.add(member);
-    return member;
+  }
+
+  @override
+  Future<bool> removeGroupMember({
+    required String groupId,
+    required String userId,
+  }) async {
+    extraMembers.removeWhere((m) => m.userId == userId);
+    return true;
+  }
+
+  @override
+  Future<List<GroupInvitationModel>> listMyPendingInvitations() async {
+    return invitations
+        .where((i) => i.status == 'PENDING' && i.groupName != null)
+        .toList();
+  }
+
+  @override
+  Future<bool> declineInvitation(String invitationId) async {
+    return revokeInvitation(invitationId);
   }
 
   @override

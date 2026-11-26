@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../models/activity_model.dart';
 import '../models/entitlement_model.dart';
 import '../models/friend_model.dart';
+import '../models/group_invitation_model.dart';
 import '../models/group_model.dart';
 import '../models/user_model.dart';
 
@@ -49,6 +50,9 @@ class AppDataCache {
   List<FriendModel>? _friends;
   DateTime? _friendsFetchedAt;
 
+  List<GroupInvitationModel>? _pendingInvitations;
+  DateTime? _pendingInvitationsFetchedAt;
+
   final ValueNotifier<GroupLoadStatus> groupStatusNotifier =
       ValueNotifier<GroupLoadStatus>(GroupLoadStatus.loading);
   final ValueNotifier<int> overviewVersion = ValueNotifier<int>(0);
@@ -74,6 +78,7 @@ class AppDataCache {
   EntitlementModel? get cachedEntitlement => _entitlement;
   DateTime? get profileFetchedAt => _profileFetchedAt;
   List<FriendModel>? get cachedFriends => _friends;
+  List<GroupInvitationModel>? get cachedPendingInvitations => _pendingInvitations;
 
   List<GroupModel> get activeGroups =>
       (_groups ?? const <GroupModel>[]).where((g) => !g.isArchived).toList();
@@ -112,6 +117,16 @@ class AppDataCache {
   void setFriends(List<FriendModel> friends) {
     _friends = List.unmodifiable(friends);
     _friendsFetchedAt = DateTime.now();
+  }
+
+  bool isPendingInvitationsFresh() {
+    if (_pendingInvitations == null || _pendingInvitationsFetchedAt == null) return false;
+    return DateTime.now().difference(_pendingInvitationsFetchedAt!) <= defaultStaleDuration;
+  }
+
+  void setPendingInvitations(List<GroupInvitationModel> invitations) {
+    _pendingInvitations = List.unmodifiable(invitations);
+    _pendingInvitationsFetchedAt = DateTime.now();
   }
 
   /// Coalesces identical concurrent network futures under [key].
@@ -222,6 +237,7 @@ class AppDataCache {
     }
     _groupsFetchedAt = null;
     _friendsFetchedAt = null;
+    _pendingInvitationsFetchedAt = null;
     if (notifyOverview) {
       overviewVersion.value++;
     }
@@ -254,6 +270,8 @@ class AppDataCache {
     _profileFetchedAt = null;
     _friends = null;
     _friendsFetchedAt = null;
+    _pendingInvitations = null;
+    _pendingInvitationsFetchedAt = null;
     _inFlight.clear();
     groupStatusNotifier.value = GroupLoadStatus.loading;
     overviewVersion.value = 0;

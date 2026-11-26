@@ -1,3 +1,5 @@
+import 'group_invitation_model.dart';
+
 class GroupModel {
   final String id;
   final String name;
@@ -87,13 +89,51 @@ class GroupMemberModel {
 
   factory GroupMemberModel.fromJson(Map<String, dynamic> json) {
     return GroupMemberModel(
-      id: json['id'] as String,
-      userId: json['user_id'] as String,
+      id: json['id'] as String? ?? '',
+      userId: json['user_id'] as String? ?? '',
       fullName: json['full_name'] as String? ?? 'User',
       email: json['email'] as String? ?? '',
       avatarUrl: json['avatar_url'] as String?,
       role: json['role'] as String? ?? 'MEMBER',
       joinedAt: json['joined_at'] != null ? DateTime.tryParse(json['joined_at'] as String) : null,
+    );
+  }
+}
+
+class GroupMemberAddResult {
+  final String membershipStatus; // ADDED | INVITATION_PENDING
+  final GroupMemberModel? member;
+  final GroupInvitationModel? invitation;
+  final String fullName;
+  final String email;
+  final String? message;
+
+  const GroupMemberAddResult({
+    required this.membershipStatus,
+    this.member,
+    this.invitation,
+    required this.fullName,
+    required this.email,
+    this.message,
+  });
+
+  bool get isAdded => membershipStatus == 'ADDED';
+  bool get isInvitationPending => membershipStatus == 'INVITATION_PENDING';
+
+  factory GroupMemberAddResult.fromJson(Map<String, dynamic> json) {
+    final status = json['membership_status'] as String? ?? 'ADDED';
+    final invJson = json['invitation'];
+    final invitation = invJson is Map
+        ? GroupInvitationModel.fromJson(Map<String, dynamic>.from(invJson))
+        : null;
+    final member = status == 'ADDED' ? GroupMemberModel.fromJson(json) : null;
+    return GroupMemberAddResult(
+      membershipStatus: status,
+      member: member,
+      invitation: invitation,
+      fullName: json['full_name'] as String? ?? 'User',
+      email: json['email'] as String? ?? '',
+      message: json['message'] as String?,
     );
   }
 }

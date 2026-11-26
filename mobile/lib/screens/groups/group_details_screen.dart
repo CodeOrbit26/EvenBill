@@ -98,9 +98,11 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
   }
 
   void _showAddMemberSheet(BuildContext context) {
+    final emailController = TextEditingController();
     final nameController = TextEditingController();
-    final contactController = TextEditingController();
     bool isAdding = false;
+    GroupMemberAddResult? resultState;
+    String? inlineError;
 
     showModalBottomSheet(
       context: context,
@@ -109,6 +111,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
       builder: (ctx) => StatefulBuilder(
         builder: (sheetContext, setSheetState) {
           final isDark = Theme.of(sheetContext).brightness == Brightness.dark;
+          final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
 
           return Padding(
             padding: EdgeInsets.only(
@@ -140,31 +143,91 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                     ],
                   ),
                   Text(
-                    'Add someone directly by name so you can split bills and record settlements right away.',
+                    'Identify members by email. Registered accounts are added immediately using their profile; unregistered emails receive a pending group invitation.',
                     style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 12),
                   ),
                   const SizedBox(height: AppSpacing.md),
                   AppTextField(
-                    label: 'Member Name',
-                    hintText: 'e.g. Rahul Sharma',
-                    controller: nameController,
-                    prefixIcon: Icons.person_outline_rounded,
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  AppTextField(
-                    label: 'Email or Phone (Optional)',
-                    hintText: 'rahul@email.com or +91 98...',
-                    controller: contactController,
+                    label: 'Email Address',
+                    hintText: 'rahul@example.com',
+                    controller: emailController,
                     prefixIcon: Icons.alternate_email_rounded,
                     keyboardType: TextInputType.emailAddress,
                   ),
+                  const SizedBox(height: AppSpacing.sm),
+                  AppTextField(
+                    label: 'Member Name (Optional)',
+                    hintText: 'Optional label for invitation (profile name used if registered)',
+                    controller: nameController,
+                    prefixIcon: Icons.person_outline_rounded,
+                  ),
+                  if (inlineError != null) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    Text(
+                      inlineError!,
+                      style: const TextStyle(
+                        color: AppColors.negativeRed,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  if (resultState != null) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: (resultState!.isAdded ? AppColors.positiveGreen : Colors.orange)
+                            .withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: (resultState!.isAdded ? AppColors.positiveGreen : Colors.orange)
+                              .withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            resultState!.isAdded
+                                ? Icons.verified_user_rounded
+                                : Icons.hourglass_top_rounded,
+                            size: 18,
+                            color: resultState!.isAdded ? AppColors.positiveGreen : Colors.orange,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  resultState!.isAdded
+                                      ? 'Existing Account Found & Added'
+                                      : 'Invitation Pending',
+                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  resultState!.isAdded
+                                      ? '${resultState!.fullName} (${resultState!.email}) has been added to ${widget.group.name}.'
+                                      : '${resultState!.email} is not registered yet. Pending invitation created so they can join after registering.',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: AppSpacing.md),
                   SizedBox(
                     width: double.infinity,
                     height: 48,
                     child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                        backgroundColor: accent,
                         foregroundColor: isDark ? AppColors.darkBackground : Colors.white,
                       ),
                       icon: isAdding
@@ -175,50 +238,69 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                             )
                           : const Icon(Icons.person_add_rounded, size: 18),
                       label: Text(
-                        isAdding ? 'Adding...' : 'Add to Group',
+                        isAdding ? 'Identifying...' : 'Add or Invite Member',
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                       onPressed: isAdding
                           ? null
                           : () async {
-                              final name = nameController.text.trim();
-                              if (name.isEmpty) {
-                                AppSnackbar.showError(sheetContext, 'Please enter the member\'s name');
+                              final rawEmail = emailController.text.trim().toLowerCase();
+                              final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+                              if (!emailRegex.hasMatch(rawEmail)) {
+                                setSheetState(() {
+                                  inlineError = 'Please enter a valid email address';
+                                  resultState = null;
+                                });
                                 return;
                               }
-                              final contact = contactController.text.trim();
-                              final isEmail = contact.contains('@');
+                              final optionalName = nameController.text.trim();
 
-                              setSheetState(() => isAdding = true);
+                              setSheetState(() {
+                                isAdding = true;
+                                inlineError = null;
+                              });
                               try {
-                                final added = await Injection.groupRepository.addGroupMember(
+                                final res = await Injection.groupRepository.addGroupMember(
                                   groupId: widget.group.id,
-                                  fullName: name,
-                                  email: isEmail ? contact : null,
-                                  phoneNumber: (!isEmail && contact.isNotEmpty) ? contact : null,
+                                  email: rawEmail,
+                                  fullName: optionalName.isNotEmpty ? optionalName : null,
                                 );
-                                if (ctx.mounted) Navigator.pop(ctx);
+                                Injection.dataCache.invalidateAfterMutation();
                                 await _loadData();
+                                if (sheetContext.mounted) {
+                                  setSheetState(() {
+                                    isAdding = false;
+                                    resultState = res;
+                                    emailController.clear();
+                                    nameController.clear();
+                                  });
+                                }
                                 if (mounted) {
-                                  AppSnackbar.showSuccess(
-                                    context,
-                                    '${added.fullName} added to ${widget.group.name}!',
-                                  );
+                                  if (res.isAdded) {
+                                    AppSnackbar.showSuccess(
+                                      context,
+                                      'Added ${res.fullName} (${res.email}) to ${widget.group.name}!',
+                                    );
+                                  } else {
+                                    AppSnackbar.showInfo(
+                                      context,
+                                      'Invitation pending for ${res.email}.',
+                                    );
+                                  }
                                 }
                               } catch (e) {
                                 setSheetState(() => isAdding = false);
                                 if (e is ApiException && e.statusCode == 409) {
-                                  if (sheetContext.mounted) Navigator.pop(sheetContext);
+                                  Injection.dataCache.invalidateAfterMutation();
                                   await _loadData();
-                                  if (mounted) {
-                                    AppSnackbar.showWarning(
-                                      context,
-                                      'This member is already in the group or was added concurrently. Refreshing...',
-                                    );
+                                  if (sheetContext.mounted) {
+                                    setSheetState(() {
+                                      inlineError = 'This email is already an active member of this group.';
+                                    });
                                   }
                                 } else {
                                   if (sheetContext.mounted) {
-                                    AppSnackbar.showError(sheetContext, e.toString());
+                                    setSheetState(() => inlineError = e.toString());
                                   }
                                 }
                               }
@@ -229,7 +311,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                   Center(
                     child: TextButton.icon(
                       icon: const Icon(Icons.link_rounded, size: 16),
-                      label: const Text('Or share invite code / send email invite'),
+                      label: const Text('Or share invite code / manage pending invites'),
                       onPressed: () {
                         Navigator.pop(ctx);
                         _showInviteSheet(context);
@@ -1128,6 +1210,13 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
             final displayContact = m.email.endsWith('@member.evenbill.local')
                 ? 'Added directly'
                 : m.email;
+            final callerRole = members
+                .where((me) => me.userId == _currentUserId)
+                .firstOrNull
+                ?.role;
+            final canRemove = _currentUserId != null &&
+                ((callerRole == 'OWNER' || callerRole == 'ADMIN') || m.userId == _currentUserId) &&
+                m.role != 'OWNER';
 
             return Card(
               margin: const EdgeInsets.only(bottom: 8),
@@ -1138,9 +1227,40 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                   '${m.role} • $displayContact',
                   style: const TextStyle(fontSize: 12, color: Colors.grey),
                 ),
-                trailing: DebtIndicatorBadge(
-                  netAmount: netBal.netBalance,
-                  currency: netBal.currency,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    DebtIndicatorBadge(
+                      netAmount: netBal.netBalance,
+                      currency: netBal.currency,
+                    ),
+                    if (canRemove)
+                      IconButton(
+                        icon: const Icon(Icons.person_remove_outlined, size: 18),
+                        tooltip: m.userId == _currentUserId ? 'Leave Group' : 'Remove Member',
+                        onPressed: () async {
+                          try {
+                            await Injection.groupRepository.removeGroupMember(
+                              groupId: widget.group.id,
+                              userId: m.userId,
+                            );
+                            Injection.dataCache.invalidateAfterMutation();
+                            if (!context.mounted) return;
+                            if (m.userId == _currentUserId) {
+                              AppSnackbar.showInfo(context, 'You left ${widget.group.name}.');
+                              widget.onBack();
+                            } else {
+                              AppSnackbar.showSuccess(context, 'Removed ${m.fullName} from group.');
+                              await _loadData();
+                            }
+                          } catch (e) {
+                            if (context.mounted) {
+                              AppSnackbar.showError(context, 'Failed to update member: $e');
+                            }
+                          }
+                        },
+                      ),
+                  ],
                 ),
               ),
             );
