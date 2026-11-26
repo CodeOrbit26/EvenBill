@@ -124,84 +124,87 @@ class _EvenBillLogoPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Coordinate scale mapping from 120x120 viewBox
+    // Coordinate scale mapping from 120x120 official SVG viewBox
     final double scale = size.width / 120.0;
     canvas.save();
     canvas.scale(scale, scale);
 
-    Color topPillColor;
-    Color bottomPillColor;
-    Color rupeeColor;
-    Color counterweightColor;
+    late final Paint topPaint;
+    late final Paint bottomPaint;
+    late final Color fulcrumOuterColor;
+    late final Color fulcrumInnerColor;
+    late final Color counterweightColor;
 
-    switch (variant) {
-      case LogoVariant.standard:
-        topPillColor = AppColors.forestGreen;
-        bottomPillColor = AppColors.evergreen;
-        rupeeColor = AppColors.forestGreen;
-        counterweightColor = AppColors.mintAccent;
-        break;
-      case LogoVariant.dark:
-        topPillColor = AppColors.mintAccent;
-        bottomPillColor = const Color(0xFF4E9B80);
-        rupeeColor = AppColors.mintAccent;
-        counterweightColor = AppColors.warmBackground;
-        break;
-      case LogoVariant.monochrome:
-        topPillColor = AppColors.primaryText;
-        bottomPillColor = AppColors.primaryText;
-        rupeeColor = AppColors.primaryText;
-        counterweightColor = AppColors.primaryText;
-        break;
-      case LogoVariant.white:
-        topPillColor = Colors.white;
-        bottomPillColor = Colors.white;
-        rupeeColor = Colors.white;
-        counterweightColor = Colors.white;
-        break;
-    }
-
-    final topPaint = Paint()..color = topPillColor..style = PaintingStyle.fill;
-    final bottomPaint = Paint()..color = bottomPillColor..style = PaintingStyle.fill;
-    final counterPaint = Paint()..color = counterweightColor..style = PaintingStyle.fill;
-
-    // 1. Top Balance Capsule (width 66, height 20, rx 10 at (22, 28))
     final topRect = RRect.fromRectAndRadius(
       const Rect.fromLTWH(22, 28, 66, 20),
       const Radius.circular(10),
     );
-    canvas.drawRRect(topRect, topPaint);
-
-    // 2. Bottom Balance Capsule (width 66, height 20, rx 10 at (32, 72))
     final bottomRect = RRect.fromRectAndRadius(
       const Rect.fromLTWH(32, 72, 66, 20),
       const Radius.circular(10),
     );
+
+    switch (variant) {
+      case LogoVariant.standard:
+        topPaint = Paint()
+          ..shader = const LinearGradient(
+            colors: [AppColors.forestGreen, AppColors.evergreen],
+          ).createShader(const Rect.fromLTWH(20, 28, 70, 20));
+        bottomPaint = Paint()
+          ..shader = const LinearGradient(
+            colors: [AppColors.evergreen, AppColors.forestGreen],
+          ).createShader(const Rect.fromLTWH(30, 74, 70, 18));
+        fulcrumOuterColor = AppColors.mintAccent;
+        fulcrumInnerColor = AppColors.forestGreen;
+        counterweightColor = AppColors.mintAccent;
+        break;
+      case LogoVariant.dark:
+        topPaint = Paint()
+          ..shader = const LinearGradient(
+            colors: [AppColors.mintAccent, Color(0xFF4E9B80)],
+          ).createShader(const Rect.fromLTWH(20, 28, 70, 20));
+        bottomPaint = Paint()
+          ..shader = const LinearGradient(
+            colors: [Color(0xFF4E9B80), AppColors.mintAccent],
+          ).createShader(const Rect.fromLTWH(30, 74, 70, 18));
+        fulcrumOuterColor = AppColors.warmBackground;
+        fulcrumInnerColor = AppColors.darkBackground;
+        counterweightColor = AppColors.warmBackground;
+        break;
+      case LogoVariant.monochrome:
+        topPaint = Paint()..color = AppColors.primaryText;
+        bottomPaint = Paint()..color = AppColors.primaryText;
+        fulcrumOuterColor = AppColors.primaryText;
+        fulcrumInnerColor = AppColors.warmBackground;
+        counterweightColor = AppColors.primaryText;
+        break;
+      case LogoVariant.white:
+        topPaint = Paint()..color = Colors.white;
+        bottomPaint = Paint()..color = Colors.white;
+        fulcrumOuterColor = Colors.white;
+        fulcrumInnerColor = AppColors.forestGreen;
+        counterweightColor = Colors.white;
+        break;
+    }
+
+    // 1. Top & Bottom Balance Pills (matches evenbill_logo.svg)
+    canvas.drawRRect(topRect, topPaint);
     canvas.drawRRect(bottomRect, bottomPaint);
 
-    // 3. Central Currency Symbol (Rupee sign in the between)
-    final textPainter = TextPainter(
-      text: TextSpan(
-        text: '₹',
-        style: TextStyle(
-          color: rupeeColor,
-          fontSize: 22,
-          fontWeight: FontWeight.w900,
-          fontFamily: 'Inter',
-        ),
-      ),
-      textDirection: TextDirection.ltr,
+    // 2. Central Balancing Fulcrum
+    canvas.drawCircle(
+      const Offset(60, 60),
+      14,
+      Paint()..color = fulcrumOuterColor,
     );
-    textPainter.layout();
-    textPainter.paint(
-      canvas,
-      Offset(
-        60 - (textPainter.width / 2),
-        60 - (textPainter.height / 2) + 0.5,
-      ),
+    canvas.drawCircle(
+      const Offset(60, 60),
+      6,
+      Paint()..color = fulcrumInnerColor,
     );
 
-    // 4. Counterweight Balancing Nodes
+    // 3. Harmonic Offset Counterweights
+    final counterPaint = Paint()..color = counterweightColor;
     canvas.drawCircle(const Offset(98, 38), 6, counterPaint);
     canvas.drawCircle(const Offset(22, 82), 6, counterPaint);
 

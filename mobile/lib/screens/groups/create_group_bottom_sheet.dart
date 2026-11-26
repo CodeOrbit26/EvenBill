@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/constants/currency_constants.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -15,7 +16,9 @@ Future<GroupModel?> showCreateGroupModal({
 }) async {
   final nameController = TextEditingController();
   String selectedType = 'TRIP';
-  String selectedCurrency = defaultCurrency ?? 'INR';
+  String selectedCurrency = Injection.currencyPreference.resolveSync(
+    explicitOverride: defaultCurrency,
+  );
   bool simplifyDebts = true;
   bool isSubmitting = false;
 
@@ -26,15 +29,7 @@ Future<GroupModel?> showCreateGroupModal({
     builder: (ctx) => StatefulBuilder(
       builder: (modalContext, setModalState) {
         final isDark = Theme.of(modalContext).brightness == Brightness.dark;
-
-        final currencyOptions = [
-          {'code': 'INR', 'flag': '🇮🇳', 'label': 'INR (₹)'},
-          {'code': 'USD', 'flag': '🇺🇸', 'label': 'USD (\$)'},
-          {'code': 'EUR', 'flag': '🇪🇺', 'label': 'EUR (€)'},
-          {'code': 'GBP', 'flag': '🇬🇧', 'label': 'GBP (£)'},
-          {'code': 'JPY', 'flag': '🇯🇵', 'label': 'JPY (¥)'},
-          {'code': 'CAD', 'flag': '🇨🇦', 'label': 'CAD (C\$)'},
-        ];
+        final currencyOptions = CurrencyConstants.supportedCurrencies;
 
         return Padding(
           padding: EdgeInsets.only(
@@ -136,11 +131,11 @@ Future<GroupModel?> showCreateGroupModal({
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: currencyOptions.map((c) {
-                      final isSelected = selectedCurrency == c['code'];
+                      final isSelected = selectedCurrency == c.code;
                       return Padding(
                         padding: const EdgeInsets.only(right: 8.0),
                         child: ChoiceChip(
-                          label: Text('${c['flag']} ${c['code']}'),
+                          label: Text('${c.flag} ${c.code}'),
                           selected: isSelected,
                           selectedColor: isDark
                               ? AppColors.mintAccent.withOpacity(0.25)
@@ -152,7 +147,7 @@ Future<GroupModel?> showCreateGroupModal({
                                 : null,
                           ),
                           onSelected: (val) {
-                            if (val) setModalState(() => selectedCurrency = c['code']!);
+                            if (val) setModalState(() => selectedCurrency = c.code);
                           },
                         ),
                       );
@@ -195,12 +190,15 @@ Future<GroupModel?> showCreateGroupModal({
 
                             setModalState(() => isSubmitting = true);
                             try {
-                              final newGroup = await Injection.groupRepository.createGroup(
-                                name: name,
-                                groupType: selectedType,
-                                baseCurrency: selectedCurrency,
-                                simplifyDebts: simplifyDebts,
-                              );
+                              final newGroup = await Injection.groupRepository
+                                  .createGroup(
+                                    name: name,
+                                    groupType: selectedType,
+                                    baseCurrency: selectedCurrency,
+                                    simplifyDebts: simplifyDebts,
+                                  )
+                                  .timeout(const Duration(seconds: 20));
+                              Injection.dataCache.onGroupCreated(newGroup);
                               if (ctx.mounted) Navigator.pop(ctx, newGroup);
                               if (context.mounted) {
                                 AppSnackbar.showSuccess(context, 'Group "${newGroup.name}" created successfully!');

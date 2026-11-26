@@ -112,6 +112,8 @@ class AuthNotifier extends Notifier<AuthState> {
 
         if (event == AuthChangeEvent.signedOut) {
           _authEpoch++;
+          Injection.dataCache.clear();
+          Injection.currencyPreference.clear();
           _tokenStorage.clearAll();
           if (state.status != AuthStatus.expired) {
             state = const AuthState.unauthenticated();
@@ -189,6 +191,8 @@ class AuthNotifier extends Notifier<AuthState> {
     try {
       if (hasAccess) {
         final user = await _authRepository.getMe();
+        Injection.currencyPreference.syncFromUser(user);
+        Injection.dataCache.bindOwner(user.id);
         if (ref.mounted && epoch == _authEpoch) {
           state = AuthState.authenticated(user);
         }
@@ -198,6 +202,8 @@ class AuthNotifier extends Notifier<AuthState> {
       // No access token, but refresh token exists: try refresh
       await _authRepository.refreshToken();
       final user = await _authRepository.getMe();
+      Injection.currencyPreference.syncFromUser(user);
+      Injection.dataCache.bindOwner(user.id);
       if (ref.mounted && epoch == _authEpoch) {
         state = AuthState.authenticated(user);
       }
@@ -276,6 +282,8 @@ class AuthNotifier extends Notifier<AuthState> {
         password: password,
       );
       if (ref.mounted) {
+        Injection.currencyPreference.syncFromUser(user);
+        Injection.dataCache.bindOwner(user.id);
         state = AuthState.authenticated(user, setupSkipped: false);
       }
       return user;
@@ -306,6 +314,8 @@ class AuthNotifier extends Notifier<AuthState> {
         defaultCurrency: defaultCurrency,
       );
       if (ref.mounted) {
+        Injection.currencyPreference.syncFromUser(user);
+        Injection.dataCache.bindOwner(user.id);
         state = AuthState.authenticated(user, setupSkipped: false);
       }
       return user;
@@ -348,6 +358,8 @@ class AuthNotifier extends Notifier<AuthState> {
         password: password,
       );
       if (ref.mounted) {
+        Injection.currencyPreference.syncFromUser(user);
+        Injection.dataCache.bindOwner(user.id);
         state = AuthState.authenticated(user, setupSkipped: false);
       }
       return user;
@@ -379,6 +391,8 @@ class AuthNotifier extends Notifier<AuthState> {
         fullName: fullName,
       );
       if (ref.mounted) {
+        Injection.currencyPreference.syncFromUser(user);
+        Injection.dataCache.bindOwner(user.id);
         state = AuthState.authenticated(user, setupSkipped: false);
       }
       return user;
@@ -403,6 +417,8 @@ class AuthNotifier extends Notifier<AuthState> {
   /// Clears user session and tokens
   Future<void> signOut() async {
     _authEpoch++;
+    Injection.dataCache.clear();
+    Injection.currencyPreference.clear();
     await _authRepository.signOut();
     if (ref.mounted) {
       state = const AuthState.unauthenticated();
@@ -429,6 +445,8 @@ class AuthNotifier extends Notifier<AuthState> {
         defaultCurrency: defaultCurrency,
         avatarUrl: avatarUrl,
       );
+      Injection.currencyPreference.syncFromUser(updated);
+      Injection.dataCache.setProfile(updated);
       if (ref.mounted) {
         state = AuthState.authenticated(updated, setupSkipped: state.setupSkipped);
       }
@@ -440,6 +458,7 @@ class AuthNotifier extends Notifier<AuthState> {
 
   /// Manually update cached user in state
   void setUser(UserModel user) {
+    Injection.currencyPreference.syncFromUser(user);
     if (ref.mounted) {
       state = AuthState.authenticated(user, setupSkipped: state.setupSkipped);
     }

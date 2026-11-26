@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
@@ -22,7 +23,10 @@ class ActivityScreen extends StatefulWidget {
 
 class _ActivityScreenState extends State<ActivityScreen> {
   bool _isLoading = true;
+  bool _isRefreshing = false;
+  bool _hasLoadedOnce = false;
   String? _errorMessage;
+  String? _refreshError;
   ActivitySummaryModel _summary = ActivitySummaryModel.empty();
   List<ActivityItemModel> _activities = [];
 
@@ -48,31 +52,46 @@ class _ActivityScreenState extends State<ActivityScreen> {
 
   Future<void> _loadData() async {
     setState(() {
-      _isLoading = true;
-      _errorMessage = null;
+      if (_hasLoadedOnce) {
+        _isRefreshing = true;
+        _refreshError = null;
+      } else {
+        _isLoading = true;
+        _errorMessage = null;
+      }
     });
 
+    const timeout = Duration(seconds: 22);
     try {
-      final summaryFuture = Injection.activityRepository.getActivitySummary();
+      final summaryFuture = Injection.activityRepository.getActivitySummary().timeout(timeout);
       final activitiesFuture = Injection.activityRepository.listActivity(
         category: _categoryFilter == 'ALL' ? null : _categoryFilter,
         search: _searchController.text.trim(),
         limit: 50,
-      );
+      ).timeout(timeout);
 
       final results = await Future.wait([summaryFuture, activitiesFuture]);
       if (mounted) {
         setState(() {
           _summary = results[0] as ActivitySummaryModel;
           _activities = results[1] as List<ActivityItemModel>;
+          _hasLoadedOnce = true;
           _isLoading = false;
+          _isRefreshing = false;
+          _errorMessage = null;
+          _refreshError = null;
         });
       }
     } catch (e) {
       if (mounted) {
         setState(() {
-          _errorMessage = e.toString();
           _isLoading = false;
+          _isRefreshing = false;
+          if (_hasLoadedOnce) {
+            _refreshError = 'Unable to refresh activity. Showing cached feed.';
+          } else {
+            _errorMessage = e.toString();
+          }
         });
       }
     }
@@ -109,17 +128,22 @@ class _ActivityScreenState extends State<ActivityScreen> {
 
   Widget _buildBody(bool isDark) {
     if (_isLoading) {
-      return ListView(
-        padding: AppSpacing.screenPadding,
-        children: const [
-          LoadingSkeleton(width: double.infinity, height: 90, borderRadius: AppRadius.roundedMd),
-          SizedBox(height: AppSpacing.md),
-          ExpenseListSkeleton(),
-        ],
+      return ShimmerScope(
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: AppSpacing.screenPadding,
+          children: const [
+            SyncingProgressStrip(label: 'Loading activity feed...'),
+            SizedBox(height: AppSpacing.sm),
+            LoadingSkeleton(width: double.infinity, height: 90, borderRadius: AppRadius.roundedMd),
+            SizedBox(height: AppSpacing.md),
+            ExpenseListSkeleton(),
+          ],
+        ),
       );
     }
 
-    if (_errorMessage != null) {
+    if (_errorMessage != null && !_hasLoadedOnce) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24.0),
@@ -139,8 +163,18 @@ class _ActivityScreenState extends State<ActivityScreen> {
     }).toList();
 
     return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: AppSpacing.screenPadding,
       children: [
+        if (_isRefreshing) ...[
+          const SyncingProgressStrip(label: 'Refreshing activity feed...'),
+          const SizedBox(height: AppSpacing.sm),
+        ],
+        if (_refreshError != null && !_isRefreshing)
+          InlineRefreshErrorBanner(
+            message: _refreshError!,
+            onRetry: _loadData,
+          ),
         // Meaningful Spending Totals Card
         Container(
           decoration: BoxDecoration(

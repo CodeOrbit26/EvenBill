@@ -91,6 +91,51 @@ class _LiveGroupRepo extends MockGroupRepository {
   }
 }
 
+class _SoloGroupRepo extends MockGroupRepository {
+  final _StatefulLedgerBackend backend;
+  _SoloGroupRepo(this.backend);
+
+  GroupModel _soloGroup() => GroupModel(
+        id: backend.groupId,
+        name: 'Solo Trip',
+        groupType: 'TRIP',
+        baseCurrency: 'INR',
+        inviteCode: 'SOLO1234',
+        createdBy: backend.user1Id,
+        memberCount: 1,
+        netBalance: 0.0,
+      );
+
+  @override
+  Future<List<GroupModel>> listGroups() async => [_soloGroup()];
+
+  @override
+  Future<GroupDetailModel> getGroupDetails(String groupId) async {
+    return GroupDetailModel(
+      group: _soloGroup(),
+      members: [
+        GroupMemberModel(
+          id: 'm1',
+          userId: backend.user1Id,
+          fullName: 'Alice',
+          email: 'alice@test.com',
+          role: 'OWNER',
+        ),
+      ],
+      netBalances: [
+        NetBalanceModel(
+          userId: backend.user1Id,
+          fullName: 'Alice',
+          netBalance: 0.0,
+          currency: 'INR',
+        ),
+      ],
+      simplifiedDebts: const [],
+      bilateralDebts: const [],
+    );
+  }
+}
+
 class _LiveActivityRepo extends MockActivityRepository {
   final _StatefulLedgerBackend backend;
   final String activeUserId;
@@ -404,10 +449,10 @@ void main() {
       setMobileScreen(tester);
       final backend = _StatefulLedgerBackend();
       await configureMocksForUser(backend, backend.user1Id, 'Alice', 'alice@test.com');
-      final emptyGroupRepo = MockGroupRepository()..groups.clear();
+      final soloGroupRepo = _SoloGroupRepo(backend);
       final emptyFriendRepo = MockFriendRepository()..friends.clear();
       Injection.setMockRepositories(
-        group: emptyGroupRepo,
+        group: soloGroupRepo,
         friend: emptyFriendRepo,
       );
 

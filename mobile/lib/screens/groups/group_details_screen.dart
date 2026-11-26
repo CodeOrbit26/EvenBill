@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/theme/app_colors.dart';
@@ -11,6 +12,7 @@ import '../../core/widgets/financial/amount_display.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/widgets/feedback/empty_state_view.dart';
 import '../../core/widgets/feedback/error_state_view.dart';
+import '../../core/widgets/feedback/loading_skeleton.dart';
 import '../../core/widgets/inputs/app_text_field.dart';
 import '../../core/di/injection.dart';
 import '../../core/models/group_model.dart';
@@ -67,10 +69,13 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
       _errorMessage = null;
     });
 
+    const timeout = Duration(seconds: 22);
     try {
-      final userFuture = resolveAuthenticatedUser();
-      final detailFuture = Injection.groupRepository.getGroupDetails(widget.group.id);
-      final expensesFuture = Injection.expenseRepository.listGroupExpenses(widget.group.id);
+      final userFuture = resolveAuthenticatedUser().timeout(timeout);
+      final detailFuture =
+          Injection.groupRepository.getGroupDetails(widget.group.id).timeout(timeout);
+      final expensesFuture =
+          Injection.expenseRepository.listGroupExpenses(widget.group.id).timeout(timeout);
 
       final results = await Future.wait([detailFuture, expensesFuture]);
       final currentUser = await userFuture;
@@ -681,7 +686,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
         ),
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? const GroupDetailsLoadingSkeleton()
           : _errorMessage != null
               ? Center(
                   child: Padding(

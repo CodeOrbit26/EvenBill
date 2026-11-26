@@ -1,5 +1,7 @@
 import '../network/api_client.dart';
 import '../network/token_storage.dart';
+import '../services/app_data_cache.dart';
+import '../services/currency_preference.dart';
 import '../repositories/auth_repository.dart';
 import '../repositories/group_repository.dart';
 import '../repositories/expense_repository.dart';
@@ -12,6 +14,8 @@ import '../repositories/pro_repository.dart';
 class Injection {
   static TokenStorage? _tokenStorage;
   static ApiClient? _apiClient;
+  static CurrencyPreference? _currencyPreference;
+  static AppDataCache? _dataCache;
   static AuthRepository? _authRepository;
   static GroupRepository? _groupRepository;
   static ExpenseRepository? _expenseRepository;
@@ -23,6 +27,9 @@ class Injection {
 
   static TokenStorage get tokenStorage => _tokenStorage ??= TokenStorage();
   static ApiClient get apiClient => _apiClient ??= ApiClient(customTokenStorage: tokenStorage);
+  static CurrencyPreference get currencyPreference =>
+      _currencyPreference ??= CurrencyPreference(tokenStorage: tokenStorage);
+  static AppDataCache get dataCache => _dataCache ??= AppDataCache();
 
   static AuthRepository get authRepository =>
       _authRepository ??= AuthRepository(apiClient: apiClient, tokenStorage: tokenStorage);
@@ -71,11 +78,18 @@ class Injection {
     if (pro != null) _proRepository = pro;
     if (tokens != null) _tokenStorage = tokens;
     if (client != null) _apiClient = client;
+    _currencyPreference = CurrencyPreference(tokenStorage: tokenStorage);
+    _dataCache?.clear();
+    _dataCache = AppDataCache();
   }
 
   static void reset() {
+    _dataCache?.clear();
+    _currencyPreference?.clear();
     _tokenStorage = null;
     _apiClient = null;
+    _currencyPreference = null;
+    _dataCache = null;
     _authRepository = null;
     _groupRepository = null;
     _expenseRepository = null;

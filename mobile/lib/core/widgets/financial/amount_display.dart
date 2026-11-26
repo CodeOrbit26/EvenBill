@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import '../../constants/currency_constants.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_typography.dart';
 
@@ -20,71 +20,14 @@ class AmountDisplay extends StatelessWidget {
   });
 
   static String format(double amount, String currency, {bool showSign = false}) {
-    final formatter = NumberFormat.currency(
-      symbol: getCurrencySymbol(currency),
-      decimalDigits: 2,
-    );
-    final formatted = formatter.format(amount.abs());
-    if (showSign) {
-      if (amount > 0) return '+$formatted';
-      if (amount < 0) return '-$formatted';
-    }
-    return amount < 0 ? '-$formatted' : formatted;
+    return CurrencyConstants.formatAmount(amount, currency, showSign: showSign);
   }
 
   String _formatAmount() => format(amount, currency, showSign: showSign);
 
-  static String getCurrencySymbol(String code) {
-    switch (code.toUpperCase()) {
-      case 'EUR':
-        return '€';
-      case 'GBP':
-        return '£';
-      case 'INR':
-        return '₹';
-      case 'JPY':
-        return '¥';
-      case 'CAD':
-        return 'C\$';
-      case 'AUD':
-        return 'A\$';
-      case 'AED':
-        return 'AED ';
-      case 'SGD':
-        return 'S\$';
-      case 'CHF':
-        return 'CHF ';
-      case 'USD':
-      default:
-        return '\$';
-    }
-  }
+  static String getCurrencySymbol(String code) => CurrencyConstants.symbolFor(code);
 
-  static String getCurrencyFlag(String code) {
-    switch (code.toUpperCase()) {
-      case 'INR':
-        return '🇮🇳';
-      case 'EUR':
-        return '🇪🇺';
-      case 'GBP':
-        return '🇬🇧';
-      case 'JPY':
-        return '🇯🇵';
-      case 'CAD':
-        return '🇨🇦';
-      case 'AUD':
-        return '🇦🇺';
-      case 'AED':
-        return '🇦🇪';
-      case 'SGD':
-        return '🇸🇬';
-      case 'CHF':
-        return '🇨🇭';
-      case 'USD':
-      default:
-        return '🇺🇸';
-    }
-  }
+  static String getCurrencyFlag(String code) => CurrencyConstants.flagFor(code);
 
   Color _resolveColor(bool isDark) {
     if (overrideColor != null) return overrideColor!;

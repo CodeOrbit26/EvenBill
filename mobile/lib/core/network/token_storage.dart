@@ -7,6 +7,7 @@ class TokenStorage {
   static const _keyAccessToken = 'evenbill_access_token';
   static const _keyRefreshToken = 'evenbill_refresh_token';
   static const _keyUser = 'evenbill_cached_user';
+  static const _keyDefaultCurrency = 'evenbill_default_currency';
   static const _keyLastEmail = 'evenbill_last_email';
   static const _keyRememberEmail = 'evenbill_remember_email_enabled';
   static const _keySetupSkippedPrefix = 'evenbill_setup_skipped_';
@@ -82,10 +83,40 @@ class TokenStorage {
     await ensureFreshInstallCheck();
     final str = jsonEncode(user.toJson());
     _fallback[_keyUser] = str;
+    if (user.defaultCurrency.trim().isNotEmpty) {
+      _fallback[_keyDefaultCurrency] = user.defaultCurrency.trim().toUpperCase();
+    }
     if (_isTest) return;
     try {
       await _storage.write(key: _keyUser, value: str);
+      if (user.defaultCurrency.trim().isNotEmpty) {
+        await _storage.write(
+          key: _keyDefaultCurrency,
+          value: user.defaultCurrency.trim().toUpperCase(),
+        );
+      }
     } catch (_) {}
+  }
+
+  Future<void> saveDefaultCurrency(String currency) async {
+    await ensureFreshInstallCheck();
+    final normalized = currency.trim().toUpperCase();
+    _fallback[_keyDefaultCurrency] = normalized;
+    if (_isTest) return;
+    try {
+      await _storage.write(key: _keyDefaultCurrency, value: normalized);
+    } catch (_) {}
+  }
+
+  Future<String?> getDefaultCurrency() async {
+    await ensureFreshInstallCheck();
+    if (_isTest) return _fallback[_keyDefaultCurrency];
+    try {
+      return await _storage.read(key: _keyDefaultCurrency) ??
+          _fallback[_keyDefaultCurrency];
+    } catch (_) {
+      return _fallback[_keyDefaultCurrency];
+    }
   }
 
   Future<void> saveLastEmail(String email) async {
@@ -158,6 +189,7 @@ class TokenStorage {
     _fallback.remove(_keyAccessToken);
     _fallback.remove(_keyRefreshToken);
     _fallback.remove(_keyUser);
+    _fallback.remove(_keyDefaultCurrency);
     if (clearRememberedEmail) {
       _fallback.remove(_keyLastEmail);
       _fallback.remove(_keyRememberEmail);
@@ -167,6 +199,7 @@ class TokenStorage {
       await _storage.delete(key: _keyAccessToken);
       await _storage.delete(key: _keyRefreshToken);
       await _storage.delete(key: _keyUser);
+      await _storage.delete(key: _keyDefaultCurrency);
       if (clearRememberedEmail) {
         await _storage.delete(key: _keyLastEmail);
         await _storage.delete(key: _keyRememberEmail);
@@ -225,7 +258,18 @@ class InMemoryTokenStorage extends TokenStorage {
   @override
   Future<void> saveUser(UserModel user) async {
     _memory['user'] = jsonEncode(user.toJson());
+    if (user.defaultCurrency.trim().isNotEmpty) {
+      _memory['default_currency'] = user.defaultCurrency.trim().toUpperCase();
+    }
   }
+
+  @override
+  Future<void> saveDefaultCurrency(String currency) async {
+    _memory['default_currency'] = currency.trim().toUpperCase();
+  }
+
+  @override
+  Future<String?> getDefaultCurrency() async => _memory['default_currency'];
 
   @override
   Future<void> saveLastEmail(String email) async {
@@ -260,6 +304,7 @@ class InMemoryTokenStorage extends TokenStorage {
     _memory.remove('access_token');
     _memory.remove('refresh_token');
     _memory.remove('user');
+    _memory.remove('default_currency');
     if (clearRememberedEmail) {
       _memory.remove('last_email');
       _memory.remove('remember_email');

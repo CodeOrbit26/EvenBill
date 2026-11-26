@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../core/di/injection.dart';
+import '../../core/services/app_data_cache.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/widgets/logo/evenbill_logo.dart';
 import '../../core/models/group_model.dart';
 import '../../core/models/friend_model.dart';
@@ -49,8 +51,8 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
   bool _isOpenSearch = false;
   bool _isOpenActivity = false;
   bool _isScanningAndPaying = false;
-  int _overviewRefreshKey = 0;
-  String _activeCurrency = 'INR';
+  late String _activeCurrency;
+  late GroupLoadStatus _groupLoadStatus;
 
   // Settlement prefill
   FriendModel? _settlementFriend;
@@ -63,16 +65,78 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
   @override
   void initState() {
     super.initState();
+    _activeCurrency = Injection.currencyPreference.current;
+    _groupLoadStatus = Injection.dataCache.groupLoadStatus;
+    Injection.currencyPreference.notifier.addListener(_onCurrencyPrefChanged);
+    Injection.dataCache.groupStatusNotifier.addListener(_onGroupStatusChanged);
     _loadUserCurrency();
+  }
+
+  @override
+  void dispose() {
+    Injection.currencyPreference.notifier.removeListener(_onCurrencyPrefChanged);
+    Injection.dataCache.groupStatusNotifier.removeListener(_onGroupStatusChanged);
+    super.dispose();
+  }
+
+  void _onCurrencyPrefChanged() {
+    final next = Injection.currencyPreference.current;
+    if (mounted && next != _activeCurrency) {
+      setState(() => _activeCurrency = next);
+    }
+  }
+
+  void _onGroupStatusChanged() {
+    final next = Injection.dataCache.groupLoadStatus;
+    if (mounted && next != _groupLoadStatus) {
+      setState(() => _groupLoadStatus = next);
+    }
   }
 
   Future<void> _loadUserCurrency() async {
     try {
-      final user = await Injection.tokenStorage.getCachedUser();
-      if (user != null && user.defaultCurrency.isNotEmpty && mounted) {
-        setState(() => _activeCurrency = user.defaultCurrency);
+      final user = await Injection.authRepository.getCachedUser();
+      Injection.dataCache.bindOwner(user?.id);
+      final resolved = await Injection.currencyPreference.load(user: user);
+      if (mounted && resolved != _activeCurrency) {
+        setState(() => _activeCurrency = resolved);
       }
     } catch (_) {}
+  }
+
+  bool get _hasValidActiveGroup =>
+      Injection.dataCache.hasValidActiveGroup ||
+      (_selectedGroup != null && !_selectedGroup!.isArchived);
+
+  void _requestAddExpense({GroupModel? forGroup}) {
+    final targetGroup = forGroup ?? _selectedGroup;
+    if (targetGroup == null && !Injection.dataCache.hasValidActiveGroup) {
+      if (Injection.dataCache.groupLoadStatus == GroupLoadStatus.loading) {
+        AppSnackbar.showInfo(
+          context,
+          'Still checking your groups. Please wait a moment.',
+        );
+      } else if (Injection.dataCache.groupLoadStatus == GroupLoadStatus.error) {
+        AppSnackbar.showError(
+          context,
+          'Unable to verify your groups right now. Retry loading groups first.',
+        );
+      } else {
+        AppSnackbar.showInfo(
+          context,
+          'Create a group first before adding shared expenses.',
+        );
+        setState(() => _currentIndex = 1);
+      }
+      return;
+    }
+
+    setState(() {
+      if (forGroup != null) {
+        _selectedGroup = forGroup;
+      }
+      _isAddingExpense = true;
+    });
   }
 
   void _openSettlement({
@@ -123,9 +187,9 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
         onBack: () => setState(() => _isScanningAndPaying = false),
         defaultCurrency: _activeCurrency,
         onPaymentRecorded: (exp) {
+          Injection.dataCache.invalidateAfterMutation();
           setState(() {
             _isScanningAndPaying = false;
-            _overviewRefreshKey++;
           });
         },
       );
@@ -135,12 +199,14 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
       return AddEditExpenseScreen(
         initialExpense: _selectedExpense,
         preselectedGroupId: _selectedGroup?.id,
-        preselectedCurrency: _activeCurrency,
-        onSaved: () => setState(() {
-          _isAddingExpense = false;
-          _selectedExpense = null;
-          _overviewRefreshKey++;
-        }),
+        preselectedCurrency: _selectedExpense?.currency ?? _activeCurrency,
+        onSaved: () {
+          Injection.dataCache.invalidateAfterMutation();
+          setState(() {
+            _isAddingExpense = false;
+            _selectedExpense = null;
+          });
+        },
         onBack: () => setState(() {
           _isAddingExpense = false;
           _selectedExpense = null;
@@ -156,13 +222,15 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
         preselectedAmount: _settlementAmount,
         preselectedCurrency: _settlementCurrency,
         preselectedGroupId: _settlementGroupId,
-        onSettled: () => setState(() {
-          _isRecordingSettlement = false;
-          _settlementFriend = null;
-          _settlementRecipientId = null;
-          _settlementRecipientName = null;
-          _overviewRefreshKey++;
-        }),
+        onSettled: () {
+          Injection.dataCache.invalidateAfterMutation();
+          setState(() {
+            _isRecordingSettlement = false;
+            _settlementFriend = null;
+            _settlementRecipientId = null;
+            _settlementRecipientName = null;
+          });
+        },
         onBack: () => setState(() {
           _isRecordingSettlement = false;
           _settlementFriend = null;
@@ -176,10 +244,12 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
       return ExpenseDetailsScreen(
         expense: _selectedExpense!,
         onEdit: () => setState(() => _isAddingExpense = true),
-        onDelete: () => setState(() {
-          _selectedExpense = null;
-          _overviewRefreshKey++;
-        }),
+        onDelete: () {
+          Injection.dataCache.invalidateAfterMutation();
+          setState(() {
+            _selectedExpense = null;
+          });
+        },
         onBack: () => setState(() => _selectedExpense = null),
       );
     }
@@ -187,7 +257,7 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     if (_selectedGroup != null) {
       return GroupDetailsScreen(
         group: _selectedGroup!,
-        onAddExpense: () => setState(() => _isAddingExpense = true),
+        onAddExpense: () => _requestAddExpense(forGroup: _selectedGroup),
         onExpenseTap: (exp) => setState(() => _selectedExpense = exp),
         onSettleDebt: (debtorId, debtorName, creditorId, creditorName, amount, currency) {
           _openSettlement(
@@ -198,10 +268,12 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
             groupId: _selectedGroup!.id,
           );
         },
-        onBack: () => setState(() {
-          _selectedGroup = null;
-          _overviewRefreshKey++;
-        }),
+        onBack: () {
+          Injection.dataCache.invalidateAfterMutation();
+          setState(() {
+            _selectedGroup = null;
+          });
+        },
       );
     }
 
@@ -210,12 +282,18 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
         friend: _selectedFriend!,
         onSettleUp: () => _openSettlement(friend: _selectedFriend),
         onExpenseTap: (exp) => setState(() => _selectedExpense = exp),
-        onBack: () => setState(() {
-          _selectedFriend = null;
-          _overviewRefreshKey++;
-        }),
+        onBack: () {
+          Injection.dataCache.invalidateAfterMutation();
+          setState(() {
+            _selectedFriend = null;
+          });
+        },
       );
     }
+
+    final showAddExpenseFab = _currentIndex != 2 &&
+        _groupLoadStatus == GroupLoadStatus.loadedHasGroups &&
+        _hasValidActiveGroup;
 
     return Scaffold(
       appBar: _currentIndex == 0
@@ -237,15 +315,15 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
             )
           : null,
       body: _buildTabContent(),
-      floatingActionButton: _currentIndex == 2
-          ? null
-          : FloatingActionButton.extended(
+      floatingActionButton: showAddExpenseFab
+          ? FloatingActionButton.extended(
               backgroundColor: isDark ? AppColors.mintAccent : AppColors.forestGreen,
               foregroundColor: isDark ? AppColors.darkBackground : Colors.white,
               icon: const Icon(Icons.add_rounded, size: 22),
               label: const Text('Add Expense', style: TextStyle(fontWeight: FontWeight.w700)),
-              onPressed: () => setState(() => _isAddingExpense = true),
-            ),
+              onPressed: () => _requestAddExpense(),
+            )
+          : null,
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
@@ -275,14 +353,18 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     switch (_currentIndex) {
       case 0:
         return OverviewScreen(
-          key: ValueKey('overview_$_overviewRefreshKey'),
           onExpenseTap: (exp) => setState(() => _selectedExpense = exp),
           onGroupTap: (grp) => setState(() => _selectedGroup = grp),
           onSettleUpTap: () => _openSettlement(),
           onScanReceiptTap: () => setState(() => _isScanningAndPaying = true),
-          onAddExpenseTap: () => setState(() => _isAddingExpense = true),
+          onAddExpenseTap: () => _requestAddExpense(),
           onSessionExpired: widget.onSignOut,
-          onCurrencyChanged: (curr) => setState(() => _activeCurrency = curr),
+          onCurrencyChanged: (curr) {
+            Injection.currencyPreference.setCurrency(curr);
+            if (mounted && _activeCurrency != curr) {
+              setState(() => _activeCurrency = curr);
+            }
+          },
           onActivityTap: () => setState(() => _isOpenActivity = true),
         );
       case 1:
@@ -295,7 +377,12 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
         return ProfileSettingsScreen(
           currentThemeMode: widget.currentThemeMode,
           onThemeChanged: widget.onThemeChanged,
-          onCurrencyChanged: (curr) => setState(() => _activeCurrency = curr),
+          onCurrencyChanged: (curr) {
+            Injection.currencyPreference.setCurrency(curr);
+            if (mounted && _activeCurrency != curr) {
+              setState(() => _activeCurrency = curr);
+            }
+          },
           onOpenPaywall: () => setState(() => _isOpenPaywall = true),
           onSignOut: widget.onSignOut,
           onActivityTap: () => setState(() => _isOpenActivity = true),

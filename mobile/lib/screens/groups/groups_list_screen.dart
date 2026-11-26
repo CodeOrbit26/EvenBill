@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/theme/app_colors.dart';
@@ -33,46 +34,116 @@ class GroupsListScreen extends StatefulWidget {
 }
 
 class _GroupsListScreenState extends State<GroupsListScreen> {
+  static const Duration _loadTimeout = Duration(seconds: 22);
+
   bool _isLoading = true;
+  bool _isRefreshing = false;
+  bool _hasCachedContent = false;
   String? _errorMessage;
+  String? _refreshErrorMessage;
   List<GroupModel> _groups = [];
 
   @override
   void initState() {
     super.initState();
-    _loadGroups();
+    _restoreFromCacheAndLoad();
   }
 
-  Future<void> _loadGroups() async {
+  Future<void> _restoreFromCacheAndLoad() async {
+    try {
+      final cachedUser = await Injection.authRepository.getCachedUser();
+      Injection.dataCache.bindOwner(cachedUser?.id);
+    } catch (_) {}
+
+    if (Injection.dataCache.hasResolvedGroups &&
+        Injection.dataCache.cachedGroups != null &&
+        mounted) {
+      setState(() {
+        _groups = Injection.dataCache.cachedGroups!;
+        _hasCachedContent = true;
+        _isLoading = false;
+      });
+    } else {
+      Injection.dataCache.markGroupsLoading();
+    }
+
+    if (!Injection.dataCache.isGroupsFresh()) {
+      await _loadGroups(forceRefresh: !_hasCachedContent);
+    }
+  }
+
+  Future<void> _loadGroups({bool forceRefresh = false}) async {
+    if (!mounted) return;
+    final hasData = _hasCachedContent;
+
     setState(() {
-      _isLoading = true;
-      _errorMessage = null;
+      if (hasData) {
+        _isRefreshing = true;
+        _refreshErrorMessage = null;
+      } else {
+        _isLoading = true;
+        _errorMessage = null;
+      }
     });
 
+    if (!hasData) {
+      Injection.dataCache.markGroupsLoading();
+    }
+
     try {
-      final groups = await Injection.groupRepository.listGroups();
+      final groupsFuture = forceRefresh
+          ? Injection.groupRepository.listGroups().timeout(_loadTimeout)
+          : Injection.dataCache
+              .deduplicate('list_groups', () => Injection.groupRepository.listGroups())
+              .timeout(_loadTimeout);
+
+      final groups = await groupsFuture;
+      Injection.dataCache.setGroups(groups);
       if (mounted) {
         setState(() {
           _groups = groups;
+          _hasCachedContent = true;
           _isLoading = false;
+          _isRefreshing = false;
+          _errorMessage = null;
+          _refreshErrorMessage = null;
         });
       }
+    } on TimeoutException {
+      _handleGroupsFailure('Request timed out while loading groups. Tap Retry to try again.');
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _errorMessage = e.toString();
-          _isLoading = false;
-        });
-      }
+      _handleGroupsFailure(e.toString());
+    }
+  }
+
+  void _handleGroupsFailure(String message) {
+    Injection.dataCache.markGroupsError();
+    if (!mounted) return;
+    if (_hasCachedContent) {
+      setState(() {
+        _isLoading = false;
+        _isRefreshing = false;
+        _refreshErrorMessage = 'Could not refresh groups. Showing saved list.';
+      });
+    } else {
+      setState(() {
+        _errorMessage = message;
+        _isLoading = false;
+        _isRefreshing = false;
+      });
     }
   }
 
   void _showCreateGroupModal(BuildContext context) {
+    if (widget.onCreateGroup != null) {
+      widget.onCreateGroup!();
+      return;
+    }
     showCreateGroupModal(
       context: context,
-      defaultCurrency: widget.defaultCurrency,
+      defaultCurrency: widget.defaultCurrency ?? Injection.currencyPreference.current,
       onGroupCreated: (newGroup) {
-        _loadGroups();
+        _loadGroups(forceRefresh: true);
         widget.onGroupTap(newGroup);
       },
     );
@@ -132,11 +203,14 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
 
                       setDialogState(() => isJoining = true);
                       try {
-                        final group = await Injection.groupRepository.joinGroupByCode(code);
+                        final group = await Injection.groupRepository
+                            .joinGroupByCode(code)
+                            .timeout(_loadTimeout);
+                        Injection.dataCache.onGroupCreated(group);
                         if (ctx.mounted) Navigator.pop(ctx);
                         if (mounted) {
                           AppSnackbar.showSuccess(context, 'Successfully joined ${group.name}!');
-                          _loadGroups();
+                          _loadGroups(forceRefresh: true);
                           widget.onGroupTap(group);
                         }
                       } catch (e) {
@@ -148,7 +222,7 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
                               context,
                               'You are already a member or this invite code was already claimed. Refreshing groups...',
                             );
-                            _loadGroups();
+                            _loadGroups(forceRefresh: true);
                           }
                         } else {
                           if (ctx.mounted) {
@@ -200,7 +274,7 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: _loadGroups,
+        onRefresh: () => _loadGroups(forceRefresh: true),
         color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
         child: _buildBody(isDark),
       ),
@@ -208,33 +282,43 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
   }
 
   Widget _buildBody(bool isDark) {
-    if (_isLoading) {
+    if (_isLoading && !_hasCachedContent) {
+      return const GroupsListSkeleton();
+    }
+
+    if (_errorMessage != null && !_hasCachedContent) {
       return ListView(
-        padding: AppSpacing.screenPadding,
-        children: const [
-          LoadingSkeleton(width: double.infinity, height: 70, borderRadius: AppRadius.roundedMd),
-          SizedBox(height: AppSpacing.md),
-          ExpenseListSkeleton(),
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: ErrorStateView(
+              title: 'Could Not Load Groups',
+              message: _errorMessage!,
+              onRetry: () => _loadGroups(forceRefresh: true),
+            ),
+          ),
         ],
       );
     }
 
-    if (_errorMessage != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: ErrorStateView(
-            title: 'Could Not Load Groups',
-            message: _errorMessage!,
-            onRetry: _loadGroups,
-          ),
-        ),
-      );
-    }
+    final activeGroups = _groups.where((g) => !g.isArchived).toList();
 
     return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: AppSpacing.screenPadding,
       children: [
+        if (_isRefreshing)
+          const Padding(
+            padding: EdgeInsets.only(bottom: AppSpacing.xs),
+            child: SyncingProgressStrip(label: 'Refreshing groups...'),
+          ),
+        if (_refreshErrorMessage != null && !_isRefreshing)
+          InlineRefreshErrorBanner(
+            message: _refreshErrorMessage!,
+            onRetry: () => _loadGroups(forceRefresh: true),
+          ),
+
         // Frosted Info banner for invite code
         Container(
           decoration: BoxDecoration(
@@ -304,7 +388,7 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('Active Groups (${_groups.length})', style: AppTypography.labelLarge(isDark)),
+            Text('Active Groups (${activeGroups.length})', style: AppTypography.labelLarge(isDark)),
             TextButton.icon(
               icon: const Icon(Icons.add_rounded, size: 18),
               label: const Text('New Group', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
@@ -314,19 +398,20 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
         ),
         const SizedBox(height: AppSpacing.xs),
 
-        if (_groups.isEmpty)
+        if (activeGroups.isEmpty)
           Padding(
-            padding: const EdgeInsets.only(top: 32.0),
+            padding: const EdgeInsets.only(top: 24.0),
             child: EmptyStateView(
               icon: Icons.group_work_outlined,
               title: 'No Groups Yet',
-              description: 'Create a group for an upcoming trip, shared apartment, or event to start splitting bills.',
-              buttonLabel: 'Create Your First Group',
+              description:
+                  'Create a group before adding shared expenses for a trip, shared apartment, or event.',
+              buttonLabel: 'Create Group',
               onButtonPressed: () => _showCreateGroupModal(context),
             ),
           )
-        else
-          ..._groups.map(
+        else ...[
+          ...activeGroups.map(
             (grp) => Container(
               margin: const EdgeInsets.only(bottom: 12),
               decoration: BoxDecoration(
@@ -523,6 +608,7 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
               ),
             ),
           ),
+        ],
       ],
     );
   }

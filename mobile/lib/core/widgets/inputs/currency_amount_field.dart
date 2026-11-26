@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../constants/currency_constants.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
@@ -13,7 +14,7 @@ class CurrencyAmountField extends StatelessWidget {
   const CurrencyAmountField({
     super.key,
     required this.controller,
-    this.currency = 'USD',
+    this.currency = CurrencyConstants.defaultCurrency,
     this.onCurrencyTap,
     this.onChanged,
   });
@@ -96,7 +97,7 @@ class CurrencyAmountField extends StatelessWidget {
               ),
               onChanged: onChanged,
               decoration: InputDecoration(
-                hintText: '0.00',
+                hintText: CurrencyConstants.decimalsFor(currency) == 0 ? '0' : '0.00',
                 hintStyle: AppTypography.numericLarge(
                   isDark,
                   color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,

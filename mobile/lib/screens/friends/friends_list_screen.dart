@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
@@ -45,7 +46,12 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
     });
 
     try {
-      final friends = await Injection.friendRepository.listFriends();
+      final friends = await Injection.dataCache.deduplicate(
+        'friends:list',
+        () => Injection.friendRepository
+            .listFriends()
+            .timeout(const Duration(seconds: 22)),
+      );
       if (mounted) {
         setState(() {
           _friends = friends;
@@ -182,15 +188,20 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
 
   Widget _buildBody(bool isDark) {
     if (_isLoading) {
-      return ListView(
-        padding: AppSpacing.screenPadding,
-        children: const [
-          LoadingSkeleton(width: double.infinity, height: 70, borderRadius: AppRadius.roundedMd),
-          SizedBox(height: AppSpacing.sm),
-          LoadingSkeleton(width: double.infinity, height: 60, borderRadius: AppRadius.roundedMd),
-          SizedBox(height: AppSpacing.sm),
-          LoadingSkeleton(width: double.infinity, height: 60, borderRadius: AppRadius.roundedMd),
-        ],
+      return ShimmerScope(
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: AppSpacing.screenPadding,
+          children: const [
+            SyncingProgressStrip(label: 'Loading friends...'),
+            SizedBox(height: AppSpacing.sm),
+            LoadingSkeleton(width: double.infinity, height: 70, borderRadius: AppRadius.roundedMd),
+            SizedBox(height: AppSpacing.md),
+            LoadingSkeleton(width: double.infinity, height: 60, borderRadius: AppRadius.roundedMd),
+            SizedBox(height: AppSpacing.sm),
+            LoadingSkeleton(width: double.infinity, height: 60, borderRadius: AppRadius.roundedMd),
+          ],
+        ),
       );
     }
 
@@ -209,7 +220,7 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
 
     double totalOwedToMe = 0.0;
     double totalIOwe = 0.0;
-    String currency = 'INR';
+    String currency = Injection.currencyPreference.current;
     for (final f in _friends) {
       currency = f.currency;
       if (f.netBalance > 0) {

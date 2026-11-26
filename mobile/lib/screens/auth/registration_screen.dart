@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/constants/currency_constants.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -37,19 +38,12 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
   final _emailController = TextEditingController();
   final _phoneController = TextEditingController();
   final _passwordController = TextEditingController();
-  String _selectedCurrency = 'USD';
+  String _selectedCurrency = CurrencyConstants.defaultCurrency;
   bool _isLoading = false;
   bool _isSocialLoading = false;
 
-  final List<String> _currencies = [
-    'USD',
-    'EUR',
-    'GBP',
-    'INR',
-    'JPY',
-    'CAD',
-    'AUD',
-  ];
+  List<String> get _currencies =>
+      CurrencyConstants.supportedCurrencies.map((c) => c.code).toList();
 
   @override
   void dispose() {

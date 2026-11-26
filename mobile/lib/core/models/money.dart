@@ -1,4 +1,4 @@
-import 'package:intl/intl.dart';
+import '../constants/currency_constants.dart';
 
 class Money {
   final double amount;
@@ -10,15 +10,14 @@ class Money {
   });
 
   String format({bool includeSign = false}) {
-    final format = NumberFormat.simpleCurrency(name: currency);
-    final formatted = format.format(amount.abs());
-    if (includeSign) {
-      if (amount > 0) return '+$formatted';
-      if (amount < 0) return '-$formatted';
-    }
-    return amount < 0 ? '-$formatted' : formatted;
+    return CurrencyConstants.formatAmount(
+      amount,
+      currency,
+      showSign: includeSign,
+    );
   }
 
   @override
-  String toString() => '$currency ${amount.toStringAsFixed(2)}';
+  String toString() =>
+      '${CurrencyConstants.normalize(currency)} ${amount.toStringAsFixed(CurrencyConstants.decimalsFor(currency))}';
 }

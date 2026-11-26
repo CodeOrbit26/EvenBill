@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../core/constants/currency_constants.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/buttons/primary_button.dart';
+import '../../core/widgets/feedback/loading_skeleton.dart';
 import '../../core/di/injection.dart';
 import '../../core/models/spending_insights_model.dart';
 import '../../core/models/entitlement_model.dart';
@@ -34,7 +37,10 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
   @override
   void initState() {
     super.initState();
-    _selectedCurrency = widget.initialCurrency ?? 'USD';
+    _selectedCurrency = widget.initialCurrency ??
+        (Injection.currencyPreference.hasExplicitUserCurrency
+            ? Injection.currencyPreference.current
+            : 'USD');
     _loadData();
   }
 
@@ -44,17 +50,26 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
       _errorMessage = null;
     });
 
+    const timeout = Duration(seconds: 22);
     try {
-      final ent = await Injection.subscriptionRepository.getEntitlements();
-      final insights = await Injection.proRepository.getSpendingInsights(
-        groupId: widget.groupId,
-        currency: _selectedCurrency,
-      );
+      if ((widget.initialCurrency == null || widget.initialCurrency!.trim().isEmpty) &&
+          Injection.currencyPreference.hasExplicitUserCurrency) {
+        _selectedCurrency = await Injection.currencyPreference.load();
+      }
+      final results = await Future.wait([
+        Injection.subscriptionRepository.getEntitlements().timeout(timeout),
+        Injection.proRepository
+            .getSpendingInsights(
+              groupId: widget.groupId,
+              currency: _selectedCurrency,
+            )
+            .timeout(timeout),
+      ]);
 
       if (mounted) {
         setState(() {
-          _entitlements = ent;
-          _insights = insights;
+          _entitlements = results[0] as EntitlementModel;
+          _insights = results[1] as SpendingInsightsModel;
           _isLoading = false;
         });
       }
@@ -101,19 +116,31 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
               setState(() => _selectedCurrency = curr);
               _loadData();
             },
-            itemBuilder: (context) => [
-              const PopupMenuItem(value: 'USD', child: Text('USD (\$)')),
-              const PopupMenuItem(value: 'EUR', child: Text('EUR (€)')),
-              const PopupMenuItem(value: 'GBP', child: Text('GBP (£)')),
-              const PopupMenuItem(value: 'INR', child: Text('INR (₹)')),
-              const PopupMenuItem(value: 'CAD', child: Text('CAD (\$)')),
-            ],
+            itemBuilder: (context) => CurrencyConstants.supportedCurrencies
+                .map(
+                  (c) => PopupMenuItem<String>(
+                    value: c.code,
+                    child: Text('${c.code} (${c.symbol.trim()})'),
+                  ),
+                )
+                .toList(),
           ),
         ],
       ),
       body: SafeArea(
         child: _isLoading
-            ? const Center(child: CircularProgressIndicator())
+            ? ShimmerScope(
+                child: ListView(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  children: const [
+                    SyncingProgressStrip(label: 'Loading spending insights...'),
+                    SizedBox(height: AppSpacing.md),
+                    LoadingSkeleton(width: double.infinity, height: 110, borderRadius: AppRadius.roundedMd),
+                    SizedBox(height: AppSpacing.md),
+                    ExpenseListSkeleton(itemCount: 3),
+                  ],
+                ),
+              )
             : _errorMessage != null
                 ? Center(
                     child: Padding(
@@ -230,7 +257,7 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
                 Text('Your Net Spending', style: AppTypography.labelSmall()),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
-                  '$_selectedCurrency ${personalShare.toStringAsFixed(2)}',
+                  '$_selectedCurrency ${personalShare.toStringAsFixed(CurrencyConstants.decimalsFor(_selectedCurrency))}',
                   style: AppTypography.headlineSmall().copyWith(
                     fontWeight: FontWeight.bold,
                     color: AppColors.primaryForest,
@@ -257,7 +284,7 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
                 Text('Total Paid by You', style: AppTypography.labelSmall()),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
-                  '$_selectedCurrency ${totalPaid.toStringAsFixed(2)}',
+                  '$_selectedCurrency ${totalPaid.toStringAsFixed(CurrencyConstants.decimalsFor(_selectedCurrency))}',
                   style: AppTypography.headlineSmall().copyWith(
                     fontWeight: FontWeight.bold,
                     color: AppColors.secondaryEvergreen,

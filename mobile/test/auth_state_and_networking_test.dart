@@ -1089,8 +1089,29 @@ void main() {
       expect(isPlaceholderUserId(spyExpense.lastPayers!.single.userId), isFalse);
       expect(spyExpense.lastParticipantIds, containsAll(<String>[canonicalUuid, member2Uuid, member3Uuid]));
 
-      // 2) Direct / personal (non-group) expense
-      mockGroup.groupList.clear();
+      // 2) Direct / personal (non-group) expense (with 2 active groups so no single group is auto-selected)
+      mockGroup.groupList
+        ..clear()
+        ..addAll(const [
+          GroupModel(
+            id: groupUuid,
+            name: 'Beach Villa',
+            groupType: 'TRIP',
+            baseCurrency: 'USD',
+            inviteCode: 'BEACH01',
+            createdBy: canonicalUuid,
+            memberCount: 3,
+          ),
+          GroupModel(
+            id: '44444444-4444-4444-8444-444444444444',
+            name: 'City Apt',
+            groupType: 'HOME',
+            baseCurrency: 'USD',
+            inviteCode: 'CITY001',
+            createdBy: canonicalUuid,
+            memberCount: 2,
+          ),
+        ]);
       bool directSaved = false;
       await tester.pumpWidget(ProviderScope(
         key: const ValueKey('direct_scope'),

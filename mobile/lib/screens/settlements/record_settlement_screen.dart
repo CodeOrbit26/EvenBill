@@ -1,10 +1,14 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../core/constants/currency_constants.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/buttons/primary_button.dart';
 import '../../core/widgets/buttons/action_pill.dart';
+import '../../core/widgets/financial/amount_display.dart';
 import '../../core/widgets/inputs/currency_amount_field.dart';
+import '../../core/widgets/inputs/currency_picker_sheet.dart';
 import '../../core/widgets/inputs/app_text_field.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/di/injection.dart';
@@ -44,7 +48,7 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
   String? _currentUserId;
   String? _recipientId;
   String _recipientName = 'Member';
-  String _currency = 'INR';
+  String _currency = CurrencyConstants.defaultCurrency;
   String _paymentMethod = 'UPI'; // UPI, CASH, BANK_TRANSFER
   bool _isYouPaying = true;
   bool _isLoadingPartners = true;
@@ -59,33 +63,47 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
     if (widget.preselectedFriend != null) {
       _recipientId = widget.preselectedFriend!.id;
       _recipientName = widget.preselectedFriend!.name;
-      _currency = widget.preselectedFriend!.currency;
-      _amountController.text = widget.preselectedFriend!.netBalance.abs().toStringAsFixed(2);
+      _currency = CurrencyConstants.normalize(widget.preselectedFriend!.currency);
+      final decimals = CurrencyConstants.decimalsFor(_currency);
+      _amountController.text = widget.preselectedFriend!.netBalance.abs().toStringAsFixed(decimals);
       _isYouPaying = widget.preselectedFriend!.netBalance < 0;
     } else if (widget.preselectedRecipientId != null) {
       _recipientId = widget.preselectedRecipientId;
       _recipientName = widget.preselectedRecipientName ?? 'Member';
-      _currency = widget.preselectedCurrency ?? 'INR';
+      _currency = Injection.currencyPreference.resolveSync(
+        explicitOverride: widget.preselectedCurrency,
+      );
+      final decimals = CurrencyConstants.decimalsFor(_currency);
       if (widget.preselectedAmount != null && widget.preselectedAmount! > 0) {
-        _amountController.text = widget.preselectedAmount!.toStringAsFixed(2);
+        _amountController.text = widget.preselectedAmount!.toStringAsFixed(decimals);
       } else {
-        _amountController.text = '500.00';
+        _amountController.text = decimals == 0 ? '500' : '500.00';
       }
     } else {
-      _currency = widget.preselectedCurrency ?? 'INR';
-      _amountController.text = '500.00';
+      _currency = Injection.currencyPreference.resolveSync(
+        explicitOverride: widget.preselectedCurrency,
+      );
+      final decimals = CurrencyConstants.decimalsFor(_currency);
+      _amountController.text = decimals == 0 ? '500' : '500.00';
     }
 
     _loadPartners();
   }
 
   Future<void> _loadPartners() async {
+    const timeout = Duration(seconds: 22);
     try {
       var cachedUser = await Injection.tokenStorage.getCachedUser();
       if (cachedUser == null) {
         try {
-          cachedUser = await Injection.authRepository.getMe();
+          cachedUser = await Injection.authRepository.getMe().timeout(timeout);
         } catch (_) {}
+      }
+      final preferredCurrency = await Injection.currencyPreference.load(user: cachedUser);
+      if (mounted &&
+          widget.preselectedFriend == null &&
+          (widget.preselectedCurrency == null || widget.preselectedCurrency!.isEmpty)) {
+        setState(() => _currency = preferredCurrency);
       }
       final currentUserId = cachedUser?.id;
       final byUserId = <String, FriendModel>{};
@@ -208,6 +226,7 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
       );
 
       if (mounted) {
+        Injection.dataCache.invalidateAfterMutation();
         AppSnackbar.showSuccess(
           context,
           'Settlement of $_currency $amtText with $_recipientName recorded! Debt balances cleared.',
@@ -226,11 +245,7 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    final currencySign = _currency == 'INR'
-        ? '₹'
-        : (_currency == 'EUR'
-            ? '€'
-            : (_currency == 'GBP' ? '£' : '\$'));
+    final currencySign = AmountDisplay.getCurrencySymbol(_currency);
 
     return Scaffold(
       appBar: AppBar(
@@ -372,45 +387,14 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
                 controller: _amountController,
                 currency: _currency,
                 onCurrencyTap: () {
-                  final currencies = [
-                    {'code': 'INR', 'flag': '🇮🇳', 'name': 'Indian Rupee (₹)'},
-                    {'code': 'USD', 'flag': '🇺🇸', 'name': 'US Dollar (\$)'},
-                    {'code': 'EUR', 'flag': '🇪🇺', 'name': 'Euro (€)'},
-                    {'code': 'GBP', 'flag': '🇬🇧', 'name': 'British Pound (£)'},
-                    {'code': 'JPY', 'flag': '🇯🇵', 'name': 'Japanese Yen (¥)'},
-                    {'code': 'CAD', 'flag': '🇨🇦', 'name': 'Canadian Dollar (C\$)'},
-                  ];
-                  showModalBottomSheet(
+                  showCurrencyPickerSheet(
                     context: context,
-                    shape: const RoundedRectangleBorder(borderRadius: AppRadius.roundedTopSheet),
-                    builder: (ctx) => SafeArea(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Text('Select Settlement Currency', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                          ),
-                          const Divider(height: 1),
-                          Flexible(
-                            child: ListView(
-                              shrinkWrap: true,
-                              children: currencies.map((c) => ListTile(
-                                leading: Text(c['flag']!, style: const TextStyle(fontSize: 22)),
-                                title: Text(c['name']!, style: const TextStyle(fontWeight: FontWeight.w600)),
-                                trailing: _currency == c['code']
-                                    ? Icon(Icons.check_circle_rounded, color: isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                                    : null,
-                                onTap: () {
-                                  setState(() => _currency = c['code']!);
-                                  Navigator.pop(ctx);
-                                },
-                              )).toList(),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                    selectedCurrency: _currency,
+                    title: 'Select Settlement Currency',
+                    badgeText: 'Preserved on record',
+                    onSelected: (selected) {
+                      setState(() => _currency = selected.code);
+                    },
                   );
                 },
               ),

@@ -1,9 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../di/injection.dart';
 import '../network/api_client.dart';
 import '../network/token_storage.dart';
 import '../models/user_model.dart';
 import '../constants/api_constants.dart';
+import '../constants/currency_constants.dart';
 import '../services/supabase_service.dart';
 import '../services/google_auth_service.dart';
 
@@ -111,7 +113,7 @@ class AuthRepository {
     String? fallbackFullName,
     String? fallbackAvatarUrl,
     String? fallbackPhoneNumber,
-    String defaultCurrency = 'USD',
+    String defaultCurrency = CurrencyConstants.defaultCurrency,
     bool forceHasPassword = false,
   }) async {
     await tokenStorage.saveTokens(
@@ -141,7 +143,7 @@ class AuthRepository {
     required String password,
     required String fullName,
     String? phoneNumber,
-    String defaultCurrency = 'USD',
+    String defaultCurrency = CurrencyConstants.defaultCurrency,
   }) async {
     final cleanEmail = email.trim().toLowerCase();
     final cleanName = fullName.trim();
@@ -446,6 +448,9 @@ class AuthRepository {
       UserModel.fromJson(res as Map<String, dynamic>),
     );
     await tokenStorage.saveUser(user);
+    Injection.dataCache.bindOwner(user.id);
+    Injection.dataCache.setProfile(user);
+    Injection.currencyPreference.syncFromUser(user);
     return user;
   }
 
@@ -474,6 +479,9 @@ class AuthRepository {
       UserModel.fromJson(res as Map<String, dynamic>),
     );
     await tokenStorage.saveUser(user);
+    Injection.dataCache.bindOwner(user.id);
+    Injection.dataCache.setProfile(user);
+    Injection.currencyPreference.syncFromUser(user);
     return user;
   }
 
@@ -506,6 +514,8 @@ class AuthRepository {
     } catch (_) {
       // Best-effort remote revocation
     } finally {
+      Injection.dataCache.clear();
+      Injection.currencyPreference.clear();
       await tokenStorage.clearAll();
     }
   }

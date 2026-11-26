@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../core/constants/currency_constants.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -6,9 +8,13 @@ import '../../core/widgets/buttons/primary_button.dart';
 import '../../core/widgets/buttons/action_pill.dart';
 import '../../core/widgets/inputs/app_text_field.dart';
 import '../../core/widgets/inputs/currency_amount_field.dart';
+import '../../core/widgets/inputs/currency_picker_sheet.dart';
 import '../../core/widgets/financial/category_icon.dart';
 import '../../core/widgets/financial/amount_display.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
+import '../../core/widgets/feedback/empty_state_view.dart';
+import '../../core/widgets/feedback/error_state_view.dart';
+import '../../core/widgets/feedback/loading_skeleton.dart';
 import '../../core/di/injection.dart';
 import '../../core/models/expense_model.dart';
 import '../../core/models/group_model.dart';
@@ -16,6 +22,7 @@ import '../../core/models/friend_model.dart';
 import '../../core/models/entitlement_model.dart';
 import '../../core/models/user_model.dart';
 import '../../core/utils/identity_utils.dart';
+import '../groups/create_group_bottom_sheet.dart';
 import 'receipt_review_modal.dart';
 import 'split_preset_picker_modal.dart';
 import '../bank/bank_import_sheet.dart';
@@ -46,14 +53,17 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
   final _descriptionController = TextEditingController();
   final _notesController = TextEditingController();
 
-  String _selectedCurrency = 'INR';
+  String _selectedCurrency = CurrencyConstants.defaultCurrency;
   String _selectedCategory = 'FOOD';
   String? _selectedGroupId; // null means Direct Expense (No Group)
   UserModel? _currentUser;
   String _paidByUserId = '';
   String _paidByName = 'You';
   bool _hasExplicitPayerSelection = false;
+  bool _isLoadingContext = true;
+  bool _hasManualCurrencySelection = false;
   String? _contextLoadError;
+  String? _blockingFetchError;
   String _splitType = 'EQUAL'; // EQUAL, EXACT, PERCENTAGE, SHARES, ADJUSTMENT, ITEMIZED
   bool _isSubmitting = false;
   bool _isDirty = false;
@@ -82,9 +92,11 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.preselectedCurrency != null && widget.preselectedCurrency!.isNotEmpty) {
-      _selectedCurrency = widget.preselectedCurrency!;
-    }
+    _selectedCurrency = Injection.currencyPreference.resolveSync(
+      explicitOverride: widget.preselectedCurrency,
+    );
+    _hasManualCurrencySelection =
+        widget.preselectedCurrency != null && widget.preselectedCurrency!.trim().isNotEmpty;
     _amountController.addListener(_markDirty);
     _descriptionController.addListener(_markDirty);
     _notesController.addListener(_markDirty);
@@ -93,9 +105,10 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
 
     if (widget.initialExpense != null) {
       final exp = widget.initialExpense!;
-      _amountController.text = exp.totalAmount.toStringAsFixed(2);
+      final decimals = CurrencyConstants.decimalsFor(exp.currency);
+      _amountController.text = exp.totalAmount.toStringAsFixed(decimals);
       _descriptionController.text = exp.description;
-      _selectedCurrency = exp.currency;
+      _selectedCurrency = CurrencyConstants.normalize(exp.currency);
       _selectedCategory = exp.category.toUpperCase();
       _selectedGroupId = exp.groupId;
       _splitType = exp.splitType.toUpperCase();
@@ -137,32 +150,63 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
     super.dispose();
   }
 
+  List<GroupModel> get _activeGroups =>
+      _groups.where((g) => !g.isArchived).toList();
+
   Future<void> _loadContextData() async {
+    if (mounted) {
+      setState(() {
+        _isLoadingContext = true;
+        _blockingFetchError = null;
+        _contextLoadError = null;
+      });
+    }
+
+    const requestTimeout = Duration(seconds: 22);
     try {
       final currentUser = await resolveAuthenticatedUser();
-      final groups = await Injection.groupRepository.listGroups();
-      final friends = await Injection.friendRepository.listFriends();
-      try {
-        final ent = await Injection.subscriptionRepository.getEntitlements();
-        if (mounted) setState(() => _entitlement = ent);
-      } catch (_) {}
+      final results = await Future.wait([
+        Injection.dataCache.deduplicate(
+          'groups:list',
+          () => Injection.groupRepository.listGroups().timeout(requestTimeout),
+        ),
+        Injection.dataCache.deduplicate(
+          'friends:list',
+          () => Injection.friendRepository
+              .listFriends()
+              .timeout(requestTimeout)
+              .catchError((_) => <FriendModel>[]),
+        ),
+        Injection.dataCache.deduplicate(
+          'profile:entitlements',
+          () => Injection.subscriptionRepository
+              .getEntitlements()
+              .timeout(requestTimeout)
+              .then<EntitlementModel?>((v) => v)
+              .catchError((_) => null),
+        ),
+      ]);
 
-      // Pre-customization: Automatically sync default currency with chosen preference or group
-      String resolvedCurrency = widget.preselectedCurrency ?? _selectedCurrency;
-      if (widget.initialExpense == null) {
-        if (_selectedGroupId != null) {
-          final grp = groups.where((g) => g.id == _selectedGroupId).firstOrNull;
-          if (grp != null && grp.baseCurrency.isNotEmpty) {
-            resolvedCurrency = grp.baseCurrency;
-          }
-        } else if (groups.length == 1) {
-          _selectedGroupId = groups.first.id;
-          if (groups.first.baseCurrency.isNotEmpty) {
-            resolvedCurrency = groups.first.baseCurrency;
-          }
-        } else if (currentUser != null && currentUser.defaultCurrency.isNotEmpty) {
-          resolvedCurrency = currentUser.defaultCurrency;
-        }
+      final groups = results[0] as List<GroupModel>;
+      final friends = results[1] as List<FriendModel>;
+      final entitlement = results[2] as EntitlementModel?;
+      Injection.dataCache.setGroups(groups);
+      final activeGroups = groups.where((g) => !g.isArchived).toList();
+
+      // Keep account default currency as the initial currency unless editing or manually overridden.
+      final accountDefault = await Injection.currencyPreference.load(user: currentUser);
+      String resolvedCurrency = _selectedCurrency;
+      if (widget.initialExpense == null && !_hasManualCurrencySelection) {
+        resolvedCurrency =
+            (widget.preselectedCurrency != null && widget.preselectedCurrency!.trim().isNotEmpty)
+                ? CurrencyConstants.normalize(widget.preselectedCurrency!)
+                : accountDefault;
+      }
+
+      if (widget.initialExpense == null &&
+          _selectedGroupId == null &&
+          activeGroups.length == 1) {
+        _selectedGroupId = activeGroups.first.id;
       }
 
       if (mounted) {
@@ -170,6 +214,10 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
           _currentUser = currentUser;
           _groups = groups;
           _friends = friends;
+          if (entitlement != null) {
+            _entitlement = entitlement;
+          }
+          _blockingFetchError = null;
           _contextLoadError = null;
           if (widget.initialExpense == null) {
             _selectedCurrency = resolvedCurrency;
@@ -182,34 +230,46 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
           }
         });
 
-        await _updateParticipantsForSelection();
+        if (activeGroups.isNotEmpty || widget.initialExpense != null) {
+          await _updateParticipantsForSelection();
+        }
+        if (mounted) {
+          setState(() => _isLoadingContext = false);
+        }
       }
     } catch (_) {
       final currentUser = await resolveAuthenticatedUser();
+      final cachedGroups = Injection.dataCache.cachedGroups;
       if (mounted) {
-        setState(() {
-          _currentUser = currentUser;
-          if (currentUser != null && !isPlaceholderUserId(currentUser.id)) {
-            if (widget.initialExpense == null && !_hasExplicitPayerSelection) {
-              _paidByUserId = currentUser.id;
-              _paidByName = currentUser.fullName.isNotEmpty ? currentUser.fullName : 'You';
+        if (cachedGroups != null && cachedGroups.isNotEmpty) {
+          setState(() {
+            _currentUser = currentUser;
+            _groups = cachedGroups;
+            if (widget.initialExpense == null && !_hasManualCurrencySelection) {
+              _selectedCurrency = Injection.currencyPreference.resolveSync(
+                user: currentUser,
+                explicitOverride: widget.preselectedCurrency,
+              );
             }
-            _availableParticipants = [
-              {
-                'id': currentUser.id,
-                'name': currentUser.fullName.isNotEmpty ? currentUser.fullName : 'You',
-              },
-            ];
-            _selectedParticipantIds = {currentUser.id};
-            _contextLoadError = null;
-            _initParticipantControllers();
-          } else {
-            _availableParticipants = [];
-            _selectedParticipantIds = {};
-            _contextLoadError =
-                'Unable to resolve your authenticated profile. Please refresh or sign in again.';
-          }
-        });
+            if (currentUser != null && !isPlaceholderUserId(currentUser.id)) {
+              if (widget.initialExpense == null && !_hasExplicitPayerSelection) {
+                _paidByUserId = currentUser.id;
+                _paidByName = currentUser.fullName.isNotEmpty ? currentUser.fullName : 'You';
+              }
+            }
+            _blockingFetchError = null;
+            _isLoadingContext = false;
+          });
+          await _updateParticipantsForSelection();
+        } else {
+          setState(() {
+            _currentUser = currentUser;
+            _isLoadingContext = false;
+            _blockingFetchError =
+                'Unable to load your groups right now. Please check your connection and retry.';
+            _contextLoadError = _blockingFetchError;
+          });
+        }
       }
     }
   }
@@ -332,6 +392,15 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
   }
 
   Future<void> _handleSave() async {
+    final isEditing = widget.initialExpense != null;
+    if (!isEditing && _activeGroups.isEmpty) {
+      AppSnackbar.showError(
+        context,
+        'Create at least one group before adding expenses.',
+      );
+      return;
+    }
+
     final amountText = _amountController.text.trim();
     final description = _descriptionController.text.trim();
 
@@ -400,7 +469,10 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
           splits.add(SplitModel(userId: pId, fullName: pName, owedAmount: amt));
         }
         if ((exactSum - totalAmount).abs() > 0.05) {
-          AppSnackbar.showError(context, 'Exact splits sum (\$$exactSum) must match total (\$$totalAmount)');
+          AppSnackbar.showError(
+            context,
+            'Exact splits sum (${CurrencyConstants.formatAmount(exactSum, _selectedCurrency)}) must match total (${CurrencyConstants.formatAmount(totalAmount, _selectedCurrency)})',
+          );
           setState(() => _isSubmitting = false);
           return;
         }
@@ -467,6 +539,7 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
           tip: double.tryParse(_tipController.text) ?? 0,
         );
         if (mounted) {
+          Injection.dataCache.invalidateAfterMutation();
           AppSnackbar.showSuccess(context, 'Expense updated successfully!');
           widget.onSaved();
         }
@@ -490,6 +563,7 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
           tip: double.tryParse(_tipController.text) ?? 0,
         );
         if (mounted) {
+          Injection.dataCache.invalidateAfterMutation();
           AppSnackbar.showSuccess(context, 'Expense logged and balances recalculated!');
           widget.onSaved();
         }
@@ -586,22 +660,17 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
   }
 
   List<double> _getQuickAmountDeltas() {
-    switch (_selectedCurrency.toUpperCase()) {
-      case 'INR':
-      case 'JPY':
-        return [100, 500, 1000, 2000, 5000];
-      default:
-        return [10, 25, 50, 100, 200];
-    }
+    return CurrencyConstants.quickAddDeltasFor(_selectedCurrency);
   }
 
   void _addQuickAmount(double delta) {
     final cur = double.tryParse(_amountController.text.trim()) ?? 0.0;
     final updated = cur + delta;
+    final decimals = CurrencyConstants.decimalsFor(_selectedCurrency);
     setState(() {
-      _amountController.text = updated.truncateToDouble() == updated
+      _amountController.text = (decimals == 0 || updated.truncateToDouble() == updated)
           ? updated.toInt().toString()
-          : updated.toStringAsFixed(2);
+          : updated.toStringAsFixed(decimals);
       _markDirty();
     });
   }
@@ -610,6 +679,9 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isEditing = widget.initialExpense != null;
+    final activeGroups = _activeGroups;
+    final dropdownGroups = isEditing ? _groups : activeGroups;
+    final userDefaultCurrency = Injection.currencyPreference.resolveSync(user: _currentUser);
 
     return PopScope(
       canPop: !_isDirty,
@@ -631,19 +703,68 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
           ),
           title: Text(isEditing ? 'Edit Expense' : 'Add Expense'),
           actions: [
-            TextButton(
-              onPressed: _isSubmitting ? null : _handleSave,
-              child: _isSubmitting
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('Save', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-            ),
+            if (isEditing || (!_isLoadingContext && _blockingFetchError == null && activeGroups.isNotEmpty))
+              TextButton(
+                onPressed: _isSubmitting ? null : _handleSave,
+                child: _isSubmitting
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Save', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+              ),
           ],
         ),
-        body: SafeArea(
+        body: _isLoadingContext
+            ? const SingleChildScrollView(
+                padding: EdgeInsets.all(16),
+                child: ShimmerScope(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SyncingProgressStrip(label: 'Preparing expense form...'),
+                      SizedBox(height: 16),
+                      LoadingSkeleton(
+                        width: double.infinity,
+                        height: 84,
+                        borderRadius: AppRadius.roundedLg,
+                      ),
+                      SizedBox(height: 16),
+                      ExpenseListSkeleton(itemCount: 3),
+                    ],
+                  ),
+                ),
+              )
+            : (!isEditing && _blockingFetchError != null && activeGroups.isEmpty)
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: ErrorStateView(
+                        title: 'Unable to Load Groups',
+                        message: _blockingFetchError!,
+                        onRetry: _loadContextData,
+                      ),
+                    ),
+                  )
+                : (!isEditing && activeGroups.isEmpty)
+                    ? EmptyStateView(
+                        icon: Icons.group_add_outlined,
+                        title: 'Create a Group First',
+                        description:
+                            'You need at least one active group before adding shared expenses. Create your first group to start splitting bills.',
+                        buttonLabel: 'Create Group',
+                        onButtonPressed: () {
+                          showCreateGroupModal(
+                            context: context,
+                            onGroupCreated: (newGroup) async {
+                              _selectedGroupId = newGroup.id;
+                              await _loadContextData();
+                            },
+                          );
+                        },
+                      )
+                    : SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Column(
@@ -811,17 +932,17 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
                     ),
                   ),
                 ),
-                if (_selectedCurrency != 'USD')
+                if (_selectedCurrency != userDefaultCurrency)
                   Padding(
                     padding: const EdgeInsets.only(top: 2, bottom: 4),
                     child: Row(
                       children: [
                         const Icon(Icons.currency_exchange_rounded, size: 12, color: AppColors.secondaryEvergreen),
                         const SizedBox(width: 4),
-                        const Expanded(
+                        Expanded(
                           child: Text(
-                            'Original amount preserved. Converted with audited ECB rates.',
-                            style: TextStyle(fontSize: 10.5, color: AppColors.secondaryEvergreen),
+                            'Original amount preserved ($_selectedCurrency). Converted to $userDefaultCurrency with audited ECB rates.',
+                            style: const TextStyle(fontSize: 10.5, color: AppColors.secondaryEvergreen),
                           ),
                         ),
                       ],
@@ -863,7 +984,7 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
                             child: DropdownButtonHideUnderline(
                               child: DropdownButton<String?>(
                                 isExpanded: true,
-                                value: (_selectedGroupId != null && _groups.any((g) => g.id == _selectedGroupId))
+                                value: (_selectedGroupId != null && dropdownGroups.any((g) => g.id == _selectedGroupId))
                                     ? _selectedGroupId
                                     : null,
                                 icon: const Icon(Icons.arrow_drop_down, size: 18),
@@ -878,7 +999,7 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
                                       ],
                                     ),
                                   ),
-                                  ..._groups.map((g) => DropdownMenuItem<String?>(
+                                  ...dropdownGroups.map((g) => DropdownMenuItem<String?>(
                                         value: g.id,
                                         child: Row(
                                           children: [
@@ -893,18 +1014,6 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
                                   setState(() {
                                     _selectedGroupId = val;
                                     _markDirty();
-                                    if (val != null) {
-                                      final g = _groups.where((grp) => grp.id == val).firstOrNull;
-                                      if (g != null && g.baseCurrency.isNotEmpty) {
-                                        _selectedCurrency = g.baseCurrency;
-                                      }
-                                    } else {
-                                      Injection.tokenStorage.getCachedUser().then((u) {
-                                        if (u != null && mounted) {
-                                          setState(() => _selectedCurrency = u.defaultCurrency);
-                                        }
-                                      });
-                                    }
                                   });
                                   _updateParticipantsForSelection();
                                 },
@@ -1319,7 +1428,12 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
                                 contentPadding: EdgeInsets.zero,
                                 title: Text(it['description'] as String, style: const TextStyle(fontWeight: FontWeight.w700)),
                                 subtitle: Text('Assigned to ${(it['participant_ids'] as List).length} members'),
-                                trailing: Text('\$${(it['amount'] as double).toStringAsFixed(2)}'),
+                                trailing: Text(
+                                  CurrencyConstants.formatAmount(
+                                    it['amount'] as double,
+                                    _selectedCurrency,
+                                  ),
+                                ),
                               ),
                             ),
                           const Divider(),
@@ -1427,93 +1541,18 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
   }
 
   void _showCurrencyPicker(BuildContext context) {
-    final currencies = [
-      {'code': 'INR', 'name': 'Indian Rupee', 'symbol': '₹', 'flag': '🇮🇳'},
-      {'code': 'USD', 'name': 'US Dollar', 'symbol': '\$', 'flag': '🇺🇸'},
-      {'code': 'EUR', 'name': 'Euro', 'symbol': '€', 'flag': '🇪🇺'},
-      {'code': 'GBP', 'name': 'British Pound', 'symbol': '£', 'flag': '🇬🇧'},
-      {'code': 'JPY', 'name': 'Japanese Yen', 'symbol': '¥', 'flag': '🇯🇵'},
-      {'code': 'CAD', 'name': 'Canadian Dollar', 'symbol': 'C\$', 'flag': '🇨🇦'},
-      {'code': 'AUD', 'name': 'Australian Dollar', 'symbol': 'A\$', 'flag': '🇦🇺'},
-      {'code': 'AED', 'name': 'UAE Dirham', 'symbol': 'AED', 'flag': '🇦🇪'},
-      {'code': 'SGD', 'name': 'Singapore Dollar', 'symbol': 'S\$', 'flag': '🇸🇬'},
-      {'code': 'CHF', 'name': 'Swiss Franc', 'symbol': 'CHF', 'flag': '🇨🇭'},
-    ];
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    showModalBottomSheet(
+    showCurrencyPickerSheet(
       context: context,
-      shape: const RoundedRectangleBorder(borderRadius: AppRadius.roundedTopSheet),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text('Select Expense Currency', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
-                  Text(
-                    'Consistent across app',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 1),
-            Flexible(
-              child: ListView.separated(
-                shrinkWrap: true,
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                itemCount: currencies.length,
-                separatorBuilder: (_, __) => const Divider(height: 1, indent: 64),
-                itemBuilder: (context, index) {
-                  final c = currencies[index];
-                  final isSelected = _selectedCurrency == c['code'];
-                  return ListTile(
-                    leading: Container(
-                      width: 40,
-                      height: 40,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? (isDark ? AppColors.mintAccent.withOpacity(0.2) : AppColors.forestGreen.withOpacity(0.1))
-                            : (isDark ? AppColors.darkCardSubtle : Colors.grey.shade100),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Text(c['flag']!, style: const TextStyle(fontSize: 20)),
-                    ),
-                    title: Text(
-                      '${c['code']} - ${c['name']}',
-                      style: TextStyle(
-                        fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                        color: isSelected ? (isDark ? AppColors.mintAccent : AppColors.forestGreen) : null,
-                      ),
-                    ),
-                    subtitle: Text('Symbol: ${c['symbol']}'),
-                    trailing: isSelected
-                        ? Icon(Icons.check_circle_rounded, color: isDark ? AppColors.mintAccent : AppColors.positiveGreen)
-                        : null,
-                    onTap: () async {
-                      setState(() => _selectedCurrency = c['code']!);
-                      _markDirty();
-                      Navigator.pop(ctx);
-                      try {
-                        await Injection.authRepository.updateMe(defaultCurrency: c['code']);
-                      } catch (_) {}
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
+      selectedCurrency: _selectedCurrency,
+      title: 'Select Expense Currency',
+      badgeText: 'For this expense',
+      onSelected: (selected) {
+        setState(() {
+          _selectedCurrency = selected.code;
+          _hasManualCurrencySelection = true;
+        });
+        _markDirty();
+      },
     );
   }
 

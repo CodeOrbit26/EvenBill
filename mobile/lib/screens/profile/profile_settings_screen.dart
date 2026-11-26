@@ -1,9 +1,13 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../core/constants/currency_constants.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/avatars/user_avatar.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
+import '../../core/widgets/feedback/loading_skeleton.dart';
+import '../../core/widgets/inputs/currency_picker_sheet.dart';
 import '../../core/di/injection.dart';
 import '../../core/models/user_model.dart';
 import '../../core/models/entitlement_model.dart';
@@ -38,7 +42,9 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   UserModel? _user;
   EntitlementModel? _entitlement;
   bool _isLoading = true;
+  bool _isRefreshing = false;
   String? _loadError;
+  String? _refreshError;
   bool _mfaEnabled = false;
   bool _pushNotifications = true;
   bool _emailDigests = true;
@@ -46,41 +52,83 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   @override
   void initState() {
     super.initState();
-    _loadProfile();
+    final cachedProfile = Injection.dataCache.cachedProfile;
+    final cachedEnt = Injection.dataCache.cachedEntitlement;
+    if (cachedProfile != null && !isPlaceholderUserId(cachedProfile.id)) {
+      _user = cachedProfile;
+      _entitlement = cachedEnt;
+      _isLoading = false;
+    }
+    _loadProfile(forceRefresh: true);
   }
 
-  Future<void> _loadProfile() async {
+  Future<void> _loadProfile({bool forceRefresh = true}) async {
+    final hasCached = _user != null && !isPlaceholderUserId(_user!.id);
+    if (!forceRefresh && hasCached && Injection.dataCache.isProfileFresh()) {
+      return;
+    }
+
     setState(() {
-      _isLoading = true;
-      _loadError = null;
+      if (hasCached) {
+        _isRefreshing = true;
+        _refreshError = null;
+      } else {
+        _isLoading = true;
+        _loadError = null;
+      }
     });
+
+    const timeout = Duration(seconds: 22);
     try {
-      final user = await Injection.authRepository.getMe();
-      EntitlementModel? ent;
-      try {
-        ent = await Injection.subscriptionRepository.getEntitlements();
-      } catch (_) {}
+      final results = await Future.wait([
+        Injection.dataCache.deduplicate(
+          'profile:me',
+          () => Injection.authRepository.getMe().timeout(timeout),
+        ),
+        Injection.dataCache.deduplicate(
+          'profile:entitlements',
+          () => Injection.subscriptionRepository
+              .getEntitlements()
+              .timeout(timeout)
+              .then<EntitlementModel?>((value) => value)
+              .catchError((_) => null),
+        ),
+      ]);
+
+      final user = results[0] as UserModel;
+      final ent = results[1] as EntitlementModel?;
+      Injection.currencyPreference.syncFromUser(user);
+      Injection.dataCache.setProfile(user, entitlement: ent);
 
       if (mounted) {
         setState(() {
           _user = user;
-          _entitlement = ent;
+          _entitlement = ent ?? _entitlement;
           _isLoading = false;
+          _isRefreshing = false;
+          _loadError = null;
+          _refreshError = null;
         });
       }
     } catch (e) {
-      final cached = await Injection.authRepository.getCachedUser();
+      final cached = _user ?? await Injection.authRepository.getCachedUser();
       if (mounted) {
         if (cached != null && !isPlaceholderUserId(cached.id)) {
+          Injection.currencyPreference.syncFromUser(cached);
           setState(() {
             _user = cached;
             _isLoading = false;
+            _isRefreshing = false;
+            _refreshError =
+                'Unable to refresh account settings. Showing cached data.';
           });
         } else {
           setState(() {
             _user = null;
-            _loadError = 'Unable to load your profile. Please check your connection and try again.';
+            _loadError =
+                'Unable to load your profile. Please check your connection and try again.';
             _isLoading = false;
+            _isRefreshing = false;
           });
         }
       }
@@ -125,6 +173,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                 );
 
                 if (ctx.mounted) Navigator.pop(ctx);
+                Injection.dataCache.setProfile(updated, entitlement: _entitlement);
                 setState(() => _user = updated);
                 if (context.mounted) {
                   AppSnackbar.showSuccess(context, 'Profile updated successfully!');
@@ -143,120 +192,37 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   }
 
   void _showCurrencyPicker(BuildContext context) {
-    final currencies = [
-      {'code': 'INR', 'name': 'Indian Rupee', 'symbol': '₹', 'flag': '🇮🇳'},
-      {'code': 'USD', 'name': 'US Dollar', 'symbol': '\$', 'flag': '🇺🇸'},
-      {'code': 'EUR', 'name': 'Euro', 'symbol': '€', 'flag': '🇪🇺'},
-      {'code': 'GBP', 'name': 'British Pound', 'symbol': '£', 'flag': '🇬🇧'},
-      {'code': 'JPY', 'name': 'Japanese Yen', 'symbol': '¥', 'flag': '🇯🇵'},
-      {'code': 'CAD', 'name': 'Canadian Dollar', 'symbol': 'C\$', 'flag': '🇨🇦'},
-      {'code': 'AUD', 'name': 'Australian Dollar', 'symbol': 'A\$', 'flag': '🇦🇺'},
-      {'code': 'AED', 'name': 'UAE Dirham', 'symbol': 'AED', 'flag': '🇦🇪'},
-      {'code': 'SGD', 'name': 'Singapore Dollar', 'symbol': 'S\$', 'flag': '🇸🇬'},
-      {'code': 'CHF', 'name': 'Swiss Franc', 'symbol': 'CHF', 'flag': '🇨🇭'},
-    ];
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    showModalBottomSheet(
+    final currentCurrency = Injection.currencyPreference.resolveSync(user: _user);
+    showCurrencyPickerSheet(
       context: context,
-      shape: const RoundedRectangleBorder(borderRadius: AppRadius.roundedTopSheet),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text('Select Default Currency', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
-                  Text(
-                    'Consistent across app',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 1),
-            Flexible(
-              child: ListView.separated(
-                shrinkWrap: true,
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                itemCount: currencies.length,
-                separatorBuilder: (_, __) => const Divider(height: 1, indent: 64),
-                itemBuilder: (context, index) {
-                  final c = currencies[index];
-                  final isSelected = _user?.defaultCurrency == c['code'];
-                  return ListTile(
-                    leading: Container(
-                      width: 40,
-                      height: 40,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? (isDark ? AppColors.mintAccent.withOpacity(0.2) : AppColors.forestGreen.withOpacity(0.1))
-                            : (isDark ? AppColors.darkCardSubtle : Colors.grey.shade100),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Text(c['flag']!, style: const TextStyle(fontSize: 20)),
-                    ),
-                    title: Text(
-                      '${c['code']} - ${c['name']}',
-                      style: TextStyle(
-                        fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                        color: isSelected ? (isDark ? AppColors.mintAccent : AppColors.forestGreen) : null,
-                      ),
-                    ),
-                    subtitle: Text('Symbol: ${c['symbol']}'),
-                    trailing: isSelected
-                        ? Icon(Icons.check_circle_rounded, color: isDark ? AppColors.mintAccent : AppColors.positiveGreen)
-                        : null,
-                    onTap: () async {
-                      Navigator.pop(ctx);
-                      try {
-                        final updated = await Injection.authRepository.updateMe(defaultCurrency: c['code']!);
-                        setState(() => _user = updated);
-                        widget.onCurrencyChanged?.call(c['code']!);
-                        if (context.mounted) {
-                          AppSnackbar.showSuccess(
-                            context,
-                            'Default currency set to ${c['flag']} ${c['code']} (${c['symbol']})',
-                          );
-                        }
-                      } catch (e) {
-                        if (context.mounted) {
-                          AppSnackbar.showError(context, 'Failed to update currency: $e');
-                        }
-                      }
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
+      selectedCurrency: currentCurrency,
+      title: 'Select Default Currency',
+      badgeText: 'Consistent across app',
+      onSelected: (selected) async {
+        try {
+          final updated = await Injection.authRepository
+              .updateMe(defaultCurrency: selected.code)
+              .timeout(const Duration(seconds: 20));
+          await Injection.currencyPreference.setCurrency(updated.defaultCurrency);
+          Injection.dataCache.setProfile(updated, entitlement: _entitlement);
+          Injection.dataCache.invalidateAfterMutation();
+          if (mounted) {
+            setState(() => _user = updated);
+          }
+          widget.onCurrencyChanged?.call(updated.defaultCurrency);
+          if (context.mounted) {
+            AppSnackbar.showSuccess(
+              context,
+              'Default currency set to ${selected.flag} ${selected.code} (${selected.symbol.trim()})',
+            );
+          }
+        } catch (e) {
+          if (context.mounted) {
+            AppSnackbar.showError(context, 'Failed to update currency: $e');
+          }
+        }
+      },
     );
-  }
-
-  String _getCurrencyFlag(String code) {
-    switch (code) {
-      case 'INR': return '🇮🇳';
-      case 'USD': return '🇺🇸';
-      case 'EUR': return '🇪🇺';
-      case 'GBP': return '🇬🇧';
-      case 'JPY': return '🇯🇵';
-      case 'CAD': return '🇨🇦';
-      case 'AUD': return '🇦🇺';
-      case 'AED': return '🇦🇪';
-      case 'SGD': return '🇸🇬';
-      case 'CHF': return '🇨🇭';
-      default: return '🌐';
-    }
   }
 
   @override
@@ -265,7 +231,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     final userName = _user?.fullName ?? 'EvenBill User';
     final userEmail = _user?.email ?? 'loading...';
     final isPro = _user?.isPro ?? false;
-    final currencyCode = _user?.defaultCurrency ?? 'INR';
+    final currencyCode = Injection.currencyPreference.resolveSync(user: _user);
 
     return Scaffold(
       appBar: AppBar(
@@ -285,8 +251,8 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           const SizedBox(width: 8),
         ],
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+      body: _isLoading && _user == null
+          ? const SettingsLoadingSkeleton()
           : _loadError != null && _user == null
               ? Center(
                   child: Padding(
@@ -294,13 +260,27 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                     child: ErrorStateView(
                       title: 'Could Not Load Profile',
                       message: _loadError!,
-                      onRetry: _loadProfile,
+                      onRetry: () => _loadProfile(forceRefresh: true),
                     ),
                   ),
                 )
-              : ListView(
-              padding: AppSpacing.screenPadding,
-              children: [
+              : RefreshIndicator(
+                  onRefresh: () => _loadProfile(forceRefresh: true),
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: AppSpacing.screenPadding,
+                    children: [
+                      if (_isRefreshing) ...[
+                        const SyncingProgressStrip(
+                          label: 'Refreshing account settings...',
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                      ],
+                      if (_refreshError != null && !_isRefreshing)
+                        InlineRefreshErrorBanner(
+                          message: _refreshError!,
+                          onRetry: () => _loadProfile(forceRefresh: true),
+                        ),
                 // Profile Header Card
                 Container(
                   decoration: BoxDecoration(
@@ -505,7 +485,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                         leading: const Icon(Icons.currency_exchange_rounded),
                         title: const Text('Default Currency', style: TextStyle(fontWeight: FontWeight.w600)),
                         subtitle: Text(
-                          '${_getCurrencyFlag(currencyCode)} $currencyCode (Primary)',
+                          '${CurrencyConstants.flagFor(currencyCode)} $currencyCode (Primary)',
                           style: const TextStyle(fontSize: 12),
                         ),
                         trailing: Row(
@@ -696,6 +676,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                 const SizedBox(height: 32),
               ],
             ),
+          ),
     );
   }
 

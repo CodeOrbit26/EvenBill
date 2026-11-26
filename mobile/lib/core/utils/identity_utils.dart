@@ -50,15 +50,24 @@ Future<UserModel?> resolveAuthenticatedUser({bool forceRefresh = false}) async {
   } catch (_) {}
 
   if (!forceRefresh && cached != null && !isPlaceholderUserId(cached.id)) {
+    Injection.currencyPreference.syncFromUser(cached);
+    Injection.dataCache.bindOwner(cached.id);
     return cached;
   }
 
   try {
     final fresh = await Injection.authRepository.getMe();
     if (!isPlaceholderUserId(fresh.id)) {
+      Injection.currencyPreference.syncFromUser(fresh);
+      Injection.dataCache.bindOwner(fresh.id);
       return fresh;
     }
   } catch (_) {}
 
-  return (cached != null && !isPlaceholderUserId(cached.id)) ? cached : null;
+  if (cached != null && !isPlaceholderUserId(cached.id)) {
+    Injection.currencyPreference.syncFromUser(cached);
+    Injection.dataCache.bindOwner(cached.id);
+    return cached;
+  }
+  return null;
 }
