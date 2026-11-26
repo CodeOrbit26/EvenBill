@@ -1,10 +1,10 @@
 import '../config/app_config.dart';
 
 class ApiConstants {
-  // Dynamically resolved based on runtime environment:
-  // - Android Emulator: http://10.0.2.2:8000/api/v1
-  // - iOS Simulator / macOS: http://127.0.0.1:8000/api/v1
-  // - LAN Device: --dart-define=API_BASE_URL=http://<IP>:8000/api/v1
+  // Resolved explicitly by AppConfig:
+  // - Default (Release, Profile, and normal Debug runs): https://evenbill-api.onrender.com/api/v1
+  // - Explicit local dev opt-in: --dart-define=EVENBILL_ENV=development
+  // - Explicit URL override: --dart-define=API_BASE_URL=...
   static String get baseUrl => AppConfig.apiBaseUrl;
 
   static const String register = '/auth/register';

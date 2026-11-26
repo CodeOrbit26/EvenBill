@@ -43,9 +43,9 @@ class ApiClient {
             Dio(
               BaseOptions(
                 baseUrl: ApiConstants.baseUrl,
-                connectTimeout: const Duration(seconds: 12),
-                sendTimeout: const Duration(seconds: 15),
-                receiveTimeout: const Duration(seconds: 18),
+                connectTimeout: const Duration(seconds: 20),
+                sendTimeout: const Duration(seconds: 20),
+                receiveTimeout: const Duration(seconds: 45),
                 headers: {
                   'Content-Type': 'application/json',
                   'Accept': 'application/json',
@@ -155,9 +155,9 @@ class ApiClient {
                   final refreshDio = Dio(
                     BaseOptions(
                       baseUrl: ApiConstants.baseUrl,
-                      connectTimeout: const Duration(seconds: 12),
-                      sendTimeout: const Duration(seconds: 15),
-                      receiveTimeout: const Duration(seconds: 18),
+                      connectTimeout: const Duration(seconds: 20),
+                      sendTimeout: const Duration(seconds: 20),
+                      receiveTimeout: const Duration(seconds: 45),
                     ),
                   );
                   refreshDio.httpClientAdapter = dio.httpClientAdapter;

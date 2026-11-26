@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'core/config/app_config.dart';
 import 'core/theme/app_theme.dart';
 import 'core/providers/theme_provider.dart';
 import 'routing/app_router.dart';
@@ -13,6 +14,9 @@ import 'core/services/supabase_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  debugPrint(
+    '[AppConfig] env=${AppConfig.environmentName} api=${AppConfig.apiBaseUrl}',
+  );
   await SupabaseService.initialize();
   runApp(const EvenBillApp(useRouter: true));
 }

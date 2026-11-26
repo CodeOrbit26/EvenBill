@@ -1,23 +1,89 @@
 import 'dart:io' show Platform;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show kIsWeb, kProfileMode, kReleaseMode, visibleForTesting;
 
-/// Environment & Network Configuration for EvenBill Mobile
+/// Explicit runtime environment selection for EvenBill Mobile.
+enum AppEnvironment { production, development }
+
+/// Environment & Network Configuration for EvenBill Mobile.
 class AppConfig {
-  /// Dynamically resolved API Base URL
-  /// Supports:
-  /// - `--dart-define=API_BASE_URL=http://<LAN_IP>:8000/api/v1` (Physical devices)
-  /// - `http://10.0.2.2:8000/api/v1` (Android Emulator loopback)
-  /// - `http://127.0.0.1:8000/api/v1` (iOS Simulator & Desktop)
+  /// Authoritative production API base URL (deployed Render service).
+  static const String productionApiBaseUrl =
+      'https://evenbill-api.onrender.com/api/v1';
+
+  /// Explicit environment flag passed via `--dart-define=EVENBILL_ENV=development`.
+  /// Defaults to `production` so normal runs never silently fall back to localhost.
+  static const String _definedEnvironment = String.fromEnvironment(
+    'EVENBILL_ENV',
+    defaultValue: 'production',
+  );
+
+  /// Optional compile-time API override via `--dart-define=API_BASE_URL=...`.
+  static const String _definedApiBaseUrl = String.fromEnvironment('API_BASE_URL');
+
+  /// Active application environment.
+  /// Release and profile builds are always locked to [AppEnvironment.production].
+  static AppEnvironment get environment {
+    if (kReleaseMode || kProfileMode) {
+      return AppEnvironment.production;
+    }
+    return _definedEnvironment.toLowerCase().trim() == 'development'
+        ? AppEnvironment.development
+        : AppEnvironment.production;
+  }
+
+  /// Whether the active configuration targets live production infrastructure.
+  static bool get isProduction => environment == AppEnvironment.production;
+
+  /// Human-readable environment label (`production` or `development`).
+  static String get environmentName =>
+      isProduction ? 'production' : 'development';
+
+  static bool _isLoopbackOrLocalUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null) return false;
+    final host = uri.host.toLowerCase();
+    return host == 'localhost' ||
+        host == '127.0.0.1' ||
+        host == '::1' ||
+        host == '0.0.0.0' ||
+        host == '10.0.2.2' ||
+        host.endsWith('.local');
+  }
+
+  /// Dynamically resolved API Base URL.
+  ///
+  /// - **Release / Profile builds**: strictly return [productionApiBaseUrl]
+  ///   (or an explicit non-local HTTPS `--dart-define=API_BASE_URL=...`),
+  ///   so local backend URLs are tree-shaken out of production binaries.
+  /// - **Debug builds**: default to [productionApiBaseUrl] unless
+  ///   `--dart-define=API_BASE_URL=...` or `--dart-define=EVENBILL_ENV=development`
+  ///   is explicitly provided.
   static String get apiBaseUrl {
-    const defined = String.fromEnvironment('API_BASE_URL');
-    if (defined.isNotEmpty) {
-      return defined;
+    if (kReleaseMode || kProfileMode) {
+      if (_definedApiBaseUrl.isNotEmpty &&
+          !_isLoopbackOrLocalUrl(_definedApiBaseUrl) &&
+          _definedApiBaseUrl.startsWith('https://')) {
+        return _definedApiBaseUrl;
+      }
+      return productionApiBaseUrl;
     }
 
+    if (_definedApiBaseUrl.isNotEmpty) {
+      return _definedApiBaseUrl;
+    }
+
+    if (environment == AppEnvironment.development) {
+      return _resolveDevelopmentApiBaseUrl();
+    }
+
+    return productionApiBaseUrl;
+  }
+
+  static String _resolveDevelopmentApiBaseUrl() {
     if (kIsWeb) {
       return 'http://localhost:8000/api/v1';
     }
-
     try {
       if (Platform.isAndroid) {
         return 'http://10.0.2.2:8000/api/v1';
@@ -25,8 +91,39 @@ class AppConfig {
     } catch (_) {
       // Platform check not supported in certain test runners
     }
-
     return 'http://127.0.0.1:8000/api/v1';
+  }
+
+  /// Pure resolution helper for unit tests without mutating compile-time flags.
+  @visibleForTesting
+  static String resolveApiBaseUrlForTesting({
+    required bool isReleaseOrProfile,
+    required AppEnvironment env,
+    String definedApiBaseUrl = '',
+    bool isWeb = false,
+    bool isAndroid = false,
+  }) {
+    final trimmed = definedApiBaseUrl.trim();
+    if (isReleaseOrProfile) {
+      if (trimmed.isNotEmpty &&
+          !_isLoopbackOrLocalUrl(trimmed) &&
+          trimmed.startsWith('https://')) {
+        return trimmed;
+      }
+      return productionApiBaseUrl;
+    }
+
+    if (trimmed.isNotEmpty) {
+      return trimmed;
+    }
+
+    if (env == AppEnvironment.development) {
+      if (isWeb) return 'http://localhost:8000/api/v1';
+      if (isAndroid) return 'http://10.0.2.2:8000/api/v1';
+      return 'http://127.0.0.1:8000/api/v1';
+    }
+
+    return productionApiBaseUrl;
   }
 
   /// Supabase Configuration
