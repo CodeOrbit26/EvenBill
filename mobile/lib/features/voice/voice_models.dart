@@ -167,3 +167,335 @@ class VoicePermissionResult {
     this.isPermanentlyDenied = false,
   });
 }
+
+enum VoiceDraftStatus {
+  empty,
+  needsClarification,
+  readyForReview,
+  cancelled;
+
+  static VoiceDraftStatus fromApi(Object? raw) {
+    switch (raw?.toString().toUpperCase()) {
+      case 'NEEDS_CLARIFICATION':
+        return VoiceDraftStatus.needsClarification;
+      case 'READY_FOR_REVIEW':
+        return VoiceDraftStatus.readyForReview;
+      case 'CANCELLED':
+        return VoiceDraftStatus.cancelled;
+      default:
+        return VoiceDraftStatus.empty;
+    }
+  }
+}
+
+enum VoiceSplitMethod {
+  equal('EQUAL', 'Equal split'),
+  exact('EXACT', 'Exact amounts'),
+  percentage('PERCENTAGE', 'Percentage split'),
+  shares('SHARES', 'Shares split');
+
+  final String apiValue;
+  final String displayLabel;
+
+  const VoiceSplitMethod(this.apiValue, this.displayLabel);
+
+  static VoiceSplitMethod fromApi(Object? raw) {
+    switch (raw?.toString().toUpperCase()) {
+      case 'EXACT':
+        return VoiceSplitMethod.exact;
+      case 'PERCENTAGE':
+        return VoiceSplitMethod.percentage;
+      case 'SHARES':
+        return VoiceSplitMethod.shares;
+      default:
+        return VoiceSplitMethod.equal;
+    }
+  }
+}
+
+@immutable
+class VoiceDraftGroup {
+  final String groupId;
+  final String name;
+  final String baseCurrency;
+
+  const VoiceDraftGroup({
+    required this.groupId,
+    required this.name,
+    required this.baseCurrency,
+  });
+
+  factory VoiceDraftGroup.fromJson(Map<String, dynamic> json) {
+    return VoiceDraftGroup(
+      groupId: (json['group_id'] ?? '').toString(),
+      name: (json['name'] ?? '').toString(),
+      baseCurrency: (json['base_currency'] ?? 'INR').toString().toUpperCase(),
+    );
+  }
+}
+
+@immutable
+class VoiceDraftEntityRef {
+  final String? userId;
+  final String name;
+  final String? email;
+  final bool isCurrentUser;
+
+  const VoiceDraftEntityRef({
+    this.userId,
+    required this.name,
+    this.email,
+    this.isCurrentUser = false,
+  });
+
+  factory VoiceDraftEntityRef.fromJson(Map<String, dynamic> json) {
+    return VoiceDraftEntityRef(
+      userId: json['user_id']?.toString(),
+      name: (json['name'] ?? 'User').toString(),
+      email: json['email']?.toString(),
+      isCurrentUser: json['is_current_user'] as bool? ?? false,
+    );
+  }
+}
+
+@immutable
+class VoiceAmbiguityCandidate {
+  final String id;
+  final String displayName;
+  final String? hint;
+
+  const VoiceAmbiguityCandidate({
+    required this.id,
+    required this.displayName,
+    this.hint,
+  });
+
+  factory VoiceAmbiguityCandidate.fromJson(Map<String, dynamic> json) {
+    return VoiceAmbiguityCandidate(
+      id: (json['id'] ?? '').toString(),
+      displayName: (json['display_name'] ?? '').toString(),
+      hint: json['hint']?.toString(),
+    );
+  }
+}
+
+@immutable
+class VoiceAmbiguity {
+  final String role;
+  final String mention;
+  final List<VoiceAmbiguityCandidate> candidates;
+
+  const VoiceAmbiguity({
+    required this.role,
+    required this.mention,
+    required this.candidates,
+  });
+
+  factory VoiceAmbiguity.fromJson(Map<String, dynamic> json) {
+    final rawCandidates = json['candidates'] as List<dynamic>? ?? const [];
+    return VoiceAmbiguity(
+      role: (json['role'] ?? 'participant').toString(),
+      mention: (json['mention'] ?? '').toString(),
+      candidates: rawCandidates
+          .whereType<Map<String, dynamic>>()
+          .map(VoiceAmbiguityCandidate.fromJson)
+          .toList(),
+    );
+  }
+}
+
+@immutable
+class VoiceDraftPayer {
+  final String userId;
+  final String name;
+  final double amountPaid;
+  final bool isCurrentUser;
+
+  const VoiceDraftPayer({
+    required this.userId,
+    required this.name,
+    required this.amountPaid,
+    this.isCurrentUser = false,
+  });
+
+  factory VoiceDraftPayer.fromJson(Map<String, dynamic> json) {
+    return VoiceDraftPayer(
+      userId: (json['user_id'] ?? '').toString(),
+      name: (json['name'] ?? 'User').toString(),
+      amountPaid: double.tryParse((json['amount_paid'] ?? '0').toString()) ?? 0.0,
+      isCurrentUser: json['is_current_user'] as bool? ?? false,
+    );
+  }
+}
+
+@immutable
+class VoiceDraftSplit {
+  final String userId;
+  final String name;
+  final double owedAmount;
+  final double? percentage;
+  final double? shareQuantity;
+
+  const VoiceDraftSplit({
+    required this.userId,
+    required this.name,
+    required this.owedAmount,
+    this.percentage,
+    this.shareQuantity,
+  });
+
+  factory VoiceDraftSplit.fromJson(Map<String, dynamic> json) {
+    return VoiceDraftSplit(
+      userId: (json['user_id'] ?? '').toString(),
+      name: (json['name'] ?? 'User').toString(),
+      owedAmount: double.tryParse((json['owed_amount'] ?? '0').toString()) ?? 0.0,
+      percentage: json['percentage'] != null
+          ? double.tryParse(json['percentage'].toString())
+          : null,
+      shareQuantity: json['share_quantity'] != null
+          ? double.tryParse(json['share_quantity'].toString())
+          : null,
+    );
+  }
+}
+
+@immutable
+class VoiceExpenseDraft {
+  final String draftId;
+  final String sessionId;
+  final VoiceDraftStatus status;
+  final bool draftOnly;
+  final double? amount;
+  final String currency;
+  final String? description;
+  final String category;
+  final String? expenseDate;
+  final String? notes;
+  final VoiceDraftGroup? group;
+  final VoiceSplitMethod splitMethod;
+  final List<VoiceDraftPayer> payers;
+  final List<VoiceDraftEntityRef> participants;
+  final List<VoiceDraftSplit> splits;
+  final List<String> missingFields;
+  final List<String> validationErrors;
+  final List<VoiceAmbiguity> ambiguities;
+  final List<String> unresolvedMentions;
+  final String? clarificationQuestion;
+  final int turnCount;
+
+  const VoiceExpenseDraft({
+    required this.draftId,
+    required this.sessionId,
+    required this.status,
+    this.draftOnly = true,
+    this.amount,
+    required this.currency,
+    this.description,
+    this.category = 'GENERAL',
+    this.expenseDate,
+    this.notes,
+    this.group,
+    this.splitMethod = VoiceSplitMethod.equal,
+    this.payers = const [],
+    this.participants = const [],
+    this.splits = const [],
+    this.missingFields = const [],
+    this.validationErrors = const [],
+    this.ambiguities = const [],
+    this.unresolvedMentions = const [],
+    this.clarificationQuestion,
+    this.turnCount = 0,
+  });
+
+  bool get hasVisibleContent =>
+      status == VoiceDraftStatus.needsClarification ||
+      status == VoiceDraftStatus.readyForReview;
+
+  bool get isReadyForReview => status == VoiceDraftStatus.readyForReview;
+
+  factory VoiceExpenseDraft.fromJson(Map<String, dynamic> json) {
+    return VoiceExpenseDraft(
+      draftId: (json['draft_id'] ?? '').toString(),
+      sessionId: (json['session_id'] ?? '').toString(),
+      status: VoiceDraftStatus.fromApi(json['status']),
+      draftOnly: json['draft_only'] as bool? ?? true,
+      amount: json['amount'] != null
+          ? double.tryParse(json['amount'].toString())
+          : null,
+      currency: (json['currency'] ?? 'INR').toString().toUpperCase(),
+      description: json['description']?.toString(),
+      category: (json['category'] ?? 'GENERAL').toString(),
+      expenseDate: json['expense_date']?.toString(),
+      notes: json['notes']?.toString(),
+      group: json['group'] is Map<String, dynamic>
+          ? VoiceDraftGroup.fromJson(json['group'] as Map<String, dynamic>)
+          : null,
+      splitMethod: VoiceSplitMethod.fromApi(json['split_method']),
+      payers: (json['payers'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(VoiceDraftPayer.fromJson)
+          .toList(),
+      participants: (json['participants'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(VoiceDraftEntityRef.fromJson)
+          .toList(),
+      splits: (json['splits'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(VoiceDraftSplit.fromJson)
+          .toList(),
+      missingFields: (json['missing_fields'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      validationErrors:
+          (json['validation_errors'] as List<dynamic>? ?? const [])
+              .map((e) => e.toString())
+              .toList(),
+      ambiguities: (json['ambiguities'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(VoiceAmbiguity.fromJson)
+          .toList(),
+      unresolvedMentions:
+          (json['unresolved_mentions'] as List<dynamic>? ?? const [])
+              .map((e) => e.toString())
+              .toList(),
+      clarificationQuestion: json['clarification_question']?.toString(),
+      turnCount: (json['turn_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+@immutable
+class VoiceTurnResult {
+  final String sessionId;
+  final String intent;
+  final bool draftOnly;
+  final bool readyForConfirmation;
+  final String? clarificationQuestion;
+  final String assistantSpeech;
+  final VoiceExpenseDraft draft;
+
+  const VoiceTurnResult({
+    required this.sessionId,
+    required this.intent,
+    this.draftOnly = true,
+    this.readyForConfirmation = false,
+    this.clarificationQuestion,
+    required this.assistantSpeech,
+    required this.draft,
+  });
+
+  factory VoiceTurnResult.fromJson(Map<String, dynamic> json) {
+    final draftMap = json['draft'] is Map<String, dynamic>
+        ? json['draft'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+    return VoiceTurnResult(
+      sessionId: (json['session_id'] ?? '').toString(),
+      intent: (json['intent'] ?? 'CREATE_OR_UPDATE_EXPENSE').toString(),
+      draftOnly: json['draft_only'] as bool? ?? true,
+      readyForConfirmation: json['ready_for_confirmation'] as bool? ?? false,
+      clarificationQuestion: json['clarification_question']?.toString(),
+      assistantSpeech: (json['assistant_speech'] ?? '').toString(),
+      draft: VoiceExpenseDraft.fromJson(draftMap),
+    );
+  }
+}

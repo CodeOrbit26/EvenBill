@@ -76,6 +76,21 @@ class _AtomicSharedMockRedis:
             self._strings[key] = (value, exp_ts)
             return True
 
+    async def delete(self, *keys: str) -> int:
+        if self.fail_with:
+            raise self.fail_with
+        removed = 0
+        async with self._lock:
+            for key in keys:
+                if key in self._strings:
+                    del self._strings[key]
+                    removed += 1
+                if key in self._zsets:
+                    del self._zsets[key]
+                    self._zset_expiries.pop(key, None)
+                    removed += 1
+        return removed
+
     async def zrem(self, key: str, member: str) -> int:
         if self.fail_with:
             raise self.fail_with

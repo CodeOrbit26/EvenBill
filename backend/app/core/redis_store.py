@@ -152,11 +152,13 @@ class DevInMemorySharedBackend:
         self._rate_windows: Dict[str, List[Tuple[str, int]]] = defaultdict(list)
         self._quotas: Dict[str, List[Tuple[str, int]]] = defaultdict(list)
         self._sessions: Dict[str, Tuple[str, float]] = {}
+        self._drafts: Dict[str, Tuple[str, float]] = {}
 
     def reset(self) -> None:
         self._rate_windows.clear()
         self._quotas.clear()
         self._sessions.clear()
+        self._drafts.clear()
 
     def reset_rate_limits(self) -> None:
         self._rate_windows.clear()
@@ -253,6 +255,22 @@ class DevInMemorySharedBackend:
         next_exp = max(existing_exp, time.time() + keep_seconds)
         self._sessions[key] = (updated, next_exp)
         return sess
+
+    def save_draft(self, key: str, payload_json: str, ttl_seconds: int) -> None:
+        self._drafts[key] = (payload_json, time.time() + max(1, ttl_seconds))
+
+    def get_draft(self, key: str) -> Optional[str]:
+        item = self._drafts.get(key)
+        if not item:
+            return None
+        payload_json, expires_at = item
+        if time.time() >= expires_at:
+            self._drafts.pop(key, None)
+            return None
+        return payload_json
+
+    def delete_draft(self, key: str) -> None:
+        self._drafts.pop(key, None)
 
 
 class RedisSharedStore:
@@ -556,6 +574,56 @@ class RedisSharedStore:
             return self._dev_fallback.terminate_session(
                 full_key, str(user_id), now_iso, now_epoch, keep_seconds=keep_seconds
             )
+
+    async def save_voice_draft(
+        self,
+        session_id: str,
+        draft_json: str,
+        ttl_seconds: int,
+    ) -> None:
+        full_key = self._key("voice", "draft", str(session_id))
+        keep_seconds = max(60, int(ttl_seconds))
+        if self._should_use_dev_store_by_default():
+            self._dev_fallback.save_draft(full_key, draft_json, keep_seconds)
+            return
+
+        try:
+            client = self._get_redis_client()
+            await client.set(full_key, draft_json, ex=keep_seconds)
+        except (RedisError, OSError, TimeoutError, SharedStoreUnavailableError) as exc:
+            self._handle_redis_failure(
+                exc, strict=self.is_production_like(), operation="save_voice_draft"
+            )
+            self._dev_fallback.save_draft(full_key, draft_json, keep_seconds)
+
+    async def get_voice_draft(self, session_id: str) -> Optional[str]:
+        full_key = self._key("voice", "draft", str(session_id))
+        if self._should_use_dev_store_by_default():
+            return self._dev_fallback.get_draft(full_key)
+
+        try:
+            client = self._get_redis_client()
+            return await client.get(full_key)
+        except (RedisError, OSError, TimeoutError, SharedStoreUnavailableError) as exc:
+            self._handle_redis_failure(
+                exc, strict=self.is_production_like(), operation="get_voice_draft"
+            )
+            return self._dev_fallback.get_draft(full_key)
+
+    async def delete_voice_draft(self, session_id: str) -> None:
+        full_key = self._key("voice", "draft", str(session_id))
+        if self._should_use_dev_store_by_default():
+            self._dev_fallback.delete_draft(full_key)
+            return
+
+        try:
+            client = self._get_redis_client()
+            await client.delete(full_key)
+        except (RedisError, OSError, TimeoutError, SharedStoreUnavailableError) as exc:
+            self._handle_redis_failure(
+                exc, strict=self.is_production_like(), operation="delete_voice_draft"
+            )
+            self._dev_fallback.delete_draft(full_key)
 
 
 shared_store = RedisSharedStore()

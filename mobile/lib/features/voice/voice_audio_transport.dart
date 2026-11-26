@@ -68,6 +68,7 @@ abstract class VoiceAudioTransport {
   Future<void> setMuted(bool muted);
   Future<void> setSpeakerphoneEnabled(bool enabled);
   Future<void> interruptAssistant();
+  Future<void> speakText(String text);
   Future<void> disconnect();
   Future<void> dispose();
 }
@@ -465,6 +466,14 @@ class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
           break;
         case 'error':
           final errObj = decoded['error'];
+          final errCode = errObj is Map<String, dynamic>
+              ? (errObj['code'] ?? '').toString()
+              : '';
+          // Benign response lifecycle races must not tear down the whole WebRTC call
+          if (errCode == 'response_cancel_not_active' ||
+              errCode == 'conversation_already_has_active_response') {
+            break;
+          }
           final rawMsg = errObj is Map<String, dynamic>
               ? errObj['message']
               : null;
@@ -551,6 +560,19 @@ class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
       userSpeaking: _userSpeaking,
       assistantSpeaking: false,
     ));
+  }
+
+  @override
+  Future<void> speakText(String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    _sendClientEvent({
+      'type': 'response.create',
+      'response': {
+        'instructions':
+            'Speak this exact clarification or draft update naturally and concisely in the user language without inventing or altering any amounts, names, or financial facts: $trimmed',
+      },
+    });
   }
 
   @override

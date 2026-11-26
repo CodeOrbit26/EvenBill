@@ -87,6 +87,41 @@ class _FakeVoiceRepository implements VoiceSessionRepository {
     endedSessionIds.add(sessionId);
     endedCallIds.add(callId);
   }
+
+  @override
+  Future<VoiceTurnResult> interpretTurn(
+    String sessionId, {
+    required String utterance,
+    String? timezoneName,
+    int? utcOffsetMinutes,
+  }) async {
+    return VoiceTurnResult(
+      sessionId: sessionId,
+      intent: 'CHITCHAT_OR_QUESTION',
+      draftOnly: true,
+      readyForConfirmation: false,
+      assistantSpeech: '',
+      draft: VoiceExpenseDraft(
+        draftId: 'draft-noop',
+        sessionId: sessionId,
+        status: VoiceDraftStatus.empty,
+        currency: 'INR',
+      ),
+    );
+  }
+
+  @override
+  Future<VoiceExpenseDraft?> getDraft(String sessionId) async => null;
+
+  @override
+  Future<VoiceExpenseDraft> cancelDraft(String sessionId) async {
+    return VoiceExpenseDraft(
+      draftId: 'draft-noop',
+      sessionId: sessionId,
+      status: VoiceDraftStatus.cancelled,
+      currency: 'INR',
+    );
+  }
 }
 
 class _FakeVoiceTransport implements VoiceAudioTransport {
@@ -143,6 +178,9 @@ class _FakeVoiceTransport implements VoiceAudioTransport {
   Future<void> interruptAssistant() async {
     interruptCalls++;
   }
+
+  @override
+  Future<void> speakText(String text) async {}
 
   @override
   Future<void> disconnect() async {

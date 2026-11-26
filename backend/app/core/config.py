@@ -125,6 +125,15 @@ class Settings(BaseSettings):
         default="marin",
         validation_alias="OPENAI_REALTIME_VOICE",
     )
+    OPENAI_VOICE_INTELLIGENCE_URL: str = Field(
+        default="https://api.openai.com/v1/chat/completions",
+        validation_alias="OPENAI_VOICE_INTELLIGENCE_URL",
+    )
+    OPENAI_VOICE_INTELLIGENCE_MODEL: str = Field(
+        default="gpt-4o-mini",
+        validation_alias="OPENAI_VOICE_INTELLIGENCE_MODEL",
+    )
+    VOICE_DRAFT_MAX_TURNS: int = Field(default=12, validation_alias="VOICE_DRAFT_MAX_TURNS")
     VOICE_ASSISTANT_ENABLED: bool = Field(default=True, validation_alias="VOICE_ASSISTANT_ENABLED")
     VOICE_SESSION_TTL_SECONDS: int = Field(default=180, validation_alias="VOICE_SESSION_TTL_SECONDS")
     VOICE_FREE_DAILY_SESSION_LIMIT: int = Field(default=5, validation_alias="VOICE_FREE_DAILY_SESSION_LIMIT")

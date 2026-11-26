@@ -27,6 +27,10 @@ class VoiceSessionController extends ChangeNotifier {
   final List<VoiceTranscriptEntry> _transcripts = <VoiceTranscriptEntry>[];
   VoiceSessionCredentials? _activeSession;
   String? _activeCallId;
+  VoiceExpenseDraft? _activeDraft;
+  String? _draftSessionId;
+  bool _isInterpretingTurn = false;
+  Future<void> _turnQueue = Future<void>.value();
   String? _statusNote;
   String? _errorMessage;
   bool _isDisposed = false;
@@ -56,6 +60,8 @@ class VoiceSessionController extends ChangeNotifier {
   List<VoiceTranscriptEntry> get transcripts =>
       List<VoiceTranscriptEntry>.unmodifiable(_transcripts);
   VoiceSessionCredentials? get activeSession => _activeSession;
+  VoiceExpenseDraft? get activeDraft => _activeDraft;
+  bool get isInterpretingTurn => _isInterpretingTurn;
   String? get statusNote => _statusNote;
   String? get errorMessage => _errorMessage;
 
@@ -90,6 +96,9 @@ class VoiceSessionController extends ChangeNotifier {
     final int opGen = ++_connectGeneration;
     _errorMessage = null;
     _statusNote = null;
+    _activeDraft = null;
+    _draftSessionId = null;
+    _isInterpretingTurn = false;
     _isPermissionPermanentlyDenied = false;
     _state = VoiceConnectionState.checkingPermission;
     _safeNotify();
@@ -216,15 +225,143 @@ class VoiceSessionController extends ChangeNotifier {
     _waveformBars = List<double>.filled(24, 0.08);
     if (clearTranscriptBuffers) {
       _transcripts.clear();
+      _activeDraft = null;
+      _draftSessionId = null;
     }
+    _isInterpretingTurn = false;
     _errorMessage = null;
     _statusNote = statusMessage;
     _state = VoiceConnectionState.disconnected;
     _safeNotify();
   }
 
+  Future<void> submitUtterance(String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || _isDisposed) return;
+    if (_activeSession == null) {
+      _statusNote = 'Tap Start Voice first so I can review that expense.';
+      _safeNotify();
+      return;
+    }
+    await _enqueueTurnInterpretation(trimmed, appendUserBubble: true);
+  }
+
+  Future<void> cancelDraft() async {
+    if (_isDisposed) return;
+    if (_assistantSpeaking) {
+      try {
+        await _transport.interruptAssistant();
+      } catch (_) {}
+      _assistantSpeaking = false;
+    }
+    final sid = _activeSession?.sessionId ?? _draftSessionId;
+    _activeDraft = null;
+    _draftSessionId = null;
+    _statusNote = 'Expense draft canceled. Nothing was saved.';
+    _safeNotify();
+    if (sid != null && sid.isNotEmpty) {
+      try {
+        await _repository.cancelDraft(sid);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _enqueueTurnInterpretation(
+    String utterance, {
+    required bool appendUserBubble,
+  }) {
+    _turnQueue = _turnQueue
+        .catchError((_) {})
+        .then((_) => _interpretTurnInternal(utterance, appendUserBubble: appendUserBubble));
+    return _turnQueue;
+  }
+
+  Future<void> _interpretTurnInternal(
+    String utterance, {
+    required bool appendUserBubble,
+  }) async {
+    final sessionId = _activeSession?.sessionId;
+    if (_isDisposed || sessionId == null || sessionId.isEmpty) return;
+
+    final trimmed = utterance.trim();
+    if (trimmed.isEmpty) return;
+
+    if (appendUserBubble) {
+      _upsertTranscript(
+        VoiceTransportTranscriptEvent(
+          itemId: 'user_input_${DateTime.now().microsecondsSinceEpoch}',
+          speaker: VoiceSpeaker.user,
+          text: trimmed,
+          isDelta: false,
+          isFinal: true,
+        ),
+      );
+    }
+
+    _isInterpretingTurn = true;
+    _safeNotify();
+
+    try {
+      final result = await _repository.interpretTurn(
+        sessionId,
+        utterance: trimmed,
+        utcOffsetMinutes: DateTime.now().timeZoneOffset.inMinutes,
+      );
+      if (_isDisposed || _activeSession?.sessionId != sessionId) return;
+
+      if (result.draft.status == VoiceDraftStatus.cancelled) {
+        _activeDraft = null;
+        _draftSessionId = null;
+        _statusNote = 'Expense draft canceled. Nothing was saved.';
+      } else if (result.draft.hasVisibleContent) {
+        _activeDraft = result.draft;
+        _draftSessionId = sessionId;
+        _statusNote = null;
+      }
+
+      final speech = result.assistantSpeech.trim();
+      final shouldSurfaceSpeech = speech.isNotEmpty &&
+          (result.intent != 'CHITCHAT_OR_QUESTION' ||
+              result.draft.hasVisibleContent ||
+              appendUserBubble ||
+              result.draft.status == VoiceDraftStatus.cancelled);
+
+      if (shouldSurfaceSpeech) {
+        _upsertTranscript(
+          VoiceTransportTranscriptEvent(
+            itemId:
+                'asst_draft_${result.draft.turnCount}_${DateTime.now().microsecondsSinceEpoch}',
+            speaker: VoiceSpeaker.assistant,
+            text: speech,
+            isDelta: false,
+            isFinal: true,
+          ),
+        );
+        if (_transport.isConnected) {
+          unawaited(_transport.speakText(speech));
+        }
+      }
+    } catch (e) {
+      if (!_isDisposed && _activeSession?.sessionId == sessionId) {
+        _statusNote = e.toString().replaceFirst('Bad state: ', '');
+      }
+    } finally {
+      if (!_isDisposed) {
+        _isInterpretingTurn = false;
+        _safeNotify();
+      }
+    }
+  }
+
   void clearTemporaryTranscripts() {
     _transcripts.clear();
+    _safeNotify();
+  }
+
+  void clearSessionReviewBuffers() {
+    _transcripts.clear();
+    _activeDraft = null;
+    _draftSessionId = null;
     _safeNotify();
   }
 
@@ -333,6 +470,12 @@ class VoiceSessionController extends ChangeNotifier {
     if (event is VoiceTransportTranscriptEvent) {
       _upsertTranscript(event);
       _safeNotify();
+      if (event.speaker == VoiceSpeaker.user &&
+          event.isFinal &&
+          event.text.trim().isNotEmpty &&
+          _activeSession != null) {
+        unawaited(_enqueueTurnInterpretation(event.text, appendUserBubble: false));
+      }
     }
   }
 
@@ -403,6 +546,8 @@ class VoiceSessionController extends ChangeNotifier {
     _transportSubscription?.cancel();
     _activeSession?.clearSecret();
     _transcripts.clear();
+    _activeDraft = null;
+    _draftSessionId = null;
     final sid = _activeSession?.sessionId;
     final cid = _activeCallId;
     _activeSession = null;

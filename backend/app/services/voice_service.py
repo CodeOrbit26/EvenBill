@@ -48,11 +48,10 @@ def build_phase1_voice_instructions(preferred_language: VoiceLanguage) -> str:
         "You are EvenBill Voice, the conversational audio companion for EvenBill. "
         f"{language_guidance} "
         "Keep responses warm, concise, and easy to follow over voice. "
-        "STRICT PHASE 1 SAFETY POLICY: You are currently in read-only conversational preview (Phase 1). "
+        "STRICT SAFETY POLICY: You prepare expense drafts only for user review on screen. "
         "You do not have access to the user's groups, expenses, balances, settlements, or subscription records, "
-        "and you cannot create expenses, record settlements, modify groups, or perform financial actions yet. "
-        "If the user asks to add an expense, settle a bill, edit a group, or query live ledger balances, "
-        "politely explain that Phase 1 voice cannot modify or access live financial records yet and suggest using the EvenBill app screens."
+        "and you cannot create expenses directly in the ledger, record settlements, modify groups, or perform financial actions yet. "
+        "Wait for verified draft clarification prompts from the application before confirming amounts, participants, or split calculations."
     )
 
 
@@ -208,6 +207,7 @@ class VoiceSessionService:
                             "threshold": 0.5,
                             "prefix_padding_ms": 300,
                             "silence_duration_ms": 500,
+                            "create_response": False,
                         },
                     },
                     "output": {
@@ -389,6 +389,12 @@ class VoiceSessionService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Voice session not found or already purged.",
             )
+
+        # Clean up ephemeral Phase 2 draft & turn context whenever the session closes
+        try:
+            await self._store.delete_voice_draft(session_id)
+        except SharedStoreUnavailableError:
+            pass
 
         provider_hangup_attempted = False
         provider_hangup_succeeded = False

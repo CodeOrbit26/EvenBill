@@ -10,6 +10,17 @@ abstract class VoiceSessionRepository {
   });
 
   Future<void> endSession(String sessionId, {String? callId});
+
+  Future<VoiceTurnResult> interpretTurn(
+    String sessionId, {
+    required String utterance,
+    String? timezoneName,
+    int? utcOffsetMinutes,
+  });
+
+  Future<VoiceExpenseDraft?> getDraft(String sessionId);
+
+  Future<VoiceExpenseDraft> cancelDraft(String sessionId);
 }
 
 class ApiVoiceSessionRepository implements VoiceSessionRepository {
@@ -49,5 +60,53 @@ class ApiVoiceSessionRepository implements VoiceSessionRepository {
           },
         )
         .timeout(const Duration(seconds: 10));
+  }
+
+  @override
+  Future<VoiceTurnResult> interpretTurn(
+    String sessionId, {
+    required String utterance,
+    String? timezoneName,
+    int? utcOffsetMinutes,
+  }) async {
+    final res = await apiClient
+        .post(
+          ApiConstants.voiceSessionTurns(sessionId),
+          data: <String, dynamic>{
+            'utterance': utterance,
+            if (timezoneName != null && timezoneName.isNotEmpty)
+              'timezone_name': timezoneName,
+            'utc_offset_minutes': ?utcOffsetMinutes,
+          },
+        )
+        .timeout(const Duration(seconds: 20));
+
+    final payload = res is Map<String, dynamic> && res.containsKey('data')
+        ? res['data'] as Map<String, dynamic>
+        : res as Map<String, dynamic>;
+    return VoiceTurnResult.fromJson(payload);
+  }
+
+  @override
+  Future<VoiceExpenseDraft?> getDraft(String sessionId) async {
+    final res = await apiClient
+        .get(ApiConstants.voiceSessionDraft(sessionId))
+        .timeout(const Duration(seconds: 10));
+    if (res == null) return null;
+    final payload = res is Map<String, dynamic> && res.containsKey('data')
+        ? res['data'] as Map<String, dynamic>?
+        : res as Map<String, dynamic>?;
+    return payload == null ? null : VoiceExpenseDraft.fromJson(payload);
+  }
+
+  @override
+  Future<VoiceExpenseDraft> cancelDraft(String sessionId) async {
+    final res = await apiClient
+        .post(ApiConstants.voiceSessionDraftCancel(sessionId), data: const <String, dynamic>{})
+        .timeout(const Duration(seconds: 10));
+    final payload = res is Map<String, dynamic> && res.containsKey('data')
+        ? res['data'] as Map<String, dynamic>
+        : res as Map<String, dynamic>;
+    return VoiceExpenseDraft.fromJson(payload);
   }
 }

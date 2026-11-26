@@ -9,6 +9,7 @@ import '../../core/theme/app_typography.dart';
 import '../../core/widgets/buttons/primary_button.dart';
 import '../../core/widgets/buttons/secondary_button.dart';
 import 'voice_audio_transport.dart';
+import 'voice_draft_card.dart';
 import 'voice_models.dart';
 import 'voice_permission_service.dart';
 import 'voice_repository.dart';
@@ -40,6 +41,9 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
   late final VoiceSessionController _controller;
   late final bool _ownsController;
   final ScrollController _transcriptScrollController = ScrollController();
+  final TextEditingController _manualUtteranceController =
+      TextEditingController();
+  bool _showManualInput = false;
   bool _isExiting = false;
 
   @override
@@ -93,7 +97,7 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
       if (_controller.isSessionActive) {
         await _controller.disconnect(clearTranscriptBuffers: true);
       } else {
-        _controller.clearTemporaryTranscripts();
+        _controller.clearSessionReviewBuffers();
       }
       if (mounted) {
         widget.onBack();
@@ -108,6 +112,7 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
     WidgetsBinding.instance.removeObserver(this);
     _controller.removeListener(_onControllerUpdated);
     _transcriptScrollController.dispose();
+    _manualUtteranceController.dispose();
     if (_ownsController) {
       _controller.dispose();
     }
@@ -202,8 +207,23 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                         child: _buildInfoNoteBanner(isDark),
                       ),
                     const SizedBox(height: AppSpacing.sm),
+                    if (_controller.activeDraft != null &&
+                        _controller.activeDraft!.hasVisibleContent) ...[
+                      VoiceDraftCard(
+                        draft: _controller.activeDraft!,
+                        isInterpreting: _controller.isInterpretingTurn,
+                        onClarifyWithText: _controller.isSessionActive
+                            ? (text) => _controller.submitUtterance(text)
+                            : null,
+                        onCancelDraft: () => _controller.cancelDraft(),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                    ],
                     SizedBox(
-                      height: 210,
+                      height: _controller.activeDraft != null &&
+                              _controller.activeDraft!.hasVisibleContent
+                          ? 175
+                          : 210,
                       child: _buildTranscriptCard(isDark),
                     ),
                   ],
@@ -626,7 +646,28 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                 style: AppTypography.bodySmall(isDark),
               ),
               const Spacer(),
-              if (entries.isNotEmpty)
+              if (_controller.isSessionActive)
+                IconButton(
+                  key: const Key('voice_toggle_text_input'),
+                  tooltip: 'Type clarification',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  icon: Icon(
+                    Icons.keyboard_alt_outlined,
+                    size: 18,
+                    color: _showManualInput
+                        ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
+                        : (isDark
+                            ? AppColors.darkTextSecondary
+                            : AppColors.lightTextSecondary),
+                  ),
+                  onPressed: () {
+                    setState(() => _showManualInput = !_showManualInput);
+                  },
+                ),
+              if (entries.isNotEmpty) ...[
+                const SizedBox(width: 6),
                 TextButton(
                   onPressed: _controller.clearTemporaryTranscripts,
                   style: TextButton.styleFrom(
@@ -637,8 +678,40 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                   ),
                   child: const Text('Clear', style: TextStyle(fontSize: 12)),
                 ),
+              ],
             ],
           ),
+          if (_showManualInput && _controller.isSessionActive) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('voice_utterance_input'),
+                    controller: _manualUtteranceController,
+                    textInputAction: TextInputAction.send,
+                    decoration: const InputDecoration(
+                      hintText: 'Speak or type expense / clarification...',
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                    ),
+                    onSubmitted: (_) => _sendManualUtterance(),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                IconButton(
+                  key: const Key('voice_send_utterance_button'),
+                  icon: const Icon(Icons.send_rounded, size: 18),
+                  onPressed: _controller.isInterpretingTurn
+                      ? null
+                      : _sendManualUtterance,
+                ),
+              ],
+            ),
+          ],
           const Divider(height: 14),
           Expanded(
             child: entries.isEmpty
@@ -714,6 +787,13 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
         ],
       ),
     );
+  }
+
+  void _sendManualUtterance() {
+    final text = _manualUtteranceController.text.trim();
+    if (text.isEmpty) return;
+    _manualUtteranceController.clear();
+    unawaited(_controller.submitUtterance(text));
   }
 
   Widget _buildControlsDock(bool isDark) {

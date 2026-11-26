@@ -32,8 +32,12 @@ class ApiConstants {
   static const String bankStatus = '/bank/status';
   static const String bankSync = '/bank/sync-transactions';
 
-  // EvenBill Voice (Phase 1)
+  // EvenBill Voice (Phase 1 & Phase 2 Draft Intelligence)
   static const String voiceSessions = '/voice/sessions';
   static String voiceSessionStatus(String sessionId) => '/voice/sessions/$sessionId';
   static String voiceSessionEnd(String sessionId) => '/voice/sessions/$sessionId/end';
+  static String voiceSessionTurns(String sessionId) => '/voice/sessions/$sessionId/turns';
+  static String voiceSessionDraft(String sessionId) => '/voice/sessions/$sessionId/draft';
+  static String voiceSessionDraftCancel(String sessionId) =>
+      '/voice/sessions/$sessionId/draft/cancel';
 }

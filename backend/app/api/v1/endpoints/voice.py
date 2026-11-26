@@ -15,6 +15,8 @@ from app.core.rate_limit import rate_limit
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.common import APIResponse, validate_uuid_str
+from app.schemas.voice_draft import VoiceExpenseDraft, VoiceTurnRequest, VoiceTurnResponse
+from app.services.voice_intelligence import voice_expense_intelligence_service
 from app.services.voice_service import VoiceLanguage, voice_session_service
 
 router = APIRouter(prefix="/voice", tags=["EvenBill Voice (Phase 1)"])
@@ -148,3 +150,117 @@ async def delete_voice_session(
         call_id=call_id,
     )
     return APIResponse(data=result)
+
+
+@router.post(
+    "/sessions/{session_id}/turns",
+    response_model=APIResponse[VoiceTurnResponse],
+    dependencies=[
+        Depends(
+            rate_limit(
+                max_requests=max(10, settings.VOICE_RATE_LIMIT_MAX_REQUESTS * 4),
+                window_seconds=max(1, settings.VOICE_RATE_LIMIT_WINDOW_SECONDS),
+                scope="voice_turns_ip",
+                key_by="ip",
+                strict_in_production=True,
+            )
+        )
+    ],
+)
+async def interpret_voice_expense_turn(
+    session_id: str,
+    payload: VoiceTurnRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Phase 2: Extracts structured expense draft fields, resolves participants/groups
+    from authenticated user data, computes splits via MoneyEngine, and returns a
+    spoken clarification or reviewable draft without modifying financial tables.
+    """
+    try:
+        normalized_id = validate_uuid_str(session_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid voice session identifier.",
+        )
+
+    turn_response = await voice_expense_intelligence_service.interpret_turn(
+        db=db,
+        user=current_user,
+        session_id=normalized_id,
+        request=payload,
+    )
+    return APIResponse(data=turn_response)
+
+
+@router.get(
+    "/sessions/{session_id}/draft",
+    response_model=APIResponse[Optional[VoiceExpenseDraft]],
+)
+async def get_voice_expense_draft(
+    session_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Inspect current temporary Phase 2 expense draft for an active owned session."""
+    try:
+        normalized_id = validate_uuid_str(session_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid voice session identifier.",
+        )
+    draft = await voice_expense_intelligence_service.get_draft(
+        db=db,
+        user=current_user,
+        session_id=normalized_id,
+    )
+    return APIResponse(data=draft)
+
+
+@router.post(
+    "/sessions/{session_id}/draft/cancel",
+    response_model=APIResponse[VoiceExpenseDraft],
+)
+async def cancel_voice_expense_draft(
+    session_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    """Explicitly discard the current Phase 2 draft without saving anything."""
+    try:
+        normalized_id = validate_uuid_str(session_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid voice session identifier.",
+        )
+    canceled = await voice_expense_intelligence_service.cancel_draft(
+        user=current_user,
+        session_id=normalized_id,
+    )
+    return APIResponse(data=canceled)
+
+
+@router.delete(
+    "/sessions/{session_id}/draft",
+    response_model=APIResponse[VoiceExpenseDraft],
+)
+async def delete_voice_expense_draft(
+    session_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    """Discard temporary Phase 2 expense draft via DELETE semantics."""
+    try:
+        normalized_id = validate_uuid_str(session_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid voice session identifier.",
+        )
+    canceled = await voice_expense_intelligence_service.cancel_draft(
+        user=current_user,
+        session_id=normalized_id,
+    )
+    return APIResponse(data=canceled)
