@@ -30,39 +30,79 @@ class FriendsListScreen extends StatefulWidget {
 
 class _FriendsListScreenState extends State<FriendsListScreen> {
   bool _isLoading = true;
+  bool _isRefreshing = false;
+  bool _hasCachedContent = false;
   String? _errorMessage;
   List<FriendModel> _friends = [];
 
   @override
   void initState() {
     super.initState();
-    _loadFriends();
+    Injection.dataCache.overviewVersion.addListener(_onCacheInvalidated);
+    final cached = Injection.dataCache.cachedFriends;
+    if (cached != null) {
+      _friends = cached;
+      _hasCachedContent = true;
+      _isLoading = false;
+      if (!Injection.dataCache.isFriendsFresh()) {
+        _loadFriends(forceRefresh: false);
+      }
+    } else {
+      _loadFriends();
+    }
   }
 
-  Future<void> _loadFriends() async {
+  @override
+  void dispose() {
+    Injection.dataCache.overviewVersion.removeListener(_onCacheInvalidated);
+    super.dispose();
+  }
+
+  void _onCacheInvalidated() {
+    if (mounted) {
+      _loadFriends(forceRefresh: true);
+    }
+  }
+
+  Future<void> _loadFriends({bool forceRefresh = true}) async {
     setState(() {
-      _isLoading = true;
-      _errorMessage = null;
+      if (_hasCachedContent) {
+        _isRefreshing = true;
+      } else {
+        _isLoading = true;
+        _errorMessage = null;
+      }
     });
 
     try {
-      final friends = await Injection.dataCache.deduplicate(
-        'friends:list',
-        () => Injection.friendRepository
-            .listFriends()
-            .timeout(const Duration(seconds: 22)),
-      );
+      final friends = forceRefresh
+          ? await Injection.friendRepository
+              .listFriends()
+              .timeout(const Duration(seconds: 22))
+          : await Injection.dataCache.deduplicate(
+              'friends:list',
+              () => Injection.friendRepository
+                  .listFriends()
+                  .timeout(const Duration(seconds: 22)),
+            );
+      Injection.dataCache.setFriends(friends);
       if (mounted) {
         setState(() {
           _friends = friends;
+          _hasCachedContent = true;
           _isLoading = false;
+          _isRefreshing = false;
+          _errorMessage = null;
         });
       }
     } catch (e) {
       if (mounted) {
         setState(() {
-          _errorMessage = e.toString();
           _isLoading = false;
+          _isRefreshing = false;
+          if (!_hasCachedContent) {
+            _errorMessage = e.toString();
+          }
         });
       }
     }
@@ -187,7 +227,7 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
   }
 
   Widget _buildBody(bool isDark) {
-    if (_isLoading) {
+    if (_isLoading && !_hasCachedContent) {
       return ShimmerScope(
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -205,7 +245,7 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
       );
     }
 
-    if (_errorMessage != null) {
+    if (_errorMessage != null && !_hasCachedContent) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24.0),
@@ -233,6 +273,11 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
     return ListView(
       padding: AppSpacing.screenPadding,
       children: [
+        if (_isRefreshing)
+          const Padding(
+            padding: EdgeInsets.only(bottom: AppSpacing.xs),
+            child: SyncingProgressStrip(label: 'Refreshing friends...'),
+          ),
         // Top 1-on-1 Balance Summary Card
         if (_friends.isNotEmpty) ...[
           Container(

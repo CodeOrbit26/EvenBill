@@ -1643,6 +1643,7 @@ class _Mock401ActivityRepository extends MockActivityRepository {
     String? category,
     String? search,
     int limit = 50,
+    int offset = 0,
   }) async {
     throw ApiException('Not authenticated', statusCode: 401, isAuthError: true);
   }

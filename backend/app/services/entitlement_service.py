@@ -74,8 +74,24 @@ class EntitlementService:
     async def get_user_plan(db: AsyncSession, user: User) -> str:
         """
         Resolves the active subscription tier for a user.
-        Checks active subscriptions and overrides in the database.
+        Reuses eager-loaded subscriptions on [user] when available before querying DB.
         """
+        loaded_subs = user.__dict__.get("subscriptions")
+        if loaded_subs is not None:
+            now = datetime.now(timezone.utc)
+            active = [
+                s for s in loaded_subs
+                if s.status in ("ACTIVE", "IN_GRACE_PERIOD")
+            ]
+            active.sort(key=lambda s: getattr(s, "created_at", now) or now, reverse=True)
+            if any(
+                s.tier in ("PRO_MONTHLY", "PRO_ANNUAL", "PRO")
+                and (s.expires_at is None or s.expires_at.replace(tzinfo=timezone.utc) > now)
+                for s in active
+            ):
+                return PlanTier.PRO
+            return PlanTier.FREE
+
         stmt = (
             select(Subscription)
             .where(

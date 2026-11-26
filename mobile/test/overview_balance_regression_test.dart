@@ -152,6 +152,7 @@ class _LiveActivityRepo extends MockActivityRepository {
     String? category,
     String? search,
     int limit = 50,
+    int offset = 0,
   }) async {
     return backend.expenses.reversed.map((exp) {
       return ActivityItemModel(
@@ -182,8 +183,12 @@ class _LiveExpenseRepo extends MockExpenseRepository {
   _LiveExpenseRepo(this.backend, this.activeUserId);
 
   @override
-  Future<List<ExpenseModel>> listGroupExpenses(String groupId) async =>
-      backend.expenses.where((e) => e.groupId == groupId).toList();
+  Future<List<ExpenseModel>> listGroupExpenses(
+    String groupId, {
+    int limit = 50,
+    int offset = 0,
+  }) async =>
+      backend.expenses.where((e) => e.groupId == groupId).skip(offset).take(limit).toList();
 
   @override
   Future<ExpenseModel> getExpense(String expenseId) async =>

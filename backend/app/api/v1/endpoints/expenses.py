@@ -123,6 +123,8 @@ async def create_expense(
 @router.get("/group/{group_id}", response_model=APIResponse[List[ExpenseResponse]])
 async def list_group_expenses(
     group_id: str,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
@@ -146,6 +148,8 @@ async def list_group_expenses(
             selectinload(Expense.receipts)
         )
         .order_by(Expense.expense_date.desc(), Expense.created_at.desc())
+        .offset(offset)
+        .limit(limit)
     )
     res = await db.execute(stmt)
     expenses = res.scalars().all()
@@ -154,15 +158,26 @@ async def list_group_expenses(
 
 @router.get("/personal", response_model=APIResponse[List[ExpenseResponse]])
 async def list_personal_expenses(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    List non-group expenses involving the current user (as creator, payer, or split participant).
+    List non-group expenses involving the current user (as creator, payer, or split participant)
+    with SQL-pushed filtering and pagination.
     """
     stmt = (
         select(Expense)
-        .where(Expense.group_id.is_(None), Expense.is_deleted == False)
+        .where(
+            Expense.group_id.is_(None),
+            Expense.is_deleted == False,
+            or_(
+                Expense.created_by == current_user.id,
+                Expense.id.in_(select(ExpensePayer.expense_id).where(ExpensePayer.user_id == current_user.id)),
+                Expense.id.in_(select(ExpenseSplit.expense_id).where(ExpenseSplit.user_id == current_user.id)),
+            ),
+        )
         .options(
             selectinload(Expense.payers).selectinload(ExpensePayer.user),
             selectinload(Expense.splits).selectinload(ExpenseSplit.user),
@@ -170,16 +185,11 @@ async def list_personal_expenses(
             selectinload(Expense.receipts)
         )
         .order_by(Expense.expense_date.desc(), Expense.created_at.desc())
+        .offset(offset)
+        .limit(limit)
     )
     res = await db.execute(stmt)
-    all_personal = res.scalars().all()
-
-    user_expenses = [
-        exp for exp in all_personal
-        if exp.created_by == current_user.id
-        or any(p.user_id == current_user.id for p in exp.payers)
-        or any(s.user_id == current_user.id for s in exp.splits)
-    ]
+    user_expenses = res.scalars().all()
     return APIResponse(data=[serialize_expense(exp) for exp in user_expenses])
 
 
@@ -238,6 +248,8 @@ async def search_expenses(
     group_id: Optional[str] = Query(None, description="Group ID filter"),
     has_receipt: Optional[bool] = Query(None, description="Filter by presence of receipts"),
     participant_id: Optional[str] = Query(None, description="Filter by participant user ID"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
@@ -314,7 +326,7 @@ async def search_expenses(
         else:
             stmt = stmt.where(~Expense.receipts.any(Receipt.is_deleted == False))
 
-    res = await db.execute(stmt)
+    res = await db.execute(stmt.offset(offset).limit(limit))
     expenses = res.scalars().all()
 
     return APIResponse(data=[serialize_expense(e) for e in expenses])

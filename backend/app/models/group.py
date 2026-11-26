@@ -5,7 +5,7 @@ EvenBill Group, GroupMember, and Invitation ORM Models
 import uuid
 import secrets
 from datetime import datetime, timezone, timedelta
-from sqlalchemy import String, Boolean, DateTime, ForeignKey, UniqueConstraint, Text
+from sqlalchemy import String, Boolean, DateTime, ForeignKey, UniqueConstraint, Text, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.session import Base, UID_TYPE
 
@@ -48,6 +48,8 @@ class GroupMember(Base):
     __tablename__ = "group_members"
     __table_args__ = (
         UniqueConstraint("group_id", "user_id", name="uq_group_user"),
+        Index("ix_group_members_user_active_group", "user_id", "is_active", "group_id"),
+        Index("ix_group_members_group_active", "group_id", "is_active"),
     )
 
     id: Mapped[str] = mapped_column(UID_TYPE, primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -68,6 +70,10 @@ class GroupMember(Base):
 
 class GroupInvitation(Base):
     __tablename__ = "invitations"
+    __table_args__ = (
+        Index("ix_invitations_email_status", "email", "status"),
+        Index("ix_invitations_group_status", "group_id", "status"),
+    )
 
     id: Mapped[str] = mapped_column(UID_TYPE, primary_key=True, default=lambda: str(uuid.uuid4()))
     group_id: Mapped[str] = mapped_column(UID_TYPE, ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)

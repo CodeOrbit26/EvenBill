@@ -206,18 +206,6 @@ async def get_group_details(
     db: AsyncSession = Depends(get_db),
 ):
     """Fetch group details, members, and computed balances for an active member."""
-    mem_stmt = select(GroupMember).where(
-        GroupMember.group_id == group_id,
-        GroupMember.user_id == current_user.id,
-        GroupMember.is_active == True,
-    )
-    mem_res = await db.execute(mem_stmt)
-    if not mem_res.scalar_one_or_none():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied: Not an active member of this group",
-        )
-
     stmt = (
         select(Group)
         .where(Group.id == group_id)
@@ -225,12 +213,21 @@ async def get_group_details(
     )
     result = await db.execute(stmt)
     group = result.scalar_one_or_none()
-    if not group:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
+
+    is_active_member = bool(
+        group
+        and any(m.user_id == current_user.id and m.is_active for m in group.members)
+    )
+    if not is_active_member:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Not an active member of this group",
+        )
 
     net_balances, simplified_debts, bilateral_debts, currency = await LedgerService.get_group_balances(
         db,
         group_id,
+        preloaded_group=group,
     )
 
     members_dict = {m.user.id: m.user.full_name for m in group.members if m.user}
@@ -677,7 +674,7 @@ async def update_group(
     await db.commit()
     await db.refresh(group)
 
-    net_bals, _, _, _ = await LedgerService.get_group_balances(db, group.id)
+    net_bals, _, _, _ = await LedgerService.get_group_balances(db, group.id, preloaded_group=group)
     return APIResponse(
         data=_build_group_response(
             group,

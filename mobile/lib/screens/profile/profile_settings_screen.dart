@@ -69,7 +69,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
       _emailDigests = cachedPrefs.weeklyDigest;
       _pushConfigured = cachedPrefs.pushConfigured;
     }
-    _loadProfile(forceRefresh: true);
+    _loadProfile(forceRefresh: false);
   }
 
   Future<void> _loadProfile({bool forceRefresh = true}) async {

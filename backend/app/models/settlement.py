@@ -8,13 +8,18 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
-from sqlalchemy import String, Boolean, DateTime, Numeric, Text, ForeignKey
+from sqlalchemy import String, Boolean, DateTime, Numeric, Text, ForeignKey, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.session import Base, UID_TYPE
 
 
 class Settlement(Base):
     __tablename__ = "settlements"
+    __table_args__ = (
+        Index("ix_settlements_group_deleted_date", "group_id", "is_deleted", "settled_at"),
+        Index("ix_settlements_payer_deleted", "payer_id", "is_deleted"),
+        Index("ix_settlements_recipient_deleted", "recipient_id", "is_deleted"),
+    )
 
     id: Mapped[str] = mapped_column(UID_TYPE, primary_key=True, default=lambda: str(uuid.uuid4()))
     idempotency_key: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, unique=True, index=True)

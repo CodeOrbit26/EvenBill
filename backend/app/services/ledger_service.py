@@ -1014,13 +1014,17 @@ class LedgerService:
     @staticmethod
     async def get_group_balances(
         db: AsyncSession,
-        group_id: str
+        group_id: str,
+        *,
+        preloaded_group: Optional[Group] = None,
     ) -> Tuple[Dict[str, Decimal], List[SimplifiedDebt], List[BilateralDebt], str]:
-        group_stmt = select(Group).where(Group.id == group_id).options(selectinload(Group.members))
-        group_res = await db.execute(group_stmt)
-        group = group_res.scalar_one_or_none()
-        if not group:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
+        group = preloaded_group
+        if group is None:
+            group_stmt = select(Group).where(Group.id == group_id).options(selectinload(Group.members))
+            group_res = await db.execute(group_stmt)
+            group = group_res.scalar_one_or_none()
+            if not group:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
 
         exp_stmt = (
             select(Expense)

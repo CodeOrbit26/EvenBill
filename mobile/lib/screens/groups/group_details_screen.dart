@@ -45,6 +45,7 @@ class GroupDetailsScreen extends StatefulWidget {
 class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTickerProviderStateMixin {
   late TabController _tabController;
   bool _isLoading = true;
+  bool _isRefreshing = false;
   String? _errorMessage;
   String? _currentUserId;
   GroupDetailModel? _groupDetail;
@@ -64,9 +65,14 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
   }
 
   Future<void> _loadData() async {
+    final hasData = _groupDetail != null;
     setState(() {
-      _isLoading = true;
-      _errorMessage = null;
+      if (hasData) {
+        _isRefreshing = true;
+      } else {
+        _isLoading = true;
+        _errorMessage = null;
+      }
     });
 
     const timeout = Duration(seconds: 22);
@@ -85,13 +91,18 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
           _groupDetail = results[0] as GroupDetailModel;
           _expenses = results[1] as List<ExpenseModel>;
           _isLoading = false;
+          _isRefreshing = false;
+          _errorMessage = null;
         });
       }
     } catch (e) {
       if (mounted) {
         setState(() {
-          _errorMessage = e.toString();
           _isLoading = false;
+          _isRefreshing = false;
+          if (!hasData) {
+            _errorMessage = e.toString();
+          }
         });
       }
     }
@@ -769,9 +780,9 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
           ],
         ),
       ),
-      body: _isLoading
+      body: _isLoading && _groupDetail == null
           ? const GroupDetailsLoadingSkeleton()
-          : _errorMessage != null
+          : _errorMessage != null && _groupDetail == null
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(24.0),
@@ -782,12 +793,23 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                     ),
                   ),
                 )
-              : TabBarView(
-                  controller: _tabController,
+              : Column(
                   children: [
-                    _buildExpensesTab(isDark),
-                    _buildBalancesTab(isDark),
-                    _buildMembersTab(isDark),
+                    if (_isRefreshing)
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        child: SyncingProgressStrip(label: 'Refreshing group...'),
+                      ),
+                    Expanded(
+                      child: TabBarView(
+                        controller: _tabController,
+                        children: [
+                          _buildExpensesTab(isDark),
+                          _buildBalancesTab(isDark),
+                          _buildMembersTab(isDark),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
       floatingActionButton: FloatingActionButton.extended(

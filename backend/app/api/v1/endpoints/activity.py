@@ -7,7 +7,7 @@ from datetime import datetime, date, timezone
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select, or_, and_
+from sqlalchemy import func, select, or_, and_
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
@@ -59,10 +59,11 @@ async def list_activity(
     category: Optional[str] = Query(None, description="Filter by category"),
     search: Optional[str] = Query(None, description="Search term in description or notes"),
     limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    currency = current_user.default_currency or "USD"
+    fetch_window = limit + offset
 
     # Query expenses involving user (or all in group if group_id specified)
     exp_stmt = (
@@ -74,6 +75,7 @@ async def list_activity(
             selectinload(Expense.creator),
             selectinload(Expense.group)
         )
+        .order_by(Expense.expense_date.desc(), Expense.created_at.desc())
     )
 
     user_group_ids = []
@@ -120,22 +122,8 @@ async def list_activity(
             )
         )
 
-    exp_res = await db.execute(exp_stmt)
-    all_expenses = exp_res.scalars().all()
-
-    # Filter to expenses where current_user is creator, payer, or split participant (if not already group-filtered)
-    user_expenses = []
-    for exp in all_expenses:
-        if group_id or (exp.group_id and exp.group_id in user_group_ids):
-            user_expenses.append(exp)
-        else:
-            is_involved = (
-                exp.created_by == current_user.id
-                or any(p.user_id == current_user.id for p in exp.payers)
-                or any(s.user_id == current_user.id for s in exp.splits)
-            )
-            if is_involved:
-                user_expenses.append(exp)
+    exp_res = await db.execute(exp_stmt.limit(fetch_window))
+    user_expenses = exp_res.scalars().all()
 
     # Query settlements involving user
     settle_stmt = (
@@ -146,6 +134,7 @@ async def list_activity(
             selectinload(Settlement.recipient),
             selectinload(Settlement.group)
         )
+        .order_by(Settlement.settled_at.desc())
     )
     if group_id:
         settle_stmt = settle_stmt.where(Settlement.group_id == group_id)
@@ -163,8 +152,7 @@ async def list_activity(
                 or_(Settlement.payer_id == current_user.id, Settlement.recipient_id == current_user.id)
             )
 
-
-    settle_res = await db.execute(settle_stmt)
+    settle_res = await db.execute(settle_stmt.limit(fetch_window))
     all_settlements = settle_res.scalars().all()
 
     items: List[ActivityItem] = []
@@ -252,9 +240,9 @@ async def list_activity(
             timestamp=s.settled_at
         ))
 
-    # Sort descending by timestamp
+    # Sort descending by timestamp and return requested page window
     items.sort(key=lambda x: x.timestamp, reverse=True)
-    return APIResponse(data=items[:limit])
+    return APIResponse(data=items[offset : offset + limit])
 
 
 @router.get("/summary", response_model=APIResponse[ActivitySummaryResponse])
@@ -298,23 +286,27 @@ async def get_activity_summary(
     total_owed_to_user += direct_owed_to
     total_owed_by_user += direct_owed_by
 
-    # Monthly spending calculation (all splits owed by user this month, converted to selected_currency)
+    # Monthly spending calculation aggregated per currency in SQL to avoid transferring all rows
     today = date.today()
     start_of_month = date(today.year, today.month, 1)
 
     spending_stmt = (
-        select(ExpenseSplit.owed_amount, Expense.currency)
+        select(
+            func.coalesce(func.sum(ExpenseSplit.owed_amount), 0),
+            Expense.currency,
+        )
         .join(Expense, Expense.id == ExpenseSplit.expense_id)
         .where(
             ExpenseSplit.user_id == current_user.id,
             Expense.is_deleted == False,
             Expense.expense_date >= start_of_month
         )
+        .group_by(Expense.currency)
     )
     spend_res = await db.execute(spending_stmt)
     monthly_spending = sum(
         (
-            LedgerService._convert_amount(amt, exp_curr, selected_currency)
+            LedgerService._convert_amount(Decimal(str(amt or 0)), exp_curr, selected_currency)
             for amt, exp_curr in spend_res.fetchall()
         ),
         Decimal("0"),

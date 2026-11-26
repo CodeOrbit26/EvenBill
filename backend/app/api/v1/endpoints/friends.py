@@ -40,13 +40,23 @@ class AddFriendRequest(BaseModel):
 
 @router.get("/", response_model=APIResponse[List[FriendItem]])
 async def list_friends(
+    limit: int = Query(100, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     currency = current_user.default_currency or "USD"
 
-    # 1. Discover all distinct active co-members across shared non-archived groups
-    shared_group_ids_stmt = (
+    # 1. Compute direct bilateral overview once and reuse discovered counterparties (eliminates duplicate scan)
+    per_counterparty, _, _, direct_counterparties = await LedgerService.get_direct_bilateral_overview(
+        db=db,
+        user_id=current_user.id,
+        target_currency=currency,
+    )
+    friend_user_ids = set(direct_counterparties)
+
+    # 2. Discover active co-members across shared non-archived groups in a single query
+    my_active_groups_sq = (
         select(GroupMember.group_id)
         .join(Group, Group.id == GroupMember.group_id)
         .where(
@@ -55,68 +65,31 @@ async def list_friends(
             Group.is_archived == False,
         )
     )
-    shared_res = await db.execute(shared_group_ids_stmt)
-    group_ids = [row[0] for row in shared_res.fetchall()]
-
-    friend_user_ids = set()
-
-    if group_ids:
-        co_members_stmt = select(GroupMember.user_id).where(
-            GroupMember.group_id.in_(group_ids),
+    co_members_stmt = (
+        select(GroupMember.user_id)
+        .distinct()
+        .where(
+            GroupMember.group_id.in_(my_active_groups_sq),
             GroupMember.user_id != current_user.id,
             GroupMember.is_active == True,
         )
-        co_res = await db.execute(co_members_stmt)
-        for row in co_res.fetchall():
-            friend_user_ids.add(row[0])
-
-    # 2. Discover users from direct (non-group) expenses involving current user
-    direct_exp_stmt = (
-        select(Expense)
-        .where(
-            Expense.group_id.is_(None),
-            Expense.is_deleted == False,
-            or_(
-                Expense.created_by == current_user.id,
-                Expense.payers.any(ExpensePayer.user_id == current_user.id),
-                Expense.splits.any(ExpenseSplit.user_id == current_user.id),
-            ),
-        )
-        .options(selectinload(Expense.payers), selectinload(Expense.splits))
     )
-    direct_res = await db.execute(direct_exp_stmt)
-    for exp in direct_res.scalars().all():
-        uids = {p.user_id for p in exp.payers} | {s.user_id for s in exp.splits}
-        if current_user.id in uids:
-            for u in uids:
-                if u != current_user.id:
-                    friend_user_ids.add(u)
-
-    # 3. Discover users from direct settlements
-    direct_set_stmt = select(Settlement).where(
-        Settlement.group_id.is_(None),
-        Settlement.is_deleted == False,
-        or_(Settlement.payer_id == current_user.id, Settlement.recipient_id == current_user.id)
-    )
-    set_res = await db.execute(direct_set_stmt)
-    for s in set_res.scalars().all():
-        if s.payer_id != current_user.id:
-            friend_user_ids.add(s.payer_id)
-        if s.recipient_id != current_user.id:
-            friend_user_ids.add(s.recipient_id)
+    co_res = await db.execute(co_members_stmt)
+    for (uid,) in co_res.fetchall():
+        friend_user_ids.add(uid)
 
     if not friend_user_ids:
         return APIResponse(data=[])
 
-    users_stmt = select(User).where(User.id.in_(list(friend_user_ids)))
+    users_stmt = (
+        select(User)
+        .where(User.id.in_(list(friend_user_ids)), User.is_active == True)
+        .order_by(func.lower(User.full_name))
+        .offset(offset)
+        .limit(limit)
+    )
     users_res = await db.execute(users_stmt)
     friends = users_res.scalars().all()
-
-    per_counterparty, _, _, _ = await LedgerService.get_direct_bilateral_overview(
-        db=db,
-        user_id=current_user.id,
-        target_currency=currency,
-    )
 
     items: List[FriendItem] = []
     for f in friends:
@@ -140,8 +113,6 @@ async def list_friends(
             )
         )
 
-    # Sort friends by name alphabetically
-    items.sort(key=lambda x: x.name.lower())
     return APIResponse(data=items)
 
 

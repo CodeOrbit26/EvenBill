@@ -442,9 +442,10 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
   }
 
   Widget _buildTabContent() {
-    switch (_currentIndex) {
-      case 0:
-        return OverviewScreen(
+    return IndexedStack(
+      index: _currentIndex,
+      children: [
+        OverviewScreen(
           onExpenseTap: (exp) => setState(() => _selectedExpense = exp),
           onGroupTap: (grp) => setState(() => _selectedGroup = grp),
           onSettleUpTap: () => _openSettlement(),
@@ -458,15 +459,13 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
             }
           },
           onActivityTap: () => setState(() => _isOpenActivity = true),
-        );
-      case 1:
-        return GroupsListScreen(
+        ),
+        GroupsListScreen(
           defaultCurrency: _activeCurrency,
           onGroupTap: (grp) => setState(() => _selectedGroup = grp),
           onActivityTap: () => setState(() => _isOpenNotifications = true),
-        );
-      case 2:
-        return ProfileSettingsScreen(
+        ),
+        ProfileSettingsScreen(
           currentThemeMode: widget.currentThemeMode,
           onThemeChanged: widget.onThemeChanged,
           onCurrencyChanged: (curr) {
@@ -478,9 +477,8 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
           onOpenPaywall: () => setState(() => _isOpenPaywall = true),
           onSignOut: widget.onSignOut,
           onActivityTap: () => setState(() => _isOpenNotifications = true),
-        );
-      default:
-        return const Center(child: Text('EvenBill'));
-    }
+        ),
+      ],
+    );
   }
 }

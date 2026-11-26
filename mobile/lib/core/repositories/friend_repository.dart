@@ -6,8 +6,14 @@ class FriendRepository {
 
   FriendRepository({required this.apiClient});
 
-  Future<List<FriendModel>> listFriends() async {
-    final res = await apiClient.get('/friends/');
+  Future<List<FriendModel>> listFriends({
+    int limit = 100,
+    int offset = 0,
+  }) async {
+    final res = await apiClient.get(
+      '/friends/',
+      queryParameters: {'limit': limit, 'offset': offset},
+    );
     final list = res as List<dynamic>? ?? [];
     return list.map((f) => FriendModel.fromJson(f as Map<String, dynamic>)).toList();
   }

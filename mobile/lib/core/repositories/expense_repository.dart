@@ -221,14 +221,27 @@ class ExpenseRepository {
     return ExpenseModel.fromJson(res as Map<String, dynamic>);
   }
 
-  Future<List<ExpenseModel>> listGroupExpenses(String groupId) async {
-    final res = await apiClient.get('${ApiConstants.expenses}group/$groupId');
+  Future<List<ExpenseModel>> listGroupExpenses(
+    String groupId, {
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    final res = await apiClient.get(
+      '${ApiConstants.expenses}group/$groupId',
+      queryParameters: {'limit': limit, 'offset': offset},
+    );
     final list = res as List<dynamic>? ?? [];
     return list.map((e) => ExpenseModel.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  Future<List<ExpenseModel>> listPersonalExpenses() async {
-    final res = await apiClient.get('${ApiConstants.expenses}personal');
+  Future<List<ExpenseModel>> listPersonalExpenses({
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    final res = await apiClient.get(
+      '${ApiConstants.expenses}personal',
+      queryParameters: {'limit': limit, 'offset': offset},
+    );
     final list = res as List<dynamic>? ?? [];
     return list.map((e) => ExpenseModel.fromJson(e as Map<String, dynamic>)).toList();
   }

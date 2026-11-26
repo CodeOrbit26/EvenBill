@@ -599,12 +599,20 @@ class MockExpenseRepository extends ExpenseRepository {
   }
 
   @override
-  Future<List<ExpenseModel>> listGroupExpenses(String groupId) async {
-    return expenses.where((e) => e.groupId == groupId).toList();
+  Future<List<ExpenseModel>> listGroupExpenses(
+    String groupId, {
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    return expenses.where((e) => e.groupId == groupId).skip(offset).take(limit).toList();
   }
 
   @override
-  Future<List<ExpenseModel>> listPersonalExpenses() async => List.from(expenses);
+  Future<List<ExpenseModel>> listPersonalExpenses({
+    int limit = 50,
+    int offset = 0,
+  }) async =>
+      expenses.skip(offset).take(limit).toList();
 
   @override
   Future<Map<String, dynamic>> get1on1Balance(String friendId, {String currency = 'USD'}) async {
@@ -692,7 +700,11 @@ class MockFriendRepository extends FriendRepository {
   MockFriendRepository() : super(apiClient: ApiClient());
 
   @override
-  Future<List<FriendModel>> listFriends() async => List.from(friends);
+  Future<List<FriendModel>> listFriends({
+    int limit = 100,
+    int offset = 0,
+  }) async =>
+      friends.skip(offset).take(limit).toList();
 
   @override
   Future<FriendModel> addFriend(String email) async {
@@ -769,8 +781,9 @@ class MockActivityRepository extends ActivityRepository {
     String? category,
     String? search,
     int limit = 50,
+    int offset = 0,
   }) async {
-    return List.from(activities);
+    return activities.skip(offset).take(limit).toList();
   }
 
   @override

@@ -11,9 +11,11 @@ class ActivityRepository {
     String? category,
     String? search,
     int limit = 50,
+    int offset = 0,
   }) async {
     final params = <String, dynamic>{
       'limit': limit,
+      'offset': offset,
       if (groupId != null) 'group_id': groupId,
       if (category != null && category != 'ALL') 'category': category,
       if (search != null && search.isNotEmpty) 'search': search.trim(),
