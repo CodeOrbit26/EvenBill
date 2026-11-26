@@ -116,6 +116,8 @@ class AuthRepository {
     String defaultCurrency = CurrencyConstants.defaultCurrency,
     bool forceHasPassword = false,
   }) async {
+    Injection.dataCache.clear();
+    Injection.currencyPreference.clear();
     await tokenStorage.saveTokens(
       accessToken: session.accessToken,
       refreshToken: session.refreshToken ?? '',
@@ -250,6 +252,8 @@ class AuthRepository {
 
     final accessToken = res['access_token'] as String;
     final refreshToken = res['refresh_token'] as String;
+    Injection.dataCache.clear();
+    Injection.currencyPreference.clear();
     await tokenStorage.saveTokens(accessToken: accessToken, refreshToken: refreshToken);
 
     // Fetch and cache authenticated profile
@@ -340,6 +344,8 @@ class AuthRepository {
 
     final accessToken = res['access_token'] as String;
     final refreshToken = res['refresh_token'] as String;
+    Injection.dataCache.clear();
+    Injection.currencyPreference.clear();
     await tokenStorage.saveTokens(accessToken: accessToken, refreshToken: refreshToken);
 
     return await getMe();

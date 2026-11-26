@@ -9,7 +9,7 @@ from typing import Optional, Tuple, Set
 import uuid
 import httpx
 import jwt
-from sqlalchemy import select, or_, text
+from sqlalchemy import func, select, or_, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException, status
 from app.core.config import settings
@@ -212,6 +212,10 @@ class AuthService:
         p_stmt = select(User).where(User.id == user_id)
         p_res = await db.execute(p_stmt)
         user = p_res.scalar_one_or_none()
+        is_confirmed_registration = bool(
+            (has_auth and created_via_api)
+            or (not has_auth and settings.ENVIRONMENT.lower() not in ("production", "staging"))
+        )
 
         if user:
             user.hashed_password = hashed_pw
@@ -219,7 +223,7 @@ class AuthService:
             user.phone_number = phone
             user.default_currency = data.default_currency.upper()
             user.is_active = True
-            user.is_verified = False
+            user.is_verified = bool(user.is_verified or is_confirmed_registration)
         else:
             user = User(
                 id=user_id,
@@ -229,7 +233,7 @@ class AuthService:
                 phone_number=phone,
                 default_currency=data.default_currency.upper(),
                 is_active=True,
-                is_verified=False
+                is_verified=is_confirmed_registration
             )
             db.add(user)
 
@@ -255,7 +259,7 @@ class AuthService:
         login_id = login_data.email.strip()
         stmt = select(User).where(
             or_(
-                User.email == login_id.lower(),
+                func.lower(User.email) == login_id.lower(),
                 User.phone_number == login_id
             )
         )

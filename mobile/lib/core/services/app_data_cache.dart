@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../models/activity_model.dart';
 import '../models/entitlement_model.dart';
+import '../models/friend_model.dart';
 import '../models/group_model.dart';
 import '../models/user_model.dart';
 
@@ -45,6 +46,9 @@ class AppDataCache {
   EntitlementModel? _entitlement;
   DateTime? _profileFetchedAt;
 
+  List<FriendModel>? _friends;
+  DateTime? _friendsFetchedAt;
+
   final ValueNotifier<GroupLoadStatus> groupStatusNotifier =
       ValueNotifier<GroupLoadStatus>(GroupLoadStatus.loading);
   final ValueNotifier<int> overviewVersion = ValueNotifier<int>(0);
@@ -69,6 +73,7 @@ class AppDataCache {
   UserModel? get cachedProfile => _profile;
   EntitlementModel? get cachedEntitlement => _entitlement;
   DateTime? get profileFetchedAt => _profileFetchedAt;
+  List<FriendModel>? get cachedFriends => _friends;
 
   List<GroupModel> get activeGroups =>
       (_groups ?? const <GroupModel>[]).where((g) => !g.isArchived).toList();
@@ -97,6 +102,16 @@ class AppDataCache {
   bool isProfileFresh() {
     if (_profile == null || _profileFetchedAt == null) return false;
     return DateTime.now().difference(_profileFetchedAt!) <= defaultStaleDuration;
+  }
+
+  bool isFriendsFresh() {
+    if (_friends == null || _friendsFetchedAt == null) return false;
+    return DateTime.now().difference(_friendsFetchedAt!) <= defaultStaleDuration;
+  }
+
+  void setFriends(List<FriendModel> friends) {
+    _friends = List.unmodifiable(friends);
+    _friendsFetchedAt = DateTime.now();
   }
 
   /// Coalesces identical concurrent network futures under [key].
@@ -206,6 +221,7 @@ class AppDataCache {
       );
     }
     _groupsFetchedAt = null;
+    _friendsFetchedAt = null;
     if (notifyOverview) {
       overviewVersion.value++;
     }
@@ -236,6 +252,8 @@ class AppDataCache {
     _profile = null;
     _entitlement = null;
     _profileFetchedAt = null;
+    _friends = null;
+    _friendsFetchedAt = null;
     _inFlight.clear();
     groupStatusNotifier.value = GroupLoadStatus.loading;
     overviewVersion.value = 0;

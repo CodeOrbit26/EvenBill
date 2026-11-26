@@ -84,38 +84,47 @@ class TokenStorage {
     final str = jsonEncode(user.toJson());
     _fallback[_keyUser] = str;
     if (user.defaultCurrency.trim().isNotEmpty) {
-      _fallback[_keyDefaultCurrency] = user.defaultCurrency.trim().toUpperCase();
+      _fallback[_currencyKeyForUser(user.id)] = user.defaultCurrency.trim().toUpperCase();
     }
     if (_isTest) return;
     try {
       await _storage.write(key: _keyUser, value: str);
       if (user.defaultCurrency.trim().isNotEmpty) {
         await _storage.write(
-          key: _keyDefaultCurrency,
+          key: _currencyKeyForUser(user.id),
           value: user.defaultCurrency.trim().toUpperCase(),
         );
       }
     } catch (_) {}
   }
 
-  Future<void> saveDefaultCurrency(String currency) async {
+  static String _currencyKeyForUser(String? userId) {
+    final clean = userId?.trim();
+    if (clean != null && clean.isNotEmpty) {
+      return '${_keyDefaultCurrency}_$clean';
+    }
+    return _keyDefaultCurrency;
+  }
+
+  Future<void> saveDefaultCurrency(String currency, {String? userId}) async {
     await ensureFreshInstallCheck();
     final normalized = currency.trim().toUpperCase();
-    _fallback[_keyDefaultCurrency] = normalized;
+    final key = _currencyKeyForUser(userId);
+    _fallback[key] = normalized;
     if (_isTest) return;
     try {
-      await _storage.write(key: _keyDefaultCurrency, value: normalized);
+      await _storage.write(key: key, value: normalized);
     } catch (_) {}
   }
 
-  Future<String?> getDefaultCurrency() async {
+  Future<String?> getDefaultCurrency({String? userId}) async {
     await ensureFreshInstallCheck();
-    if (_isTest) return _fallback[_keyDefaultCurrency];
+    final key = _currencyKeyForUser(userId);
+    if (_isTest) return _fallback[key];
     try {
-      return await _storage.read(key: _keyDefaultCurrency) ??
-          _fallback[_keyDefaultCurrency];
+      return await _storage.read(key: key) ?? _fallback[key];
     } catch (_) {
-      return _fallback[_keyDefaultCurrency];
+      return _fallback[key];
     }
   }
 
@@ -259,17 +268,20 @@ class InMemoryTokenStorage extends TokenStorage {
   Future<void> saveUser(UserModel user) async {
     _memory['user'] = jsonEncode(user.toJson());
     if (user.defaultCurrency.trim().isNotEmpty) {
-      _memory['default_currency'] = user.defaultCurrency.trim().toUpperCase();
+      _memory[TokenStorage._currencyKeyForUser(user.id)] =
+          user.defaultCurrency.trim().toUpperCase();
     }
   }
 
   @override
-  Future<void> saveDefaultCurrency(String currency) async {
-    _memory['default_currency'] = currency.trim().toUpperCase();
+  Future<void> saveDefaultCurrency(String currency, {String? userId}) async {
+    _memory[TokenStorage._currencyKeyForUser(userId)] =
+        currency.trim().toUpperCase();
   }
 
   @override
-  Future<String?> getDefaultCurrency() async => _memory['default_currency'];
+  Future<String?> getDefaultCurrency({String? userId}) async =>
+      _memory[TokenStorage._currencyKeyForUser(userId)];
 
   @override
   Future<void> saveLastEmail(String email) async {

@@ -51,13 +51,21 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"}
         )
 
+    token_email = payload.get("email") or payload.get("user_metadata", {}).get("email")
+    is_email_verified = bool(
+        payload.get("email_confirmed_at")
+        or payload.get("email_verified") is True
+        or payload.get("user_metadata", {}).get("email_verified") is True
+        or (payload.get("app_metadata") or {}).get("provider") in {"google", "apple"}
+    )
+
     stmt = select(User).where(User.id == user_id).options(selectinload(User.subscriptions))
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
 
     # Auto-synchronize profile from verified Supabase token if not yet present
     if not user:
-        email = payload.get("email") or payload.get("user_metadata", {}).get("email")
+        email = token_email
         if email:
             clean_email = email.lower().strip()
             # Security check: verify if an account already exists under this email with a different UUID
@@ -76,13 +84,6 @@ async def get_current_user(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="An account with this email address already exists. Please sign in with your original authentication provider."
                 )
-
-            # Determine verified identity status strictly from trusted token claims
-            is_email_verified = bool(
-                payload.get("email_confirmed_at")
-                or payload.get("user_metadata", {}).get("email_verified") is True
-                or payload.get("app_metadata", {}).get("provider") in {"google", "apple"}
-            )
 
             full_name = payload.get("user_metadata", {}).get("full_name") or clean_email.split("@")[0]
             default_currency = payload.get("user_metadata", {}).get("default_currency") or "USD"
@@ -124,6 +125,20 @@ async def get_current_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User account is deactivated"
         )
+
+    # Synchronize verification flag & normalized email if Supabase trigger pre-created profile row
+    if token_email:
+        clean_token_email = token_email.lower().strip()
+        needs_sync = False
+        if user.email != clean_token_email and user.email.lower().strip() == clean_token_email:
+            user.email = clean_token_email
+            needs_sync = True
+        if is_email_verified and not user.is_verified and user.email.lower().strip() == clean_token_email:
+            user.is_verified = True
+            needs_sync = True
+        if needs_sync:
+            await db.commit()
+            await db.refresh(user)
 
     # Derive password-auth capability from verified JWT metadata without modifying DB schema
     app_meta = payload.get("app_metadata") or {}

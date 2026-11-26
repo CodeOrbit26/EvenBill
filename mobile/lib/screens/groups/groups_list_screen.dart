@@ -46,7 +46,20 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
   @override
   void initState() {
     super.initState();
+    Injection.dataCache.overviewVersion.addListener(_onCacheInvalidated);
     _restoreFromCacheAndLoad();
+  }
+
+  @override
+  void dispose() {
+    Injection.dataCache.overviewVersion.removeListener(_onCacheInvalidated);
+    super.dispose();
+  }
+
+  void _onCacheInvalidated() {
+    if (mounted) {
+      _loadGroups(forceRefresh: true);
+    }
   }
 
   Future<void> _restoreFromCacheAndLoad() async {

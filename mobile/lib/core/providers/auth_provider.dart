@@ -276,6 +276,8 @@ class AuthNotifier extends Notifier<AuthState> {
     required String password,
   }) async {
     _authEpoch++;
+    Injection.dataCache.clear();
+    Injection.currencyPreference.clear();
     try {
       final user = await _authRepository.login(
         email: email,
@@ -305,6 +307,8 @@ class AuthNotifier extends Notifier<AuthState> {
     String defaultCurrency = 'USD',
   }) async {
     _authEpoch++;
+    Injection.dataCache.clear();
+    Injection.currencyPreference.clear();
     try {
       final user = await _authRepository.register(
         email: email,
@@ -346,6 +350,8 @@ class AuthNotifier extends Notifier<AuthState> {
     String? password,
   }) async {
     _authEpoch++;
+    Injection.dataCache.clear();
+    Injection.currencyPreference.clear();
     try {
       final user = await _authRepository.loginWithOAuth(
         provider: provider,
@@ -430,6 +436,8 @@ class AuthNotifier extends Notifier<AuthState> {
     if (!ref.mounted) return;
     _authEpoch++;
     final cachedUser = state.user;
+    Injection.dataCache.clear();
+    Injection.currencyPreference.clear();
     state = AuthState.expired(message: reason, cachedUser: cachedUser);
   }
 

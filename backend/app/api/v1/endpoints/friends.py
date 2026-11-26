@@ -6,7 +6,7 @@ from typing import List, Optional
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select, or_, and_
+from sqlalchemy import func, select, or_, and_
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
@@ -155,7 +155,12 @@ async def add_friend(
     if target_email == current_user.email.lower():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="You cannot add yourself as a friend")
 
-    stmt = select(User).where(User.email == target_email)
+    stmt = select(User).where(
+        func.lower(User.email) == target_email,
+        User.is_active == True,
+        User.is_verified == True,
+        ~User.email.like("%@member.evenbill.local"),
+    )
     res = await db.execute(stmt)
     friend = res.scalar_one_or_none()
 

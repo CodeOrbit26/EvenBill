@@ -42,7 +42,7 @@ class CurrencyPreference {
         return notifier.value;
       }
 
-      final stored = await _tokenStorage.getDefaultCurrency();
+      final stored = await _tokenStorage.getDefaultCurrency(userId: cachedUser?.id);
       if (stored != null && stored.trim().isNotEmpty) {
         final normalized = CurrencyConstants.normalize(stored);
         _hasExplicitUserCurrency = true;
@@ -72,8 +72,8 @@ class CurrencyPreference {
       notifier.value = normalized;
     }
     if (persist) {
-      await _tokenStorage.saveDefaultCurrency(normalized);
       final cached = await _tokenStorage.getCachedUser();
+      await _tokenStorage.saveDefaultCurrency(normalized, userId: cached?.id);
       if (cached != null && cached.defaultCurrency != normalized) {
         await _tokenStorage.saveUser(cached.copyWith(defaultCurrency: normalized));
       }

@@ -84,9 +84,9 @@ async def create_group(
 @router.get("/", response_model=APIResponse[List[GroupResponse]])
 async def list_groups(
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
-    # Fetch all non-archived groups where user is an active member
+    """Fetch all non-archived groups where the authenticated user is an active member."""
     stmt = (
         select(Group)
         .join(GroupMember, GroupMember.group_id == Group.id)
@@ -96,6 +96,7 @@ async def list_groups(
             Group.is_archived == False,
         )
         .options(selectinload(Group.members))
+        .order_by(Group.created_at.desc())
     )
     result = await db.execute(stmt)
     groups = result.scalars().all()

@@ -601,6 +601,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                     name: name,
                     simplifyDebts: simplifyDebts,
                   );
+                  Injection.dataCache.invalidateAfterMutation();
                   if (ctx.mounted) Navigator.pop(ctx);
                   AppSnackbar.showSuccess(context, 'Group updated!');
                   _loadData();
@@ -630,6 +631,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
               Navigator.pop(ctx);
               try {
                 await Injection.groupRepository.deleteGroup(widget.group.id);
+                Injection.dataCache.onGroupDeleted(widget.group.id);
                 if (context.mounted) {
                   AppSnackbar.showSuccess(context, 'Group "${widget.group.name}" archived.');
                   widget.onBack();
