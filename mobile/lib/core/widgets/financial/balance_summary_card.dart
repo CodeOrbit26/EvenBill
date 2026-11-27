@@ -178,12 +178,16 @@ class BalanceSummaryCard extends StatelessWidget {
                               color: isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen,
                             ),
                             const SizedBox(width: 4),
-                            Text(
-                              'You are owed',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                            Flexible(
+                              child: Text(
+                                'You are owed',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                                ),
                               ),
                             ),
                           ],
@@ -222,12 +226,16 @@ class BalanceSummaryCard extends StatelessWidget {
                               color: isDark ? AppColors.negativeRedDark : AppColors.negativeRed,
                             ),
                             const SizedBox(width: 4),
-                            Text(
-                              'You owe',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                            Flexible(
+                              child: Text(
+                                'You owe',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                                ),
                               ),
                             ),
                           ],

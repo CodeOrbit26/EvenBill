@@ -8,6 +8,7 @@ import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/buttons/primary_button.dart';
 import '../../core/widgets/buttons/secondary_button.dart';
+import '../../screens/expenses/add_edit_expense_screen.dart';
 import 'voice_audio_transport.dart';
 import 'voice_draft_card.dart';
 import 'voice_models.dart';
@@ -18,6 +19,7 @@ import 'voice_waveform.dart';
 
 class EvenBillVoiceScreen extends StatefulWidget {
   final VoidCallback onBack;
+  final ValueChanged<VoiceExpenseDraft>? onReviewDraft;
   final VoiceSessionController? controller;
   final VoiceSessionRepository? repository;
   final VoicePermissionService? permissionService;
@@ -26,6 +28,7 @@ class EvenBillVoiceScreen extends StatefulWidget {
   const EvenBillVoiceScreen({
     super.key,
     required this.onBack,
+    this.onReviewDraft,
     this.controller,
     this.repository,
     this.permissionService,
@@ -164,7 +167,7 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                       ),
                       const SizedBox(width: 4),
                       Text(
-                        'Phase 1 Preview',
+                        'Draft AI • Safe',
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
@@ -215,6 +218,31 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                         onClarifyWithText: _controller.isSessionActive
                             ? (text) => _controller.submitUtterance(text)
                             : null,
+                        onReviewDraft: () async {
+                          final draft = _controller.activeDraft;
+                          if (draft == null) return;
+                          if (_controller.isSessionActive) {
+                            await _controller.disconnect(clearTranscriptBuffers: false);
+                          }
+                          if (!mounted) return;
+                          if (widget.onReviewDraft != null) {
+                            widget.onReviewDraft!(draft);
+                          } else {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (routeCtx) => AddEditExpenseScreen(
+                                  initialVoiceDraft: draft,
+                                  onSaved: () {
+                                    Injection.dataCache.invalidateAfterMutation();
+                                    Navigator.of(routeCtx).pop();
+                                    widget.onBack();
+                                  },
+                                  onBack: () => Navigator.of(routeCtx).pop(),
+                                ),
+                              ),
+                            );
+                          }
+                        },
                         onCancelDraft: () => _controller.cancelDraft(),
                       ),
                       const SizedBox(height: AppSpacing.sm),
@@ -641,11 +669,14 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
             children: [
               Text('Live Transcript', style: AppTypography.labelLarge(isDark)),
               const SizedBox(width: 8),
-              Text(
-                'Temporary only',
-                style: AppTypography.bodySmall(isDark),
+              Expanded(
+                child: Text(
+                  'Temporary only',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.bodySmall(isDark),
+                ),
               ),
-              const Spacer(),
               if (_controller.isSessionActive)
                 IconButton(
                   key: const Key('voice_toggle_text_input'),

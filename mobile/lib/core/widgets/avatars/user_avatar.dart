@@ -43,6 +43,18 @@ class UserAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final bgColor = _getDeterministicColor(name);
     final initials = _getInitials(name);
+    final cleanUrl = (imageUrl ?? '').trim();
+    final hasNetworkImage = cleanUrl.toLowerCase().startsWith('https://');
+
+    final initialsChild = Text(
+      initials,
+      style: TextStyle(
+        color: Colors.white,
+        fontWeight: FontWeight.w700,
+        fontSize: size * 0.40,
+        letterSpacing: -0.5,
+      ),
+    );
 
     return Stack(
       children: [
@@ -52,18 +64,20 @@ class UserAvatar extends StatelessWidget {
           decoration: BoxDecoration(
             color: bgColor,
             shape: BoxShape.circle,
-            border: Border.all(color: Colors.white.withOpacity(0.15), width: 1.5),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.15), width: 1.5),
           ),
           alignment: Alignment.center,
-          child: Text(
-            initials,
-            style: TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w700,
-              fontSize: size * 0.40,
-              letterSpacing: -0.5,
-            ),
-          ),
+          child: hasNetworkImage
+              ? ClipOval(
+                  child: Image.network(
+                    cleanUrl,
+                    width: size,
+                    height: size,
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) => initialsChild,
+                  ),
+                )
+              : initialsChild,
         ),
         if (showBadge)
           Positioned(

@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../core/constants/currency_constants.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
+import '../../core/widgets/avatars/group_avatar.dart';
 import '../../core/widgets/buttons/action_pill.dart';
 import '../../core/widgets/financial/balance_summary_card.dart';
 import '../../core/widgets/financial/expense_row.dart';
@@ -59,8 +61,12 @@ class _OverviewScreenState extends State<OverviewScreen> {
   ActivitySummaryModel _summary = ActivitySummaryModel.empty();
   List<ActivityItemModel> _activities = [];
   List<GroupModel> _groups = [];
+  bool _hasMoreActivities = false;
+  bool _isLoadingMoreActivities = false;
   String _overviewSection = 'GROUPS'; // 'GROUPS' or 'EXPENSES'
   String _activeFilter = 'ALL'; // ALL, LENT, BORROWED
+
+  static const int _activityPageSize = 20;
 
   @override
   void initState() {
@@ -209,6 +215,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
         setState(() {
           _summary = summary;
           _activities = activities;
+          _hasMoreActivities = activities.length >= _activityPageSize;
           _groups = groups;
           _hasCachedContent = true;
           _isLoading = false;
@@ -309,7 +316,87 @@ class _OverviewScreenState extends State<OverviewScreen> {
     );
   }
 
+  Future<void> _loadMoreActivities() async {
+    if (_isLoadingMoreActivities || !_hasMoreActivities) return;
+    setState(() => _isLoadingMoreActivities = true);
+    try {
+      final more = await Injection.activityRepository
+          .listActivity(limit: _activityPageSize, offset: _activities.length)
+          .timeout(_loadTimeout);
+      if (mounted) {
+        final seen = _activities.map((a) => '${a.itemType}:${a.id}').toSet();
+        final next = [
+          ..._activities,
+          ...more.where((a) => seen.add('${a.itemType}:${a.id}')),
+        ];
+        setState(() {
+          _activities = next;
+          _hasMoreActivities = more.length >= _activityPageSize;
+          _isLoadingMoreActivities = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isLoadingMoreActivities = false);
+        AppSnackbar.showError(context, 'Unable to load more activity: $e');
+      }
+    }
+  }
+
   Future<void> _handleExpenseTap(ActivityItemModel item) async {
+    if (item.itemType.toUpperCase() == 'SETTLEMENT') {
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      showModalBottomSheet(
+        context: context,
+        shape: const RoundedRectangleBorder(borderRadius: AppRadius.roundedTopSheet),
+        builder: (ctx) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  CircleAvatar(
+                    backgroundColor: AppColors.positiveGreen.withValues(alpha: 0.14),
+                    child: const Icon(Icons.handshake_rounded, color: AppColors.positiveGreen),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      item.title.isNotEmpty ? item.title : 'Settlement Recorded',
+                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                CurrencyConstants.formatAmount(item.totalAmount, item.currency),
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                ),
+              ),
+              const SizedBox(height: 6),
+              if (item.description.isNotEmpty)
+                Text(item.description, style: const TextStyle(fontSize: 13)),
+              const SizedBox(height: 4),
+              Text(
+                '${item.groupName ?? 'Direct'} • ${_formatDate(item.timestamp)}',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      return;
+    }
+
     try {
       final expense = await Injection.expenseRepository
           .getExpense(item.id)
@@ -516,30 +603,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
                         ),
                         child: Row(
                           children: [
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: (isDark
-                                        ? AppColors.mintAccent
-                                        : AppColors.forestGreen)
-                                    .withOpacity(0.12),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Icon(
-                                grp.type == 'HOME'
-                                    ? Icons.home_rounded
-                                    : (grp.type == 'TRIP'
-                                        ? Icons.flight_takeoff_rounded
-                                        : (grp.type == 'COUPLE'
-                                            ? Icons.favorite_rounded
-                                            : Icons.group_rounded)),
-                                size: 22,
-                                color: isDark
-                                    ? AppColors.mintAccent
-                                    : AppColors.forestGreen,
-                              ),
-                            ),
+                            GroupAvatar.fromGroup(grp, size: 46),
                             const SizedBox(width: 12),
                             Expanded(
                               child: Column(
@@ -721,8 +785,25 @@ class _OverviewScreenState extends State<OverviewScreen> {
                   ),
                 );
               }),
-          ],
-          const SizedBox(height: 80),
+              if (_hasMoreActivities)
+                Padding(
+                  padding: const EdgeInsets.only(top: AppSpacing.xs),
+                  child: OutlinedButton.icon(
+                    onPressed: _isLoadingMoreActivities ? null : _loadMoreActivities,
+                    icon: _isLoadingMoreActivities
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.expand_more_rounded),
+                    label: Text(
+                      _isLoadingMoreActivities ? 'Loading...' : 'Load More Activity',
+                    ),
+                  ),
+                ),
+            ],
+          const SizedBox(height: 128),
         ],
       ),
     );

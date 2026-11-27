@@ -17,6 +17,7 @@ class ApiConstants {
   static const String groups = '/groups/';
   static const String joinGroup = '/groups/join';
   static const String pendingInvitations = '/groups/invitations/pending';
+  static String resolveGroupMember(String groupId) => '/groups/$groupId/members/resolve';
   static String declineInvitation(String invitationId) => '/groups/invitations/$invitationId/decline';
   static String removeGroupMember(String groupId, String userId) => '/groups/$groupId/members/$userId';
   static const String expenses = '/expenses/';

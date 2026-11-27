@@ -80,16 +80,22 @@ void main() {
     await tester.tap(find.text('Overview'));
     await tester.pumpAndSettle();
 
-    // Open Activity feed from top-right AppBar action
-    expect(find.byTooltip('Activity'), findsOneWidget);
-    await tester.tap(find.byTooltip('Activity'));
+    // Verify redundant History/Activity button is removed and Notifications + Recent Expenses are active
+    expect(find.byTooltip('Activity'), findsNothing);
+    expect(find.byTooltip('Notifications'), findsOneWidget);
+    await tester.tap(find.byTooltip('Notifications'));
     await tester.pumpAndSettle();
-    expect(find.text('Activity & Audit Feed'), findsOneWidget);
+    expect(find.text('Notifications'), findsOneWidget);
 
-    // Back from Activity feed
+    // Back from Notifications
     await tester.tap(find.byIcon(Icons.arrow_back_rounded));
     await tester.pumpAndSettle();
     expect(find.text('Recent Expenses'), findsOneWidget);
+
+    // Switch to consolidated Recent Expenses directly inside Overview
+    await tester.tap(find.text('Recent Expenses'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('All ('), findsOneWidget);
 
     // Tap Add Expense FAB
     await tester.tap(find.text('Add Expense'));

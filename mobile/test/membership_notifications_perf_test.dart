@@ -151,24 +151,33 @@ void main() {
     await tester.tap(find.byTooltip('Add Member'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Email Address'), findsOneWidget);
+    // Email-only lookup: manual Member Name input is removed
+    expect(find.text('Member Email'), findsOneWidget);
+    expect(find.textContaining('Member Name'), findsNothing);
 
-    // 1. Registered verified user -> resolved with profile name
+    // 1. Registered verified user -> Step 1 lookup previews real profile name -> Step 2 confirm add
     final sheetFields = find.descendant(of: find.byType(BottomSheet), matching: find.byType(TextField));
-    await tester.enterText(sheetFields.at(0), 'friend@evenbill.app');
-    await tester.enterText(sheetFields.at(1), 'Ignored Nickname');
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Add or Invite Member'));
+    await tester.enterText(sheetFields.first, 'friend@evenbill.app');
+    await tester.tap(find.byKey(const Key('lookup_member_email_button')));
     await tester.pumpAndSettle();
 
-    expect(find.text('Existing Account Found & Added'), findsOneWidget);
-    expect(find.textContaining('Verified Friend'), findsWidgets);
+    expect(find.byKey(const Key('add_member_resolve_preview')), findsOneWidget);
+    expect(find.text('Verified Friend'), findsOneWidget);
 
-    // 2. Unregistered email -> Invitation Pending without creating fake profile
-    await tester.enterText(sheetFields.at(0), 'unregistered.guest@example.com');
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Add or Invite Member'));
+    await tester.tap(find.byKey(const Key('confirm_add_member_button')));
     await tester.pumpAndSettle();
 
-    expect(find.text('Invitation Pending'), findsOneWidget);
+    expect(find.textContaining('Added Verified Friend'), findsWidgets);
+
+    // 2. Unregistered email -> Step 1 lookup previews pending invite -> Step 2 send invitation
+    await tester.enterText(sheetFields.first, 'unregistered.guest@example.com');
+    await tester.tap(find.byKey(const Key('lookup_member_email_button')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('confirm_add_member_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Invitation Sent'), findsOneWidget);
     expect(mockGroup.invitations.any((i) => i.email == 'unregistered.guest@example.com'), isTrue);
   });
 
@@ -234,8 +243,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Group & Invite Alerts'), findsOneWidget);
-    expect(find.textContaining('Push delivery provider is not configured'), findsOneWidget);
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Group & Invite Alerts'));
+    expect(find.text('Not Configured'), findsOneWidget);
+    final groupSwitch = find.widgetWithText(SwitchListTile, 'Group & Invite Alerts');
+    await tester.scrollUntilVisible(groupSwitch, 200, scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    await tester.tap(groupSwitch);
     await tester.pumpAndSettle();
     expect(mockNotification.prefs.groupInvitations, isFalse);
   });

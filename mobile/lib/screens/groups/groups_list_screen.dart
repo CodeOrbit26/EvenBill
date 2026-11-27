@@ -581,7 +581,7 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            GroupAvatar(groupType: grp.type, size: 48),
+                            GroupAvatar.fromGroup(grp, size: 48),
                             const SizedBox(width: 12),
                             Expanded(
                               child: Column(
@@ -748,6 +748,7 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 128),
         ],
       ],
     );

@@ -22,6 +22,7 @@ import '../../core/models/friend_model.dart';
 import '../../core/models/entitlement_model.dart';
 import '../../core/models/user_model.dart';
 import '../../core/utils/identity_utils.dart';
+import '../../features/voice/voice_models.dart';
 import '../groups/create_group_bottom_sheet.dart';
 import 'receipt_review_modal.dart';
 import 'split_preset_picker_modal.dart';
@@ -30,6 +31,7 @@ import '../subscription/pro_paywall_screen.dart';
 
 class AddEditExpenseScreen extends StatefulWidget {
   final ExpenseModel? initialExpense;
+  final VoiceExpenseDraft? initialVoiceDraft;
   final String? preselectedGroupId;
   final String? preselectedCurrency;
   final VoidCallback onSaved;
@@ -38,6 +40,7 @@ class AddEditExpenseScreen extends StatefulWidget {
   const AddEditExpenseScreen({
     super.key,
     this.initialExpense,
+    this.initialVoiceDraft,
     this.preselectedGroupId,
     this.preselectedCurrency,
     required this.onSaved,
@@ -67,6 +70,7 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
   String _splitType = 'EQUAL'; // EQUAL, EXACT, PERCENTAGE, SHARES, ADJUSTMENT, ITEMIZED
   bool _isSubmitting = false;
   bool _isDirty = false;
+  bool _appliedVoiceSplits = false;
   EntitlementModel? _entitlement;
 
   List<GroupModel> _groups = [];
@@ -101,7 +105,9 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
     _descriptionController.addListener(_markDirty);
     _notesController.addListener(_markDirty);
 
-    _selectedGroupId = widget.preselectedGroupId ?? widget.initialExpense?.groupId;
+    _selectedGroupId = widget.preselectedGroupId ??
+        widget.initialExpense?.groupId ??
+        widget.initialVoiceDraft?.group?.groupId;
 
     if (widget.initialExpense != null) {
       final exp = widget.initialExpense!;
@@ -118,6 +124,37 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
         _paidByUserId = exp.payers.first.userId;
         _paidByName = exp.payers.first.fullName;
         _hasExplicitPayerSelection = !isPlaceholderUserId(_paidByUserId);
+      }
+    } else if (widget.initialVoiceDraft != null) {
+      final draft = widget.initialVoiceDraft!;
+      final normalizedCurr = CurrencyConstants.normalize(draft.currency);
+      _selectedCurrency = normalizedCurr;
+      _hasManualCurrencySelection = true;
+      if (draft.amount != null && draft.amount! > 0) {
+        final decimals = CurrencyConstants.decimalsFor(normalizedCurr);
+        _amountController.text = draft.amount!.toStringAsFixed(decimals);
+      }
+      if (draft.description != null && draft.description!.trim().isNotEmpty) {
+        _descriptionController.text = draft.description!.trim();
+      }
+      final draftCategory = draft.category.trim().toUpperCase();
+      if (_categories.contains(draftCategory)) {
+        _selectedCategory = draftCategory;
+      }
+      final mappedSplit = draft.splitMethod.apiValue.toUpperCase();
+      if (const ['EQUAL', 'EXACT', 'PERCENTAGE', 'SHARES'].contains(mappedSplit)) {
+        _splitType = mappedSplit;
+      }
+      if (draft.notes != null && draft.notes!.trim().isNotEmpty) {
+        _notesController.text = draft.notes!.trim();
+      }
+      if (draft.payers.isNotEmpty) {
+        final p = draft.payers.first;
+        if (!isPlaceholderUserId(p.userId)) {
+          _paidByUserId = p.userId;
+          _paidByName = p.name;
+          _hasExplicitPayerSelection = true;
+        }
       }
     }
 
@@ -311,6 +348,7 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
                 ? 'No valid group members found. Please reload this group.'
                 : null;
             _initParticipantControllers();
+            _applyVoiceDraftParticipantOverridesIfNeeded(participants);
           });
         }
       } catch (_) {
@@ -351,7 +389,52 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
         }
         _contextLoadError = null;
         _initParticipantControllers();
+        _applyVoiceDraftParticipantOverridesIfNeeded(participants);
       });
+    }
+  }
+
+  void _applyVoiceDraftParticipantOverridesIfNeeded(
+    List<Map<String, String>> participants,
+  ) {
+    if (_appliedVoiceSplits ||
+        widget.initialExpense != null ||
+        widget.initialVoiceDraft == null) {
+      return;
+    }
+    _appliedVoiceSplits = true;
+    final draft = widget.initialVoiceDraft!;
+    final validIds = participants.map((p) => p['id']!).toSet();
+
+    final draftParticipantIds = draft.participants
+        .map((p) => p.userId)
+        .whereType<String>()
+        .where(validIds.contains)
+        .toSet();
+    if (draftParticipantIds.isNotEmpty) {
+      _selectedParticipantIds = draftParticipantIds;
+    }
+
+    if (draft.payers.isNotEmpty) {
+      final payer = draft.payers.first;
+      if (validIds.contains(payer.userId)) {
+        _paidByUserId = payer.userId;
+        _paidByName = payer.name;
+        _hasExplicitPayerSelection = true;
+      }
+    }
+
+    final decimals = CurrencyConstants.decimalsFor(_selectedCurrency);
+    for (final s in draft.splits) {
+      if (!validIds.contains(s.userId)) continue;
+      _exactControllers[s.userId]?.text = s.owedAmount.toStringAsFixed(decimals);
+      if (s.percentage != null) {
+        _percentControllers[s.userId]?.text = s.percentage!.toStringAsFixed(1);
+      }
+      if (s.shareQuantity != null) {
+        _sharesControllers[s.userId]?.text = s.shareQuantity!
+            .toStringAsFixed(s.shareQuantity! % 1 == 0 ? 0 : 2);
+      }
     }
   }
 
@@ -770,6 +853,41 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (!isEditing && widget.initialVoiceDraft != null)
+                  Container(
+                    key: const Key('voice_draft_prefill_banner'),
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: (isDark ? AppColors.mintAccent : AppColors.forestGreen)
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: (isDark ? AppColors.mintAccent : AppColors.forestGreen)
+                            .withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.graphic_eq_rounded,
+                          size: 16,
+                          color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Prefilled from EvenBill Voice draft. Review before saving.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: isDark ? Colors.white : AppColors.forestGreen,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 // Allowance status banner for Free users (compact inline ribbon)
                 if (!isEditing && _entitlement != null && !_entitlement!.isPro) ...[
                   Container(

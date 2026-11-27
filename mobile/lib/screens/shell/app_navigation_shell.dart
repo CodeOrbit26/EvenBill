@@ -22,6 +22,7 @@ import '../expenses/search_expenses_sheet.dart';
 import '../payments/scan_and_pay_screen.dart';
 import '../notifications/notifications_screen.dart';
 import '../../features/voice/evenbill_voice_screen.dart';
+import '../../features/voice/voice_models.dart';
 
 class AppNavigationShell extends StatefulWidget {
   final ThemeMode currentThemeMode;
@@ -46,6 +47,7 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
   GroupModel? _selectedGroup;
   FriendModel? _selectedFriend;
   ExpenseModel? _selectedExpense;
+  VoiceExpenseDraft? _pendingVoiceDraft;
   bool _isAddingExpense = false;
   bool _isRecordingSettlement = false;
   bool _isOpenPaywall = false;
@@ -132,6 +134,26 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     } catch (e) {
       if (mounted) {
         AppSnackbar.showError(context, 'Unable to open group: $e');
+      }
+    }
+  }
+
+  Future<void> _openExpenseFromDeepLink(String expenseId, String? groupId) async {
+    try {
+      final expense = await Injection.expenseRepository
+          .getExpense(expenseId)
+          .timeout(const Duration(seconds: 15));
+      if (mounted) {
+        setState(() {
+          _isOpenNotifications = false;
+          _selectedExpense = expense;
+        });
+      }
+    } catch (_) {
+      if (groupId != null && groupId.isNotEmpty) {
+        await _openGroupFromDeepLink(groupId);
+      } else if (mounted) {
+        AppSnackbar.showInfo(context, 'That expense is no longer available.');
       }
     }
   }
@@ -227,10 +249,7 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
           _refreshUnreadCount();
         },
         onOpenGroup: _openGroupFromDeepLink,
-        onOpenActivity: () => setState(() {
-          _isOpenNotifications = false;
-          _isOpenActivity = true;
-        }),
+        onOpenExpense: _openExpenseFromDeepLink,
       );
     }
 
@@ -239,7 +258,17 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     }
 
     if (_isOpenVoice) {
-      return EvenBillVoiceScreen(onBack: () => setState(() => _isOpenVoice = false));
+      return EvenBillVoiceScreen(
+        onBack: () => setState(() => _isOpenVoice = false),
+        onReviewDraft: (draft) {
+          setState(() {
+            _isOpenVoice = false;
+            _selectedExpense = null;
+            _pendingVoiceDraft = draft;
+            _isAddingExpense = true;
+          });
+        },
+      );
     }
 
     if (_isOpenPaywall) {
@@ -273,18 +302,22 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     if (_isAddingExpense) {
       return AddEditExpenseScreen(
         initialExpense: _selectedExpense,
-        preselectedGroupId: _selectedGroup?.id,
-        preselectedCurrency: _selectedExpense?.currency ?? _activeCurrency,
+        initialVoiceDraft: _pendingVoiceDraft,
+        preselectedGroupId: _selectedGroup?.id ?? _pendingVoiceDraft?.group?.groupId,
+        preselectedCurrency:
+            _selectedExpense?.currency ?? _pendingVoiceDraft?.currency ?? _activeCurrency,
         onSaved: () {
           Injection.dataCache.invalidateAfterMutation();
           setState(() {
             _isAddingExpense = false;
             _selectedExpense = null;
+            _pendingVoiceDraft = null;
           });
         },
         onBack: () => setState(() {
           _isAddingExpense = false;
           _selectedExpense = null;
+          _pendingVoiceDraft = null;
         }),
       );
     }
@@ -366,6 +399,7 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
       );
     }
 
+    final showVoiceFab = _currentIndex != 2;
     final showAddExpenseFab = _currentIndex != 2 &&
         _groupLoadStatus == GroupLoadStatus.loadedHasGroups &&
         _hasValidActiveGroup;
@@ -375,11 +409,6 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
           ? AppBar(
               title: const EvenBillLogo(size: 28, showWordmark: true),
               actions: [
-                IconButton(
-                  icon: const Icon(Icons.graphic_eq_rounded),
-                  tooltip: 'EvenBill Voice',
-                  onPressed: () => setState(() => _isOpenVoice = true),
-                ),
                 IconButton(
                   icon: const Icon(Icons.search_rounded),
                   tooltip: 'Search Expenses',
@@ -397,23 +426,45 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
                   tooltip: 'Notifications',
                   onPressed: () => setState(() => _isOpenNotifications = true),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.history_rounded),
-                  tooltip: 'Activity',
-                  onPressed: () => setState(() => _isOpenActivity = true),
-                ),
                 const SizedBox(width: 8),
               ],
             )
           : null,
       body: _buildTabContent(),
-      floatingActionButton: showAddExpenseFab
-          ? FloatingActionButton.extended(
-              backgroundColor: isDark ? AppColors.mintAccent : AppColors.forestGreen,
-              foregroundColor: isDark ? AppColors.darkBackground : Colors.white,
-              icon: const Icon(Icons.add_rounded, size: 22),
-              label: const Text('Add Expense', style: TextStyle(fontWeight: FontWeight.w700)),
-              onPressed: () => _requestAddExpense(),
+      floatingActionButton: showVoiceFab
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                FloatingActionButton.small(
+                  key: const Key('voice_fab'),
+                  heroTag: 'voice_assistant_fab',
+                  tooltip: 'EvenBill Voice',
+                  backgroundColor: isDark ? AppColors.darkCard : Colors.white,
+                  foregroundColor: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(
+                      color: (isDark ? AppColors.mintAccent : AppColors.forestGreen)
+                          .withValues(alpha: 0.35),
+                    ),
+                  ),
+                  onPressed: () => setState(() => _isOpenVoice = true),
+                  child: const Icon(Icons.graphic_eq_rounded, size: 22),
+                ),
+                if (showAddExpenseFab) ...[
+                  const SizedBox(height: 10),
+                  FloatingActionButton.extended(
+                    key: const Key('add_expense_fab'),
+                    heroTag: 'add_expense_fab',
+                    backgroundColor: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                    foregroundColor: isDark ? AppColors.darkBackground : Colors.white,
+                    icon: const Icon(Icons.add_rounded, size: 22),
+                    label: const Text('Add Expense', style: TextStyle(fontWeight: FontWeight.w700)),
+                    onPressed: () => _requestAddExpense(),
+                  ),
+                ],
+              ],
             )
           : null,
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
@@ -458,7 +509,7 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
               setState(() => _activeCurrency = curr);
             }
           },
-          onActivityTap: () => setState(() => _isOpenActivity = true),
+          onActivityTap: null,
         ),
         GroupsListScreen(
           defaultCurrency: _activeCurrency,

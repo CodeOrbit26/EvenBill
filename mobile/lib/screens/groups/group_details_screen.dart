@@ -21,6 +21,7 @@ import '../../core/models/group_invitation_model.dart';
 import '../../core/network/api_client.dart';
 import '../../core/utils/identity_utils.dart';
 import '../expenses/split_preset_picker_modal.dart';
+import 'group_appearance_picker.dart';
 
 class GroupDetailsScreen extends StatefulWidget {
   final GroupModel group;
@@ -110,8 +111,10 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
 
   void _showAddMemberSheet(BuildContext context) {
     final emailController = TextEditingController();
-    final nameController = TextEditingController();
+    final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+    bool isResolving = false;
     bool isAdding = false;
+    GroupMemberResolveResult? resolvedPreview;
     GroupMemberAddResult? resultState;
     String? inlineError;
 
@@ -123,6 +126,8 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
         builder: (sheetContext, setSheetState) {
           final isDark = Theme.of(sheetContext).brightness == Brightness.dark;
           final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+          final hasPreview = resolvedPreview != null;
+          final canConfirm = resolvedPreview != null && !resolvedPreview!.isAlreadyMember;
 
           return Padding(
             padding: EdgeInsets.only(
@@ -154,23 +159,26 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                     ],
                   ),
                   Text(
-                    'Identify members by email. Registered accounts are added immediately using their profile; unregistered emails receive a pending group invitation.',
+                    'Enter their email address. EvenBill looks up verified account holders automatically using their real profile name.',
                     style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 12),
                   ),
                   const SizedBox(height: AppSpacing.md),
                   AppTextField(
-                    label: 'Email Address',
-                    hintText: 'rahul@example.com',
+                    key: const Key('add_member_email_field'),
+                    label: 'Member Email',
+                    hintText: 'friend@example.com',
                     controller: emailController,
                     prefixIcon: Icons.alternate_email_rounded,
                     keyboardType: TextInputType.emailAddress,
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  AppTextField(
-                    label: 'Member Name (Optional)',
-                    hintText: 'Optional label for invitation (profile name used if registered)',
-                    controller: nameController,
-                    prefixIcon: Icons.person_outline_rounded,
+                    onChanged: (_) {
+                      if (resolvedPreview != null || resultState != null || inlineError != null) {
+                        setSheetState(() {
+                          resolvedPreview = null;
+                          resultState = null;
+                          inlineError = null;
+                        });
+                      }
+                    },
                   ),
                   if (inlineError != null) ...[
                     const SizedBox(height: AppSpacing.sm),
@@ -180,6 +188,67 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                         color: AppColors.negativeRed,
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  if (resolvedPreview != null) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    Container(
+                      key: const Key('add_member_resolve_preview'),
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: (resolvedPreview!.isRegistered
+                                ? AppColors.positiveGreen
+                                : (resolvedPreview!.isAlreadyMember
+                                    ? AppColors.infoBlue
+                                    : AppColors.warningAmber))
+                            .withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: (resolvedPreview!.isRegistered
+                                  ? AppColors.positiveGreen
+                                  : (resolvedPreview!.isAlreadyMember
+                                      ? AppColors.infoBlue
+                                      : AppColors.warningAmber))
+                              .withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          if (resolvedPreview!.isRegistered && resolvedPreview!.fullName != null)
+                            UserAvatar(name: resolvedPreview!.fullName!, size: 38)
+                          else
+                            Icon(
+                              resolvedPreview!.isAlreadyMember
+                                  ? Icons.check_circle_outline_rounded
+                                  : Icons.mark_email_unread_outlined,
+                              color: resolvedPreview!.isAlreadyMember
+                                  ? AppColors.infoBlue
+                                  : AppColors.warningAmber,
+                            ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  resolvedPreview!.isRegistered
+                                      ? (resolvedPreview!.fullName ?? resolvedPreview!.email)
+                                      : (resolvedPreview!.isAlreadyMember
+                                          ? '${resolvedPreview!.fullName ?? resolvedPreview!.email} (Already in group)'
+                                          : resolvedPreview!.email),
+                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  resolvedPreview!.message,
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -214,15 +283,15 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                               children: [
                                 Text(
                                   resultState!.isAdded
-                                      ? 'Existing Account Found & Added'
-                                      : 'Invitation Pending',
+                                      ? 'Added ${resultState!.fullName}'
+                                      : 'Invitation Sent',
                                   style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
                                   resultState!.isAdded
                                       ? '${resultState!.fullName} (${resultState!.email}) has been added to ${widget.group.name}.'
-                                      : '${resultState!.email} is not registered yet. Pending invitation created so they can join after registering.',
+                                      : 'Pending invitation sent to ${resultState!.email}. They will appear with their profile name once registered.',
                                   style: const TextStyle(fontSize: 12),
                                 ),
                               ],
@@ -233,91 +302,143 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                     ),
                   ],
                   const SizedBox(height: AppSpacing.md),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: accent,
-                        foregroundColor: isDark ? AppColors.darkBackground : Colors.white,
-                      ),
-                      icon: isAdding
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                            )
-                          : const Icon(Icons.person_add_rounded, size: 18),
-                      label: Text(
-                        isAdding ? 'Identifying...' : 'Add or Invite Member',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      onPressed: isAdding
-                          ? null
-                          : () async {
-                              final rawEmail = emailController.text.trim().toLowerCase();
-                              final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
-                              if (!emailRegex.hasMatch(rawEmail)) {
+                  if (!hasPreview || !canConfirm)
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: ElevatedButton.icon(
+                        key: const Key('lookup_member_email_button'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: accent,
+                          foregroundColor: isDark ? AppColors.darkBackground : Colors.white,
+                        ),
+                        icon: isResolving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Icon(Icons.search_rounded, size: 18),
+                        label: Text(
+                          isResolving ? 'Looking up account...' : 'Find Account Holder',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        onPressed: isResolving
+                            ? null
+                            : () async {
+                                final rawEmail = emailController.text.trim().toLowerCase();
+                                if (!emailRegex.hasMatch(rawEmail)) {
+                                  setSheetState(() {
+                                    inlineError = 'Please enter a valid email address';
+                                    resolvedPreview = null;
+                                  });
+                                  return;
+                                }
                                 setSheetState(() {
-                                  inlineError = 'Please enter a valid email address';
+                                  isResolving = true;
+                                  inlineError = null;
                                   resultState = null;
                                 });
-                                return;
-                              }
-                              final optionalName = nameController.text.trim();
-
-                              setSheetState(() {
-                                isAdding = true;
-                                inlineError = null;
-                              });
-                              try {
-                                final res = await Injection.groupRepository.addGroupMember(
-                                  groupId: widget.group.id,
-                                  email: rawEmail,
-                                  fullName: optionalName.isNotEmpty ? optionalName : null,
-                                );
-                                Injection.dataCache.invalidateAfterMutation();
-                                await _loadData();
-                                if (sheetContext.mounted) {
-                                  setSheetState(() {
-                                    isAdding = false;
-                                    resultState = res;
-                                    emailController.clear();
-                                    nameController.clear();
-                                  });
-                                }
-                                if (mounted) {
-                                  if (res.isAdded) {
-                                    AppSnackbar.showSuccess(
-                                      context,
-                                      'Added ${res.fullName} (${res.email}) to ${widget.group.name}!',
-                                    );
-                                  } else {
-                                    AppSnackbar.showInfo(
-                                      context,
-                                      'Invitation pending for ${res.email}.',
-                                    );
+                                try {
+                                  final lookup = await Injection.groupRepository.resolveGroupMember(
+                                    groupId: widget.group.id,
+                                    email: rawEmail,
+                                  );
+                                  if (sheetContext.mounted) {
+                                    setSheetState(() {
+                                      isResolving = false;
+                                      resolvedPreview = lookup;
+                                    });
+                                  }
+                                } catch (e) {
+                                  if (sheetContext.mounted) {
+                                    setSheetState(() {
+                                      isResolving = false;
+                                      inlineError = e.toString();
+                                    });
                                   }
                                 }
-                              } catch (e) {
-                                setSheetState(() => isAdding = false);
-                                if (e is ApiException && e.statusCode == 409) {
+                              },
+                      ),
+                    )
+                  else
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: ElevatedButton.icon(
+                        key: const Key('confirm_add_member_button'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: accent,
+                          foregroundColor: isDark ? AppColors.darkBackground : Colors.white,
+                        ),
+                        icon: isAdding
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Icon(Icons.person_add_rounded, size: 18),
+                        label: Text(
+                          isAdding
+                              ? 'Confirming...'
+                              : (resolvedPreview!.isRegistered
+                                  ? 'Confirm & Add ${resolvedPreview!.fullName}'
+                                  : 'Send Pending Invitation'),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        onPressed: isAdding
+                            ? null
+                            : () async {
+                                final rawEmail = resolvedPreview!.email.trim().toLowerCase();
+                                setSheetState(() {
+                                  isAdding = true;
+                                  inlineError = null;
+                                });
+                                try {
+                                  final res = await Injection.groupRepository.addGroupMember(
+                                    groupId: widget.group.id,
+                                    email: rawEmail,
+                                  );
                                   Injection.dataCache.invalidateAfterMutation();
                                   await _loadData();
                                   if (sheetContext.mounted) {
                                     setSheetState(() {
-                                      inlineError = 'This email is already an active member of this group.';
+                                      isAdding = false;
+                                      resultState = res;
+                                      resolvedPreview = null;
+                                      emailController.clear();
                                     });
                                   }
-                                } else {
-                                  if (sheetContext.mounted) {
+                                  if (mounted) {
+                                    if (res.isAdded) {
+                                      AppSnackbar.showSuccess(
+                                        context,
+                                        'Added ${res.fullName} (${res.email}) to ${widget.group.name}!',
+                                      );
+                                    } else {
+                                      AppSnackbar.showInfo(
+                                        context,
+                                        'Invitation sent to ${res.email}.',
+                                      );
+                                    }
+                                  }
+                                } catch (e) {
+                                  setSheetState(() => isAdding = false);
+                                  if (e is ApiException && e.statusCode == 409) {
+                                    Injection.dataCache.invalidateAfterMutation();
+                                    await _loadData();
+                                    if (sheetContext.mounted) {
+                                      setSheetState(() {
+                                        inlineError = 'This email is already an active member of this group.';
+                                      });
+                                    }
+                                  } else if (sheetContext.mounted) {
                                     setSheetState(() => inlineError = e.toString());
                                   }
                                 }
-                              }
-                            },
+                              },
+                      ),
                     ),
-                  ),
                   const SizedBox(height: AppSpacing.xs),
                   Center(
                     child: TextButton.icon(
@@ -658,54 +779,132 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
   }
 
   void _showEditGroupDialog(BuildContext context) {
-    final nameController = TextEditingController(text: widget.group.name);
-    bool simplifyDebts = widget.group.simplifyDebts;
+    final activeGroup = _groupDetail?.group ?? widget.group;
+    final nameController = TextEditingController(text: activeGroup.name);
+    String selectedType = activeGroup.groupType.toUpperCase();
+    bool simplifyDebts = activeGroup.simplifyDebts;
+    String? selectedIconKey = activeGroup.iconKey;
+    String? selectedAccentColor = activeGroup.accentColor;
+    bool isSaving = false;
 
-    showDialog(
+    showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: AppRadius.roundedTopSheet),
       builder: (ctx) => StatefulBuilder(
-        builder: (dCtx, setDState) => AlertDialog(
-          title: const Text('Edit Group'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameController,
-                decoration: const InputDecoration(labelText: 'Group Name'),
-              ),
-              const SizedBox(height: 12),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Simplify Debts', style: TextStyle(fontSize: 14)),
-                value: simplifyDebts,
-                onChanged: (val) => setDState(() => simplifyDebts = val),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () async {
-                final name = nameController.text.trim();
-                if (name.isEmpty) return;
-                try {
-                  await Injection.groupRepository.updateGroup(
-                    groupId: widget.group.id,
-                    name: name,
-                    simplifyDebts: simplifyDebts,
-                  );
-                  Injection.dataCache.invalidateAfterMutation();
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  AppSnackbar.showSuccess(context, 'Group updated!');
-                  _loadData();
-                } catch (e) {
-                  AppSnackbar.showError(ctx, 'Failed to update: $e');
-                }
-              },
-              child: const Text('Save'),
+        builder: (sheetCtx, setSheetState) {
+          final isDark = Theme.of(sheetCtx).brightness == Brightness.dark;
+          return Padding(
+            padding: EdgeInsets.only(
+              left: 20,
+              right: 20,
+              top: 20,
+              bottom: MediaQuery.of(sheetCtx).viewInsets.bottom + 24,
             ),
-          ],
-        ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Customize Group', style: AppTypography.titleLarge(isDark)),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  AppTextField(
+                    label: 'Group Name',
+                    controller: nameController,
+                    prefixIcon: Icons.group_outlined,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Text('Category', style: AppTypography.labelLarge(isDark)),
+                  const SizedBox(height: AppSpacing.xs),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: ['TRIP', 'HOME', 'FOOD', 'SHOPPING', 'WORK', 'FRIENDS', 'COUPLE', 'OTHER']
+                        .map((type) {
+                      final isSelected = selectedType == type;
+                      return ChoiceChip(
+                        label: Text(type),
+                        selected: isSelected,
+                        onSelected: (val) {
+                          if (val) setSheetState(() => selectedType = type);
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  ListenableBuilder(
+                    listenable: nameController,
+                    builder: (_, _) => GroupAppearancePicker(
+                      previewName: nameController.text,
+                      groupType: selectedType,
+                      groupId: activeGroup.id,
+                      selectedIconKey: selectedIconKey,
+                      selectedAccentColor: selectedAccentColor,
+                      onIconChanged: (val) => setSheetState(() => selectedIconKey = val),
+                      onAccentChanged: (val) => setSheetState(() => selectedAccentColor = val),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Simplify Debts', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                    value: simplifyDebts,
+                    onChanged: (val) => setSheetState(() => simplifyDebts = val),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton(
+                      onPressed: isSaving
+                          ? null
+                          : () async {
+                              final name = nameController.text.trim();
+                              if (name.isEmpty) {
+                                AppSnackbar.showError(ctx, 'Please enter a group name');
+                                return;
+                              }
+                              setSheetState(() => isSaving = true);
+                              try {
+                                await Injection.groupRepository.updateGroup(
+                                  groupId: activeGroup.id,
+                                  name: name,
+                                  groupType: selectedType,
+                                  simplifyDebts: simplifyDebts,
+                                  iconKey: selectedIconKey,
+                                  accentColor: selectedAccentColor,
+                                  clearCustomization: selectedIconKey == null && selectedAccentColor == null,
+                                );
+                                Injection.dataCache.invalidateAfterMutation();
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                if (mounted) {
+                                  AppSnackbar.showSuccess(context, 'Group updated!');
+                                  _loadData();
+                                }
+                              } catch (e) {
+                                setSheetState(() => isSaving = false);
+                                if (ctx.mounted) {
+                                  AppSnackbar.showError(ctx, 'Failed to update: $e');
+                                }
+                              }
+                            },
+                      child: Text(isSaving ? 'Saving...' : 'Save Changes'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -849,14 +1048,14 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
               children: [
                 Row(
                   children: [
-                    GroupAvatar(groupType: widget.group.type, size: 52),
+                    GroupAvatar.fromGroup(_groupDetail?.group ?? widget.group, size: 52),
                     const SizedBox(width: AppSpacing.md),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            widget.group.name,
+                            _groupDetail?.group.name ?? widget.group.name,
                             style: AppTypography.titleLarge(isDark).copyWith(fontWeight: FontWeight.w800),
                           ),
                           const SizedBox(height: 3),
@@ -865,11 +1064,11 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                 decoration: BoxDecoration(
-                                  color: (isDark ? AppColors.mintAccent : AppColors.forestGreen).withOpacity(0.12),
+                                  color: (isDark ? AppColors.mintAccent : AppColors.forestGreen).withValues(alpha: 0.12),
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
-                                  widget.group.type,
+                                  _groupDetail?.group.type ?? widget.group.type,
                                   style: TextStyle(
                                     fontSize: 10,
                                     fontWeight: FontWeight.w700,
@@ -1243,7 +1442,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
             return Card(
               margin: const EdgeInsets.only(bottom: 8),
               child: ListTile(
-                leading: UserAvatar(name: m.fullName),
+                leading: UserAvatar(name: m.fullName, imageUrl: m.avatarUrl),
                 title: Text(m.fullName, style: const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text(
                   '${m.role} • $displayContact',

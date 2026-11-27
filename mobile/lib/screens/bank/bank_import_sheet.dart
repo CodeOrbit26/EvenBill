@@ -78,12 +78,21 @@ class _BankImportSheetState extends State<BankImportSheet> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Icon(Icons.account_balance_rounded, color: AppColors.primaryForest),
-                  const SizedBox(width: AppSpacing.sm),
-                  Text('Bank Import (Open Banking)', style: AppTypography.titleMedium().copyWith(fontWeight: FontWeight.bold)),
-                ],
+              Expanded(
+                child: Row(
+                  children: [
+                    Icon(Icons.account_balance_rounded, color: AppColors.primaryForest),
+                    const SizedBox(width: AppSpacing.sm),
+                    Flexible(
+                      child: Text(
+                        'Bank Import (Open Banking)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.titleMedium().copyWith(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ],
+                ),
               ),
               IconButton(
                 icon: const Icon(Icons.close_rounded),
@@ -173,7 +182,7 @@ class _BankImportSheetState extends State<BankImportSheet> {
           ],
           const SizedBox(height: 4),
           Text(
-            'Read-only financial transactions are synced through approved institutional providers. Explicit consent is required. No bank imports are conducted without certified regulatory authorization.',
+            'Read-only financial transactions are synced through approved institutional providers. Sandbox preview active: no live bank institution is connected yet.',
             style: AppTypography.bodySmall().copyWith(fontSize: 11),
           ),
         ],

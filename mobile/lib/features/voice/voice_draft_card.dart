@@ -11,6 +11,7 @@ class VoiceDraftCard extends StatelessWidget {
   final VoiceExpenseDraft draft;
   final bool isInterpreting;
   final ValueChanged<String>? onClarifyWithText;
+  final VoidCallback? onReviewDraft;
   final VoidCallback onCancelDraft;
 
   const VoiceDraftCard({
@@ -18,6 +19,7 @@ class VoiceDraftCard extends StatelessWidget {
     required this.draft,
     required this.isInterpreting,
     this.onClarifyWithText,
+    this.onReviewDraft,
     required this.onCancelDraft,
   });
 
@@ -267,7 +269,29 @@ class VoiceDraftCard extends StatelessWidget {
           const SizedBox(height: 10),
           Row(
             children: [
-              if (isInterpreting)
+              if (onReviewDraft != null && !isInterpreting)
+                Expanded(
+                  child: FilledButton.icon(
+                    key: const Key('voice_review_draft_button'),
+                    onPressed: onReviewDraft,
+                    icon: const Icon(Icons.edit_note_rounded, size: 18),
+                    label: Text(
+                      draft.isReadyForReview ? 'Review & Save Expense' : 'Finish in Form',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor:
+                          isDark ? AppColors.darkBackground : Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                    ),
+                  ),
+                )
+              else if (isInterpreting)
                 Expanded(
                   child: Text(
                     'Updating draft...',
@@ -276,11 +300,12 @@ class VoiceDraftCard extends StatelessWidget {
                 )
               else
                 const Spacer(),
+              const SizedBox(width: 8),
               TextButton.icon(
                 key: const Key('voice_cancel_draft_button'),
                 onPressed: isInterpreting ? null : onCancelDraft,
                 icon: const Icon(Icons.close_rounded, size: 17),
-                label: const Text('Cancel Draft'),
+                label: const Text('Cancel'),
                 style: TextButton.styleFrom(
                   foregroundColor: AppColors.negativeRed,
                 ),

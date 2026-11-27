@@ -18,7 +18,9 @@ Future<void> main() async {
     '[AppConfig] env=${AppConfig.environmentName} api=${AppConfig.apiBaseUrl}',
   );
   await SupabaseService.initialize();
-  runApp(const EvenBillApp(useRouter: true));
+  final savedThemeRaw = await Injection.tokenStorage.getThemeMode();
+  final initialThemeMode = parseThemeModeName(savedThemeRaw);
+  runApp(EvenBillApp(useRouter: true, initialThemeMode: initialThemeMode));
 }
 
 enum AppFlowState {
@@ -32,11 +34,13 @@ enum AppFlowState {
 class EvenBillApp extends StatefulWidget {
   final bool useRouter;
   final String? initialLocation;
+  final ThemeMode initialThemeMode;
 
   const EvenBillApp({
     super.key,
     this.useRouter = false,
     this.initialLocation,
+    this.initialThemeMode = ThemeMode.light,
   });
 
   @override
@@ -44,17 +48,27 @@ class EvenBillApp extends StatefulWidget {
 }
 
 class _EvenBillAppState extends State<EvenBillApp> {
-  ThemeMode _themeMode = ThemeMode.light;
+  late ThemeMode _themeMode;
   AppFlowState _flowState = AppFlowState.splash;
+
+  @override
+  void initState() {
+    super.initState();
+    _themeMode = widget.initialThemeMode;
+  }
 
   void _handleThemeChange(ThemeMode mode) {
     setState(() => _themeMode = mode);
+    Injection.tokenStorage.saveThemeMode(mode.name);
   }
 
   @override
   Widget build(BuildContext context) {
     if (widget.useRouter) {
       return ProviderScope(
+        overrides: [
+          initialThemeModeProvider.overrideWithValue(widget.initialThemeMode),
+        ],
         child: Consumer(
           builder: (context, ref, _) {
             final activeThemeMode = ref.watch(themeModeProvider);

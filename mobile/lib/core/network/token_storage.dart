@@ -11,6 +11,7 @@ class TokenStorage {
   static const _keyLastEmail = 'evenbill_last_email';
   static const _keyRememberEmail = 'evenbill_remember_email_enabled';
   static const _keySetupSkippedPrefix = 'evenbill_setup_skipped_';
+  static const _keyThemeMode = 'evenbill_theme_mode';
 
   final FlutterSecureStorage _storage;
   final Map<String, String> _fallback = {};
@@ -242,6 +243,26 @@ class TokenStorage {
       return _fallback[key] == 'true';
     }
   }
+
+  Future<void> saveThemeMode(String modeName) async {
+    await ensureFreshInstallCheck();
+    final clean = modeName.trim().toLowerCase();
+    _fallback[_keyThemeMode] = clean;
+    if (_isTest) return;
+    try {
+      await _storage.write(key: _keyThemeMode, value: clean);
+    } catch (_) {}
+  }
+
+  Future<String?> getThemeMode() async {
+    await ensureFreshInstallCheck();
+    if (_isTest) return _fallback[_keyThemeMode];
+    try {
+      return await _storage.read(key: _keyThemeMode) ?? _fallback[_keyThemeMode];
+    } catch (_) {
+      return _fallback[_keyThemeMode];
+    }
+  }
 }
 
 class InMemoryTokenStorage extends TokenStorage {
@@ -337,4 +358,12 @@ class InMemoryTokenStorage extends TokenStorage {
   @override
   Future<bool> isSetupSkipped(String userId) async =>
       _memory['setup_skipped_$userId'] == 'true';
+
+  @override
+  Future<void> saveThemeMode(String modeName) async {
+    _memory['theme_mode'] = modeName.trim().toLowerCase();
+  }
+
+  @override
+  Future<String?> getThemeMode() async => _memory['theme_mode'];
 }

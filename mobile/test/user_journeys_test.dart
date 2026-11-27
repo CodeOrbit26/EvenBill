@@ -333,25 +333,28 @@ void main() {
     expect(find.text('Account & Settings'), findsOneWidget);
     expect(find.text('Abhay Gupta'), findsOneWidget);
 
-    // Edit profile dialog
-    await tester.tap(find.byTooltip('Edit Profile'));
+    // Edit profile dialog supports name + phone without exposing privilege flags
+    await tester.tap(find.byKey(const Key('edit_profile_button')));
     await tester.pumpAndSettle();
 
     expect(find.text('Edit Profile'), findsOneWidget);
-    final editName = find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)).first;
-    await tester.enterText(editName, 'Abhay S.');
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+    await tester.enterText(find.byKey(const Key('edit_profile_name_field')), 'Abhay S.');
+    await tester.enterText(find.byKey(const Key('edit_profile_phone_field')), '+14155550123');
+    await tester.tap(find.byKey(const Key('save_profile_button')));
     await tester.pumpAndSettle();
 
     expect(mockAuth.currentUser.fullName, 'Abhay S.');
+    expect(mockAuth.currentUser.phoneNumber, '+14155550123');
 
-    // Notifications toggle
-    expect(find.text('Push Notifications'), findsOneWidget);
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Push Notifications'));
+    // Push Notifications is shown honestly as disabled/not configured when pushConfigured=false
+    await tester.scrollUntilVisible(find.text('Push Notifications'), 200, scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
+    final pushSwitch = tester.widget<SwitchListTile>(find.widgetWithText(SwitchListTile, 'Push Notifications'));
+    expect(pushSwitch.value, isFalse);
+    expect(pushSwitch.onChanged, isNull);
 
     // Sign out dialog
-    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.scrollUntilVisible(find.text('Sign Out'), 250, scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Sign Out'));
@@ -445,7 +448,11 @@ void main() {
         .descendant(of: find.byType(BottomSheet), matching: find.byType(TextField))
         .first;
     await tester.enterText(emailField, 'friend@evenbill.app');
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Add or Invite Member'));
+    await tester.tap(find.byKey(const Key('lookup_member_email_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Verified Friend'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('confirm_add_member_button')));
     await tester.pumpAndSettle();
 
     expect(mockGroup.extraMembers.length, 1);
@@ -494,7 +501,7 @@ void main() {
     expect(mockGroup.groups.any((g) => g.name == 'Weekend Getaway'), isTrue);
   });
 
-  testWidgets('Journey 15: Tap Activity button on top-right AppBar opens Activity feed', (tester) async {
+  testWidgets('Journey 15: Overview AppBar removes standalone History button and Recent Expenses tab shows consolidated activity', (tester) async {
     setMobileScreen(tester);
     await tester.pumpWidget(MaterialApp(
       home: AppNavigationShell(
@@ -505,18 +512,14 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    // Verify Activity button is on the top right
-    expect(find.byTooltip('Activity'), findsOneWidget);
-    await tester.tap(find.byTooltip('Activity'));
+    // Standalone Activity/History icon is removed; Notifications remains
+    expect(find.byTooltip('Activity'), findsNothing);
+    expect(find.byTooltip('Notifications'), findsOneWidget);
+
+    // Consolidated Recent Expenses filter opens cleanly inline on Overview
+    await tester.tap(find.text('Recent Expenses'));
     await tester.pumpAndSettle();
-
-    expect(find.text('Activity & Audit Feed'), findsOneWidget);
-
-    // Verify back navigation works
-    await tester.tap(find.byIcon(Icons.arrow_back_rounded));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Recent Expenses'), findsOneWidget);
+    expect(find.textContaining('All ('), findsOneWidget);
   });
 
   testWidgets('Journey 16: Scan & Pay via UPI QR opens scanner, sets amount/payee, and records bank payment expense', (tester) async {

@@ -7,6 +7,7 @@ import '../../core/widgets/inputs/app_text_field.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/di/injection.dart';
 import '../../core/models/group_model.dart';
+import 'group_appearance_picker.dart';
 
 /// Shows the reusable "Create New Group" / "Start a new group" bottom sheet.
 Future<GroupModel?> showCreateGroupModal({
@@ -20,6 +21,8 @@ Future<GroupModel?> showCreateGroupModal({
     explicitOverride: defaultCurrency,
   );
   bool simplifyDebts = true;
+  String? selectedIconKey;
+  String? selectedAccentColor;
   bool isSubmitting = false;
 
   return showModalBottomSheet<GroupModel>(
@@ -103,14 +106,15 @@ Future<GroupModel?> showCreateGroupModal({
                 const SizedBox(height: AppSpacing.xs),
                 Wrap(
                   spacing: 8,
-                  children: ['TRIP', 'HOME', 'COUPLE', 'OTHER'].map((type) {
+                  runSpacing: 6,
+                  children: ['TRIP', 'HOME', 'FOOD', 'SHOPPING', 'WORK', 'FRIENDS', 'COUPLE', 'OTHER'].map((type) {
                     final isSelected = selectedType == type;
                     return ChoiceChip(
                       label: Text(type),
                       selected: isSelected,
                       selectedColor: isDark
-                          ? AppColors.mintAccent.withOpacity(0.25)
-                          : AppColors.forestGreen.withOpacity(0.15),
+                          ? AppColors.mintAccent.withValues(alpha: 0.25)
+                          : AppColors.forestGreen.withValues(alpha: 0.15),
                       labelStyle: TextStyle(
                         fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                         color: isSelected
@@ -122,6 +126,19 @@ Future<GroupModel?> showCreateGroupModal({
                       },
                     );
                   }).toList(),
+                ),
+                const SizedBox(height: AppSpacing.md),
+
+                ListenableBuilder(
+                  listenable: nameController,
+                  builder: (_, _) => GroupAppearancePicker(
+                    previewName: nameController.text,
+                    groupType: selectedType,
+                    selectedIconKey: selectedIconKey,
+                    selectedAccentColor: selectedAccentColor,
+                    onIconChanged: (val) => setModalState(() => selectedIconKey = val),
+                    onAccentChanged: (val) => setModalState(() => selectedAccentColor = val),
+                  ),
                 ),
                 const SizedBox(height: AppSpacing.md),
 
@@ -196,6 +213,8 @@ Future<GroupModel?> showCreateGroupModal({
                                     groupType: selectedType,
                                     baseCurrency: selectedCurrency,
                                     simplifyDebts: simplifyDebts,
+                                    iconKey: selectedIconKey,
+                                    accentColor: selectedAccentColor,
                                   )
                                   .timeout(const Duration(seconds: 20));
                               Injection.dataCache.onGroupCreated(newGroup);

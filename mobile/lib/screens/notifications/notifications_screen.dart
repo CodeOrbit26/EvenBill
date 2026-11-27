@@ -14,12 +14,14 @@ import '../../core/widgets/feedback/loading_skeleton.dart';
 class NotificationsScreen extends StatefulWidget {
   final VoidCallback onBack;
   final Function(String groupId)? onOpenGroup;
+  final Function(String expenseId, String? groupId)? onOpenExpense;
   final VoidCallback? onOpenActivity;
 
   const NotificationsScreen({
     super.key,
     required this.onBack,
     this.onOpenGroup,
+    this.onOpenExpense,
     this.onOpenActivity,
   });
 
@@ -29,9 +31,12 @@ class NotificationsScreen extends StatefulWidget {
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
   static const Duration _timeout = Duration(seconds: 18);
+  static const int _pageSize = 30;
 
   bool _isLoading = true;
   bool _isRefreshing = false;
+  bool _isLoadingMore = false;
+  bool _hasMore = false;
   bool _hasCachedContent = false;
   bool _unreadOnly = false;
   bool _pushConfigured = false;
@@ -47,6 +52,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final cachedInvites = Injection.dataCache.cachedPendingInvitations;
     if (cachedFeed != null) {
       _items = cachedFeed.items;
+      _hasMore = cachedFeed.hasMore;
       _pushConfigured = cachedFeed.pushConfigured;
       _pendingInvitations = cachedInvites ?? const [];
       _hasCachedContent = true;
@@ -69,7 +75,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     try {
       final results = await Future.wait([
         Injection.notificationRepository
-            .listNotifications(unreadOnly: _unreadOnly, limit: 40)
+            .listNotifications(unreadOnly: _unreadOnly, limit: _pageSize, offset: 0)
             .timeout(_timeout),
         Injection.groupRepository
             .listMyPendingInvitations()
@@ -90,6 +96,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       if (mounted) {
         setState(() {
           _items = feed.items;
+          _hasMore = feed.hasMore;
           _pushConfigured = feed.pushConfigured;
           _pendingInvitations = pending;
           _hasCachedContent = true;
@@ -107,6 +114,37 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             _errorMessage = e.toString();
           }
         });
+      }
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_isLoadingMore || !_hasMore) return;
+    setState(() => _isLoadingMore = true);
+    try {
+      final feed = await Injection.notificationRepository
+          .listNotifications(
+            unreadOnly: _unreadOnly,
+            limit: _pageSize,
+            offset: _items.length,
+          )
+          .timeout(_timeout);
+      if (mounted) {
+        final seen = _items.map((n) => n.id).toSet();
+        final next = [
+          ..._items,
+          ...feed.items.where((n) => seen.add(n.id)),
+        ];
+        setState(() {
+          _items = next;
+          _hasMore = feed.hasMore;
+          _isLoadingMore = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isLoadingMore = false);
+        AppSnackbar.showError(context, 'Could not load older notifications: $e');
       }
     }
   }
@@ -144,6 +182,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     }
 
     final gid = notif.groupId ?? notif.metadata['group_id']?.toString();
+    final eid = notif.metadata['expense_id']?.toString();
+    if (eid != null &&
+        eid.isNotEmpty &&
+        notif.notificationType != 'EXPENSE_DELETED' &&
+        widget.onOpenExpense != null) {
+      widget.onOpenExpense!(eid, gid);
+      return;
+    }
     if (gid != null && gid.isNotEmpty && widget.onOpenGroup != null) {
       widget.onOpenGroup!(gid);
     }
@@ -199,14 +245,36 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   IconData _iconForType(String type) {
     switch (type) {
       case 'GROUP_MEMBER_ADDED':
+      case 'GROUP_MEMBERSHIP_CHANGED':
         return Icons.group_add_rounded;
+      case 'GROUP_MEMBER_REMOVED':
+        return Icons.person_remove_outlined;
+      case 'GROUP_UPDATED':
+        return Icons.edit_note_rounded;
       case 'GROUP_INVITATION_SENT':
         return Icons.mail_outline_rounded;
       case 'GROUP_INVITATION_ACCEPTED':
         return Icons.how_to_reg_rounded;
+      case 'EXPENSE_ADDED':
+      case 'EXPENSE_UPDATED':
+      case 'EXPENSE_DELETED':
+        return Icons.receipt_long_rounded;
+      case 'SETTLEMENT_RECORDED':
+        return Icons.handshake_rounded;
       default:
         return Icons.notifications_none_rounded;
     }
+  }
+
+  String _sectionLabelFor(DateTime dt) {
+    final local = dt.toLocal();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final date = DateTime(local.year, local.month, local.day);
+    final diff = today.difference(date).inDays;
+    if (diff == 0) return 'Today';
+    if (diff == 1) return 'Yesterday';
+    return 'Earlier';
   }
 
   @override
@@ -226,12 +294,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             TextButton(
               onPressed: _markAllRead,
               child: const Text('Mark all read'),
-            ),
-          if (widget.onOpenActivity != null)
-            IconButton(
-              icon: const Icon(Icons.history_rounded),
-              tooltip: 'Activity',
-              onPressed: widget.onOpenActivity,
             ),
         ],
       ),
@@ -394,63 +456,106 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           EmptyStateView(
             icon: Icons.notifications_none_rounded,
             title: _unreadOnly ? 'No Unread Notifications' : 'All Caught Up',
-            description: 'Group membership additions and invitation updates will appear here.',
+            description: 'Expenses, settlements, group updates, and invitations will appear here.',
           )
-        else
-          ..._items.map((notif) {
+        else ...[
+          ...() {
+            final widgets = <Widget>[];
+            String? currentSection;
             final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
-            return Card(
-              margin: const EdgeInsets.only(bottom: AppSpacing.xs),
-              color: notif.isRead
-                  ? null
-                  : accent.withValues(alpha: isDark ? 0.1 : 0.05),
-              child: ListTile(
-                onTap: () => _onTapNotification(notif),
-                leading: CircleAvatar(
-                  backgroundColor: accent.withValues(alpha: 0.14),
-                  child: Icon(_iconForType(notif.notificationType), color: accent, size: 20),
-                ),
-                title: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        notif.title,
-                        style: TextStyle(
-                          fontWeight: notif.isRead ? FontWeight.w600 : FontWeight.w800,
-                          fontSize: 14,
-                        ),
+            for (final notif in _items) {
+              final section = _sectionLabelFor(notif.createdAt);
+              if (section != currentSection) {
+                currentSection = section;
+                widgets.add(
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10, bottom: 6),
+                    child: Text(
+                      section,
+                      style: AppTypography.labelLarge(isDark).copyWith(
+                        fontSize: 12,
+                        color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
                       ),
                     ),
-                    if (!notif.isRead)
-                      Container(
-                        width: 8,
-                        height: 8,
-                        margin: const EdgeInsets.only(left: 6),
-                        decoration: BoxDecoration(
-                          color: accent,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                  ],
-                ),
-                subtitle: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SizedBox(height: 2),
-                    Text(notif.body, style: const TextStyle(fontSize: 12)),
-                    const SizedBox(height: 4),
-                    Text(
-                      notif.createdAt.toLocal().toString().substring(0, 16),
-                      style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                );
+              }
+              final canOpen = notif.groupId != null ||
+                  notif.invitationId != null ||
+                  (notif.metadata['expense_id']?.toString().isNotEmpty == true &&
+                      notif.notificationType != 'EXPENSE_DELETED');
+              widgets.add(
+                Card(
+                  margin: const EdgeInsets.only(bottom: AppSpacing.xs),
+                  color: notif.isRead
+                      ? null
+                      : accent.withValues(alpha: isDark ? 0.1 : 0.05),
+                  child: ListTile(
+                    onTap: () => _onTapNotification(notif),
+                    leading: CircleAvatar(
+                      backgroundColor: accent.withValues(alpha: 0.14),
+                      child: Icon(_iconForType(notif.notificationType), color: accent, size: 20),
                     ),
-                  ],
+                    title: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            notif.title,
+                            style: TextStyle(
+                              fontWeight: notif.isRead ? FontWeight.w600 : FontWeight.w800,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                        if (!notif.isRead)
+                          Container(
+                            width: 8,
+                            height: 8,
+                            margin: const EdgeInsets.only(left: 6),
+                            decoration: BoxDecoration(
+                              color: accent,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                      ],
+                    ),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const SizedBox(height: 2),
+                        Text(notif.body, style: const TextStyle(fontSize: 12)),
+                        const SizedBox(height: 4),
+                        Text(
+                          notif.createdAt.toLocal().toString().substring(0, 16),
+                          style: const TextStyle(fontSize: 11, color: Colors.grey),
+                        ),
+                      ],
+                    ),
+                    trailing: canOpen
+                        ? const Icon(Icons.chevron_right_rounded, size: 18)
+                        : null,
+                  ),
                 ),
-                trailing: (notif.groupId != null || notif.invitationId != null)
-                    ? const Icon(Icons.chevron_right_rounded, size: 18)
-                    : null,
+              );
+            }
+            return widgets;
+          }(),
+          if (_hasMore)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.sm, bottom: AppSpacing.md),
+              child: OutlinedButton.icon(
+                onPressed: _isLoadingMore ? null : _loadMore,
+                icon: _isLoadingMore
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.expand_more_rounded),
+                label: Text(_isLoadingMore ? 'Loading...' : 'Load Older Notifications'),
               ),
-            );
-          }),
+            ),
+        ],
       ],
     );
   }

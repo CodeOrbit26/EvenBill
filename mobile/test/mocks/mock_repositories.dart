@@ -42,12 +42,22 @@ class MockAuthRepository extends AuthRepository {
   String? lastOAuthIdToken;
 
   MockAuthRepository({TokenStorage? tokenStorage})
-      : super(apiClient: ApiClient(), tokenStorage: tokenStorage ?? InMemoryTokenStorage());
+    : super(
+        apiClient: ApiClient(),
+        tokenStorage: tokenStorage ?? InMemoryTokenStorage(),
+      );
 
   @override
-  Future<UserModel> login({required String email, required String password}) async {
+  Future<UserModel> login({
+    required String email,
+    required String password,
+  }) async {
     if (throwEmailNotConfirmedOnLogin) {
-      throw ApiException('Email not confirmed', statusCode: 401, isAuthError: true);
+      throw ApiException(
+        'Email not confirmed',
+        statusCode: 401,
+        isAuthError: true,
+      );
     }
     authenticated = true;
     currentUser = UserModel(
@@ -98,7 +108,8 @@ class MockAuthRepository extends AuthRepository {
     currentUser = UserModel(
       id: 'oauth_user_1',
       email: email ?? '$provider.user@evenbill.app',
-      fullName: fullName ?? (provider == 'google' ? 'Google User' : 'Apple User'),
+      fullName:
+          fullName ?? (provider == 'google' ? 'Google User' : 'Apple User'),
       avatarUrl: avatarUrl,
       phoneNumber: phoneNumber,
       defaultCurrency: 'USD',
@@ -109,7 +120,10 @@ class MockAuthRepository extends AuthRepository {
   @override
   Future<void> resetPasswordForEmail(String email) async {
     if (failPasswordReset) {
-      throw ApiException('Unable to send reset email right now.', statusCode: 500);
+      throw ApiException(
+        'Unable to send reset email right now.',
+        statusCode: 500,
+      );
     }
     lastPasswordResetEmail = email.trim().toLowerCase();
   }
@@ -132,11 +146,17 @@ class MockAuthRepository extends AuthRepository {
   Future<UserModel> getMe() async => currentUser;
 
   @override
-  Future<UserModel> updateMe({String? fullName, String? defaultCurrency, String? avatarUrl}) async {
+  Future<UserModel> updateMe({
+    String? fullName,
+    String? phoneNumber,
+    String? defaultCurrency,
+    String? avatarUrl,
+  }) async {
     currentUser = currentUser.copyWith(
       fullName: fullName ?? currentUser.fullName,
+      phoneNumber: phoneNumber == null ? currentUser.phoneNumber : (phoneNumber.trim().isEmpty ? null : phoneNumber.trim()),
       defaultCurrency: defaultCurrency ?? currentUser.defaultCurrency,
-      avatarUrl: avatarUrl ?? currentUser.avatarUrl,
+      avatarUrl: avatarUrl == null ? currentUser.avatarUrl : (avatarUrl.trim().isEmpty ? null : avatarUrl.trim()),
     );
     return currentUser;
   }
@@ -250,15 +270,48 @@ class MockGroupRepository extends GroupRepository {
     return GroupDetailModel(
       group: grp,
       members: [
-        const GroupMemberModel(id: 'm1', userId: 'user_1', fullName: 'Abhay Gupta', email: 'abhay@evenbill.app', role: 'OWNER'),
-        const GroupMemberModel(id: 'm2', userId: 'user_2', fullName: 'Elena Rostova', email: 'elena@example.com', role: 'ADMIN'),
-        const GroupMemberModel(id: 'm3', userId: 'user_3', fullName: 'Marco Rossi', email: 'marco@example.com', role: 'MEMBER'),
+        const GroupMemberModel(
+          id: 'm1',
+          userId: 'user_1',
+          fullName: 'Abhay Gupta',
+          email: 'abhay@evenbill.app',
+          role: 'OWNER',
+        ),
+        const GroupMemberModel(
+          id: 'm2',
+          userId: 'user_2',
+          fullName: 'Elena Rostova',
+          email: 'elena@example.com',
+          role: 'ADMIN',
+        ),
+        const GroupMemberModel(
+          id: 'm3',
+          userId: 'user_3',
+          fullName: 'Marco Rossi',
+          email: 'marco@example.com',
+          role: 'MEMBER',
+        ),
         ...extraMembers,
       ],
       netBalances: const [
-        NetBalanceModel(userId: 'user_1', fullName: 'Abhay Gupta', netBalance: 60.00, currency: 'USD'),
-        NetBalanceModel(userId: 'user_2', fullName: 'Elena Rostova', netBalance: -20.00, currency: 'USD'),
-        NetBalanceModel(userId: 'user_3', fullName: 'Marco Rossi', netBalance: -40.00, currency: 'USD'),
+        NetBalanceModel(
+          userId: 'user_1',
+          fullName: 'Abhay Gupta',
+          netBalance: 60.00,
+          currency: 'USD',
+        ),
+        NetBalanceModel(
+          userId: 'user_2',
+          fullName: 'Elena Rostova',
+          netBalance: -20.00,
+          currency: 'USD',
+        ),
+        NetBalanceModel(
+          userId: 'user_3',
+          fullName: 'Marco Rossi',
+          netBalance: -40.00,
+          currency: 'USD',
+        ),
       ],
       simplifiedDebts: const [
         SimplifiedDebtModel(
@@ -288,6 +341,8 @@ class MockGroupRepository extends GroupRepository {
     String groupType = 'OTHER',
     String baseCurrency = 'USD',
     bool simplifyDebts = true,
+    String? iconKey,
+    String? accentColor,
   }) async {
     final newGroup = GroupModel(
       id: 'grp_${groups.length + 1}',
@@ -296,6 +351,8 @@ class MockGroupRepository extends GroupRepository {
       baseCurrency: baseCurrency,
       simplifyDebts: simplifyDebts,
       inviteCode: 'NEW${groups.length + 1}EB',
+      iconKey: iconKey,
+      accentColor: accentColor,
       createdBy: 'user_1',
       memberCount: 1,
       netBalance: 0.0,
@@ -311,24 +368,57 @@ class MockGroupRepository extends GroupRepository {
     String? groupType,
     bool? simplifyDebts,
     String? avatarUrl,
+    String? iconKey,
+    String? accentColor,
+    bool clearCustomization = false,
   }) async {
     final idx = groups.indexWhere((g) => g.id == groupId);
     if (idx >= 0) {
-      final updated = GroupModel(
-        id: groupId,
-        name: name ?? groups[idx].name,
-        groupType: groupType ?? groups[idx].groupType,
-        baseCurrency: groups[idx].baseCurrency,
-        simplifyDebts: simplifyDebts ?? groups[idx].simplifyDebts,
-        inviteCode: groups[idx].inviteCode,
-        createdBy: groups[idx].createdBy,
-        memberCount: groups[idx].memberCount,
-        netBalance: groups[idx].netBalance,
+      final updated = groups[idx].copyWith(
+        name: name,
+        groupType: groupType,
+        simplifyDebts: simplifyDebts,
+        avatarUrl: avatarUrl,
+        iconKey: iconKey,
+        accentColor: accentColor,
+        clearCustomization: clearCustomization,
       );
       groups[idx] = updated;
       return updated;
     }
     return groups.first;
+  }
+
+  @override
+  Future<GroupMemberResolveResult> resolveGroupMember({
+    required String groupId,
+    required String email,
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    final matchedName = registeredVerifiedUsers[cleanEmail];
+    if (matchedName != null) {
+      final already = extraMembers.any((m) => m.email.toLowerCase() == cleanEmail);
+      if (already) {
+        return GroupMemberResolveResult(
+          status: 'ALREADY_MEMBER',
+          email: cleanEmail,
+          fullName: matchedName,
+          message: '$matchedName is already an active member of this group.',
+        );
+      }
+      return GroupMemberResolveResult(
+        status: 'REGISTERED',
+        email: cleanEmail,
+        fullName: matchedName,
+        message: 'Verified EvenBill account: $matchedName',
+      );
+    }
+    return GroupMemberResolveResult(
+      status: 'UNREGISTERED',
+      email: cleanEmail,
+      fullName: null,
+      message: 'No verified EvenBill account matches this email yet. Confirming will send a pending group invitation.',
+    );
   }
 
   @override
@@ -362,7 +452,8 @@ class MockGroupRepository extends GroupRepository {
     if (matchedName != null) {
       final member = GroupMemberModel(
         id: 'm_${extraMembers.length + 4}',
-        userId: '11111111-1111-4111-8111-${(extraMembers.length + 100000000000).toString().padLeft(12, '0')}',
+        userId:
+            '11111111-1111-4111-8111-${(extraMembers.length + 100000000000).toString().padLeft(12, '0')}',
         fullName: matchedName,
         email: cleanEmail,
         role: 'MEMBER',
@@ -381,9 +472,7 @@ class MockGroupRepository extends GroupRepository {
     return GroupMemberAddResult(
       membershipStatus: 'INVITATION_PENDING',
       invitation: inv,
-      fullName: (fullName != null && fullName.trim().isNotEmpty)
-          ? fullName.trim()
-          : cleanEmail.split('@').first,
+      fullName: cleanEmail,
       email: cleanEmail,
       message: 'Pending invitation created for $cleanEmail.',
     );
@@ -430,7 +519,8 @@ class MockGroupRepository extends GroupRepository {
   }
 
   @override
-  Future<List<GroupInvitationModel>> listInvitations(String groupId) async => List.from(invitations);
+  Future<List<GroupInvitationModel>> listInvitations(String groupId) async =>
+      List.from(invitations);
 
   @override
   Future<bool> revokeInvitation(String invitationId) async {
@@ -458,7 +548,9 @@ class MockExpenseRepository extends ExpenseRepository {
       creatorName: 'Abhay Gupta',
       expenseDate: DateTime.now().subtract(const Duration(hours: 4)),
       createdAt: DateTime.now().subtract(const Duration(hours: 4)),
-      payers: const [PayerModel(userId: 'user_1', fullName: 'You', amountPaid: 142.50)],
+      payers: const [
+        PayerModel(userId: 'user_1', fullName: 'You', amountPaid: 142.50),
+      ],
       splits: const [
         SplitModel(userId: 'user_1', fullName: 'You', owedAmount: 35.62),
         SplitModel(userId: 'user_2', fullName: 'Elena', owedAmount: 35.62),
@@ -479,10 +571,20 @@ class MockExpenseRepository extends ExpenseRepository {
       creatorName: 'Elena Rostova',
       expenseDate: DateTime.now().subtract(const Duration(days: 1)),
       createdAt: DateTime.now().subtract(const Duration(days: 1)),
-      payers: const [PayerModel(userId: 'user_2', fullName: 'Elena Rostova', amountPaid: 85.00)],
+      payers: const [
+        PayerModel(
+          userId: 'user_2',
+          fullName: 'Elena Rostova',
+          amountPaid: 85.00,
+        ),
+      ],
       splits: const [
         SplitModel(userId: 'user_1', fullName: 'You', owedAmount: 42.50),
-        SplitModel(userId: 'user_2', fullName: 'Elena Rostova', owedAmount: 42.50),
+        SplitModel(
+          userId: 'user_2',
+          fullName: 'Elena Rostova',
+          owedAmount: 42.50,
+        ),
       ],
     ),
   ];
@@ -530,7 +632,9 @@ class MockExpenseRepository extends ExpenseRepository {
       expenseDate: expenseDate ?? DateTime.now(),
       createdAt: DateTime.now(),
       notes: notes,
-      payers: payers ?? const [PayerModel(userId: 'user_1', fullName: 'You', amountPaid: 0)],
+      payers:
+          payers ??
+          const [PayerModel(userId: 'user_1', fullName: 'You', amountPaid: 0)],
       splits: splits ?? const [],
     );
     expenses.insert(0, exp);
@@ -604,18 +708,24 @@ class MockExpenseRepository extends ExpenseRepository {
     int limit = 50,
     int offset = 0,
   }) async {
-    return expenses.where((e) => e.groupId == groupId).skip(offset).take(limit).toList();
+    return expenses
+        .where((e) => e.groupId == groupId)
+        .skip(offset)
+        .take(limit)
+        .toList();
   }
 
   @override
   Future<List<ExpenseModel>> listPersonalExpenses({
     int limit = 50,
     int offset = 0,
-  }) async =>
-      expenses.skip(offset).take(limit).toList();
+  }) async => expenses.skip(offset).take(limit).toList();
 
   @override
-  Future<Map<String, dynamic>> get1on1Balance(String friendId, {String currency = 'USD'}) async {
+  Future<Map<String, dynamic>> get1on1Balance(
+    String friendId, {
+    String currency = 'USD',
+  }) async {
     return {'net_balance': 45.00, 'currency': currency};
   }
 }
@@ -655,7 +765,8 @@ class MockSettlementRepository extends SettlementRepository {
   }
 
   @override
-  Future<List<SettlementModel>> listGroupSettlements(String groupId) async => List.from(settlements);
+  Future<List<SettlementModel>> listGroupSettlements(String groupId) async =>
+      List.from(settlements);
 }
 
 class MockFriendRepository extends FriendRepository {
@@ -703,8 +814,7 @@ class MockFriendRepository extends FriendRepository {
   Future<List<FriendModel>> listFriends({
     int limit = 100,
     int offset = 0,
-  }) async =>
-      friends.skip(offset).take(limit).toList();
+  }) async => friends.skip(offset).take(limit).toList();
 
   @override
   Future<FriendModel> addFriend(String email) async {
@@ -787,7 +897,8 @@ class MockActivityRepository extends ActivityRepository {
   }
 
   @override
-  Future<ActivitySummaryModel> getActivitySummary({String? currency}) async => summary;
+  Future<ActivitySummaryModel> getActivitySummary({String? currency}) async =>
+      summary;
 }
 
 class MockSubscriptionRepository extends SubscriptionRepository {
@@ -844,17 +955,49 @@ class MockProRepository extends ProRepository {
     totalPaidByUser: 250.00,
     totalExpensesCount: 8,
     categories: [
-      CategorySpendingModel(category: 'GROCERIES', totalAmount: 85.00, percentage: 59.6, expenseCount: 4),
-      CategorySpendingModel(category: 'DINING OUT', totalAmount: 42.50, percentage: 29.8, expenseCount: 2),
-      CategorySpendingModel(category: 'UTILITIES', totalAmount: 15.00, percentage: 10.5, expenseCount: 2),
+      CategorySpendingModel(
+        category: 'GROCERIES',
+        totalAmount: 85.00,
+        percentage: 59.6,
+        expenseCount: 4,
+      ),
+      CategorySpendingModel(
+        category: 'DINING OUT',
+        totalAmount: 42.50,
+        percentage: 29.8,
+        expenseCount: 2,
+      ),
+      CategorySpendingModel(
+        category: 'UTILITIES',
+        totalAmount: 15.00,
+        percentage: 10.5,
+        expenseCount: 2,
+      ),
     ],
     monthlyTrend: [
-      MonthlySpendingModel(month: '2026-08', totalAmount: 45.00, expenseCount: 2),
-      MonthlySpendingModel(month: '2026-09', totalAmount: 52.50, expenseCount: 3),
-      MonthlySpendingModel(month: '2026-10', totalAmount: 45.00, expenseCount: 3),
+      MonthlySpendingModel(
+        month: '2026-08',
+        totalAmount: 45.00,
+        expenseCount: 2,
+      ),
+      MonthlySpendingModel(
+        month: '2026-09',
+        totalAmount: 52.50,
+        expenseCount: 3,
+      ),
+      MonthlySpendingModel(
+        month: '2026-10',
+        totalAmount: 45.00,
+        expenseCount: 3,
+      ),
     ],
     groupBreakdown: [
-      GroupSpendingModel(groupId: 'grp_1', groupName: 'Apartment 404', totalAmount: 142.50, percentage: 100.0),
+      GroupSpendingModel(
+        groupId: 'grp_1',
+        groupName: 'Apartment 404',
+        totalAmount: 142.50,
+        percentage: 100.0,
+      ),
     ],
     isPro: true,
   );
@@ -905,9 +1048,21 @@ class MockProRepository extends ProRepository {
       tax: 6.50,
       tip: 12.00,
       items: const [
-        ReceiptItemModel(description: 'Margherita Pizza', amount: 22.00, assignedParticipantIds: ['user_1']),
-        ReceiptItemModel(description: 'Tiramisu', amount: 14.00, assignedParticipantIds: ['user_2']),
-        ReceiptItemModel(description: 'House Chianti', amount: 24.00, assignedParticipantIds: ['user_1', 'user_2']),
+        ReceiptItemModel(
+          description: 'Margherita Pizza',
+          amount: 22.00,
+          assignedParticipantIds: ['user_1'],
+        ),
+        ReceiptItemModel(
+          description: 'Tiramisu',
+          amount: 14.00,
+          assignedParticipantIds: ['user_2'],
+        ),
+        ReceiptItemModel(
+          description: 'House Chianti',
+          amount: 24.00,
+          assignedParticipantIds: ['user_1', 'user_2'],
+        ),
       ],
     );
     return lastUploadedReceipt!;
@@ -916,7 +1071,8 @@ class MockProRepository extends ProRepository {
   @override
   Future<Map<String, dynamic>> getReceiptSignedUrl(String receiptId) async {
     return {
-      'signed_url': 'https://storage.evenbill.internal/receipts/$receiptId.jpg?signature=signed_url_token',
+      'signed_url':
+          'https://storage.evenbill.internal/receipts/$receiptId.jpg?signature=signed_url_token',
       'expires_in': 900,
     };
   }
@@ -952,7 +1108,9 @@ class MockProRepository extends ProRepository {
       groupId: groupId,
       name: name,
       splitType: splitType,
-      allocations: allocations.map((a) => SplitAllocationItem.fromJson(a)).toList(),
+      allocations: allocations
+          .map((a) => SplitAllocationItem.fromJson(a))
+          .toList(),
       isDefault: isDefault,
       createdBy: 'user_1',
       createdAt: DateTime.now(),
@@ -962,8 +1120,13 @@ class MockProRepository extends ProRepository {
   }
 
   @override
-  Future<FXRateModel> getExchangeRate(String fromCurrency, String toCurrency) async {
-    final rate = fromCurrency == toCurrency ? 1.0 : (fromCurrency == 'EUR' && toCurrency == 'USD' ? 1.0850 : 0.92);
+  Future<FXRateModel> getExchangeRate(
+    String fromCurrency,
+    String toCurrency,
+  ) async {
+    final rate = fromCurrency == toCurrency
+        ? 1.0
+        : (fromCurrency == 'EUR' && toCurrency == 'USD' ? 1.0850 : 0.92);
     return FXRateModel(
       fromCurrency: fromCurrency,
       toCurrency: toCurrency,
@@ -981,7 +1144,9 @@ class MockProRepository extends ProRepository {
     required String fromCurrency,
     required String toCurrency,
   }) async {
-    final rate = fromCurrency == toCurrency ? 1.0 : (fromCurrency == 'EUR' && toCurrency == 'USD' ? 1.0850 : 0.92);
+    final rate = fromCurrency == toCurrency
+        ? 1.0
+        : (fromCurrency == 'EUR' && toCurrency == 'USD' ? 1.0850 : 0.92);
     return FXConversionModel(
       originalAmount: amount,
       originalCurrency: fromCurrency,
@@ -1034,12 +1199,24 @@ class MockProRepository extends ProRepository {
   }
 
   @override
-  Future<BankIntegrationStatusModel> getBankStatus({String countryCode = 'US'}) async {
+  Future<BankIntegrationStatusModel> getBankStatus({
+    String countryCode = 'US',
+  }) async {
     return const BankIntegrationStatusModel(
       isAvailable: true,
       providerName: 'Plaid / Tink Institutional',
       isProviderApproved: true,
-      supportedCountries: ['US', 'GB', 'DE', 'FR', 'ES', 'IT', 'NL', 'SE', 'IE'],
+      supportedCountries: [
+        'US',
+        'GB',
+        'DE',
+        'FR',
+        'ES',
+        'IT',
+        'NL',
+        'SE',
+        'IE',
+      ],
       complianceFramework: 'Open Banking / PSD2 Directive 2015/2366',
       requiresConsent: true,
       readOnlyEnforced: true,
@@ -1133,7 +1310,10 @@ class MockNotificationRepository extends NotificationRepository {
     int count = 0;
     for (int i = 0; i < notifications.length; i++) {
       if (!notifications[i].isRead) {
-        notifications[i] = notifications[i].copyWith(isRead: true, readAt: DateTime.now());
+        notifications[i] = notifications[i].copyWith(
+          isRead: true,
+          readAt: DateTime.now(),
+        );
         count++;
       }
     }
@@ -1163,5 +1343,3 @@ class MockNotificationRepository extends NotificationRepository {
     return prefs;
   }
 }
-
-

@@ -24,6 +24,8 @@ class GroupRepository {
     String groupType = 'OTHER',
     String baseCurrency = 'USD',
     bool simplifyDebts = true,
+    String? iconKey,
+    String? accentColor,
   }) async {
     final res = await apiClient.post(
       ApiConstants.groups,
@@ -32,6 +34,10 @@ class GroupRepository {
         'group_type': groupType.toUpperCase(),
         'base_currency': baseCurrency.toUpperCase(),
         'simplify_debts': simplifyDebts,
+        if (iconKey != null && iconKey.trim().isNotEmpty)
+          'icon_key': iconKey.trim().toLowerCase(),
+        if (accentColor != null && accentColor.trim().isNotEmpty)
+          'accent_color': accentColor.trim().toUpperCase(),
       },
     );
     return GroupModel.fromJson(res as Map<String, dynamic>);
@@ -43,15 +49,37 @@ class GroupRepository {
     String? groupType,
     bool? simplifyDebts,
     String? avatarUrl,
+    String? iconKey,
+    String? accentColor,
+    bool clearCustomization = false,
   }) async {
     final data = <String, dynamic>{};
     if (name != null) data['name'] = name.trim();
     if (groupType != null) data['group_type'] = groupType.toUpperCase().trim();
     if (simplifyDebts != null) data['simplify_debts'] = simplifyDebts;
     if (avatarUrl != null) data['avatar_url'] = avatarUrl.trim();
+    if (clearCustomization) data['clear_customization'] = true;
+    if (iconKey != null && iconKey.trim().isNotEmpty) {
+      data['icon_key'] = iconKey.trim().toLowerCase();
+    }
+    if (accentColor != null && accentColor.trim().isNotEmpty) {
+      data['accent_color'] = accentColor.trim().toUpperCase();
+    }
 
     final res = await apiClient.put('${ApiConstants.groups}$groupId', data: data);
     return GroupModel.fromJson(res as Map<String, dynamic>);
+  }
+
+  Future<GroupMemberResolveResult> resolveGroupMember({
+    required String groupId,
+    required String email,
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    final res = await apiClient.post(
+      ApiConstants.resolveGroupMember(groupId),
+      data: {'email': cleanEmail},
+    );
+    return GroupMemberResolveResult.fromJson(Map<String, dynamic>.from(res as Map));
   }
 
   Future<bool> deleteGroup(String groupId) async {

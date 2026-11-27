@@ -8,6 +8,8 @@ class GroupModel {
   final bool simplifyDebts;
   final String inviteCode;
   final String? avatarUrl;
+  final String? iconKey;
+  final String? accentColor;
   final String createdBy;
   final bool isArchived;
   final int memberCount;
@@ -22,6 +24,8 @@ class GroupModel {
     this.simplifyDebts = true,
     required this.inviteCode,
     this.avatarUrl,
+    this.iconKey,
+    this.accentColor,
     required this.createdBy,
     this.isArchived = false,
     this.memberCount = 1,
@@ -32,6 +36,37 @@ class GroupModel {
   String get type => groupType;
   String get currency => baseCurrency;
 
+  GroupModel copyWith({
+    String? name,
+    String? groupType,
+    String? baseCurrency,
+    bool? simplifyDebts,
+    String? avatarUrl,
+    String? iconKey,
+    String? accentColor,
+    bool clearCustomization = false,
+    bool? isArchived,
+    int? memberCount,
+    double? netBalance,
+  }) {
+    return GroupModel(
+      id: id,
+      name: name ?? this.name,
+      groupType: groupType ?? this.groupType,
+      baseCurrency: baseCurrency ?? this.baseCurrency,
+      simplifyDebts: simplifyDebts ?? this.simplifyDebts,
+      inviteCode: inviteCode,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
+      iconKey: clearCustomization ? null : (iconKey ?? this.iconKey),
+      accentColor: clearCustomization ? null : (accentColor ?? this.accentColor),
+      createdBy: createdBy,
+      isArchived: isArchived ?? this.isArchived,
+      memberCount: memberCount ?? this.memberCount,
+      netBalance: netBalance ?? this.netBalance,
+      createdAt: createdAt,
+    );
+  }
+
   factory GroupModel.fromJson(Map<String, dynamic> json) {
     return GroupModel(
       id: json['id'] as String,
@@ -41,6 +76,8 @@ class GroupModel {
       simplifyDebts: json['simplify_debts'] as bool? ?? true,
       inviteCode: json['invite_code'] as String? ?? '',
       avatarUrl: json['avatar_url'] as String?,
+      iconKey: json['icon_key'] as String?,
+      accentColor: json['accent_color'] as String?,
       createdBy: json['created_by'] as String? ?? '',
       isArchived: json['is_archived'] as bool? ?? false,
       memberCount: json['member_count'] as int? ?? 1,
@@ -58,12 +95,41 @@ class GroupModel {
       'simplify_debts': simplifyDebts,
       'invite_code': inviteCode,
       'avatar_url': avatarUrl,
+      'icon_key': iconKey,
+      'accent_color': accentColor,
       'created_by': createdBy,
       'is_archived': isArchived,
       'member_count': memberCount,
       'net_balance': netBalance,
       'created_at': createdAt?.toIso8601String(),
     };
+  }
+}
+
+class GroupMemberResolveResult {
+  final String status; // REGISTERED | UNREGISTERED | ALREADY_MEMBER
+  final String email;
+  final String? fullName;
+  final String message;
+
+  const GroupMemberResolveResult({
+    required this.status,
+    required this.email,
+    this.fullName,
+    required this.message,
+  });
+
+  bool get isRegistered => status == 'REGISTERED';
+  bool get isUnregistered => status == 'UNREGISTERED';
+  bool get isAlreadyMember => status == 'ALREADY_MEMBER';
+
+  factory GroupMemberResolveResult.fromJson(Map<String, dynamic> json) {
+    return GroupMemberResolveResult(
+      status: json['status'] as String? ?? 'UNREGISTERED',
+      email: json['email'] as String? ?? '',
+      fullName: json['full_name'] as String?,
+      message: json['message'] as String? ?? '',
+    );
   }
 }
 

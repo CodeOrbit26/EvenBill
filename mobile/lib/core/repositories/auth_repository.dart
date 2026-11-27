@@ -462,11 +462,13 @@ class AuthRepository {
 
   Future<UserModel> updateMe({
     String? fullName,
+    String? phoneNumber,
     String? defaultCurrency,
     String? avatarUrl,
   }) async {
     final data = <String, dynamic>{};
     if (fullName != null) data['full_name'] = fullName.trim();
+    if (phoneNumber != null) data['phone_number'] = phoneNumber.trim();
     if (defaultCurrency != null) data['default_currency'] = defaultCurrency.toUpperCase().trim();
     if (avatarUrl != null) data['avatar_url'] = avatarUrl.trim();
 
