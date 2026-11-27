@@ -11,7 +11,6 @@ import '../overview/overview_screen.dart';
 import '../groups/groups_list_screen.dart';
 import '../groups/group_details_screen.dart';
 import '../friends/friend_details_screen.dart';
-import '../activity/activity_screen.dart';
 import '../profile/profile_settings_screen.dart';
 import '../expenses/add_edit_expense_screen.dart';
 import '../expenses/expense_details_screen.dart';
@@ -53,7 +52,6 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
   bool _isOpenPaywall = false;
   bool _isOpenInsights = false;
   bool _isOpenSearch = false;
-  bool _isOpenActivity = false;
   bool _isOpenNotifications = false;
   bool _isOpenVoice = false;
   bool _isScanningAndPaying = false;
@@ -253,10 +251,6 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
       );
     }
 
-    if (_isOpenActivity) {
-      return ActivityScreen(onBack: () => setState(() => _isOpenActivity = false));
-    }
-
     if (_isOpenVoice) {
       return EvenBillVoiceScreen(
         onBack: () => setState(() => _isOpenVoice = false),
@@ -436,24 +430,25 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                FloatingActionButton.small(
+                FloatingActionButton(
                   key: const Key('voice_fab'),
                   heroTag: 'voice_assistant_fab',
                   tooltip: 'EvenBill Voice',
+                  elevation: 3,
                   backgroundColor: isDark ? AppColors.darkCard : Colors.white,
                   foregroundColor: isDark ? AppColors.mintAccent : AppColors.forestGreen,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(16),
                     side: BorderSide(
                       color: (isDark ? AppColors.mintAccent : AppColors.forestGreen)
                           .withValues(alpha: 0.35),
                     ),
                   ),
                   onPressed: () => setState(() => _isOpenVoice = true),
-                  child: const Icon(Icons.graphic_eq_rounded, size: 22),
+                  child: const Icon(Icons.graphic_eq_rounded, size: 26),
                 ),
                 if (showAddExpenseFab) ...[
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   FloatingActionButton.extended(
                     key: const Key('add_expense_fab'),
                     heroTag: 'add_expense_fab',

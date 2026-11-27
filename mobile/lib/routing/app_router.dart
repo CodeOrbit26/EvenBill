@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -25,7 +24,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   final authListenable = ref.watch(authRouterListenableProvider);
 
   return createAppRouter(
-    getThemeMode: () => ref.watch(themeModeProvider),
+    getThemeMode: () => ref.read(themeModeProvider),
+    useRiverpodTheme: true,
     onThemeChanged: (mode) =>
         ref.read(themeModeProvider.notifier).setThemeMode(mode),
     getAuthState: () => ref.read(authProvider),
@@ -39,6 +39,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 /// Factory function to create GoRouter configuration
 GoRouter createAppRouter({
   ThemeMode Function()? getThemeMode,
+  bool useRiverpodTheme = false,
   void Function(ThemeMode)? onThemeChanged,
   String initialLocation = AppRoutes.splash,
   AuthState Function()? getAuthState,
@@ -140,25 +141,35 @@ GoRouter createAppRouter({
       GoRoute(
         path: AppRoutes.shell,
         builder: (context, state) {
+          Widget buildShell(ThemeMode themeMode) {
+            final currentUserId = getAuthState?.call().user?.id;
+            return AppNavigationShell(
+              key: ValueKey('shell_${currentUserId ?? 'anon'}'),
+              currentThemeMode: themeMode,
+              onThemeChanged: onThemeChanged ?? (_) {},
+              onSignOut: () async {
+                if (onSignOut != null) {
+                  await onSignOut();
+                } else {
+                  await Injection.authRepository.signOut();
+                }
+                if (context.mounted) {
+                  context.go(AppRoutes.signIn);
+                }
+              },
+            );
+          }
+
+          if (useRiverpodTheme) {
+            return Consumer(
+              builder: (context, ref, _) =>
+                  buildShell(ref.watch(themeModeProvider)),
+            );
+          }
           final themeMode = getThemeMode != null
               ? getThemeMode()
               : ThemeMode.light;
-          final currentUserId = getAuthState?.call().user?.id;
-          return AppNavigationShell(
-            key: ValueKey('shell_${currentUserId ?? 'anon'}'),
-            currentThemeMode: themeMode,
-            onThemeChanged: onThemeChanged ?? (_) {},
-            onSignOut: () async {
-              if (onSignOut != null) {
-                await onSignOut();
-              } else {
-                await Injection.authRepository.signOut();
-              }
-              if (context.mounted) {
-                context.go(AppRoutes.signIn);
-              }
-            },
-          );
+          return buildShell(themeMode);
         },
       ),
       GoRoute(

@@ -361,7 +361,7 @@ class NotificationService:
                     "group_name": group.name,
                     "change": "REMOVED",
                 },
-                dedupe_key=f"group_removed:{group.id}:{removed_user.id}:{datetime.now(timezone.utc).strftime('%Y%m%d%H%M')}",
+                dedupe_key=f"group_removed:{group.id}:{removed_user.id}:{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}",
             )
 
     @classmethod

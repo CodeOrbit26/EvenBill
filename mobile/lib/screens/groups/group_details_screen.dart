@@ -51,6 +51,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
   String? _currentUserId;
   GroupDetailModel? _groupDetail;
   List<ExpenseModel> _expenses = [];
+  List<GroupInvitationModel> _pendingInvitations = [];
 
   @override
   void initState() {
@@ -83,14 +84,22 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
           Injection.groupRepository.getGroupDetails(widget.group.id).timeout(timeout);
       final expensesFuture =
           Injection.expenseRepository.listGroupExpenses(widget.group.id).timeout(timeout);
+      final invitesFuture = Injection.groupRepository
+          .listInvitations(widget.group.id)
+          .timeout(timeout)
+          .catchError((_) => <GroupInvitationModel>[]);
 
-      final results = await Future.wait([detailFuture, expensesFuture]);
+      final results = await Future.wait([detailFuture, expensesFuture, invitesFuture]);
       final currentUser = await userFuture;
       if (mounted) {
+        final invites = (results[2] as List<GroupInvitationModel>)
+            .where((i) => i.status == 'PENDING')
+            .toList();
         setState(() {
           _currentUserId = currentUser?.id;
           _groupDetail = results[0] as GroupDetailModel;
           _expenses = results[1] as List<ExpenseModel>;
+          _pendingInvitations = invites;
           _isLoading = false;
           _isRefreshing = false;
           _errorMessage = null;
@@ -146,7 +155,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                     children: [
                       Expanded(
                         child: Text(
-                          'Add Member to ${widget.group.name}',
+                          'Add Member to ${_groupDetail?.group.name ?? widget.group.name}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppTypography.titleLarge(isDark),
@@ -942,6 +951,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final activeGroup = _groupDetail?.group ?? widget.group;
 
     return Scaffold(
       appBar: AppBar(
@@ -949,7 +959,11 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: widget.onBack,
         ),
-        title: Text(widget.group.name),
+        title: Text(
+          activeGroup.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.person_add_alt_1_outlined),
@@ -1078,7 +1092,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                               ),
                               const SizedBox(width: 6),
                               Text(
-                                '• Base ${widget.group.currency}',
+                                '• Base ${(_groupDetail?.group ?? widget.group).currency}',
                                 style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 12),
                               ),
                             ],
@@ -1092,9 +1106,9 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                                   .where((nb) => nb.userId == _currentUserId)
                                   .firstOrNull
                                   ?.netBalance ??
-                              widget.group.netBalance)
-                          : widget.group.netBalance,
-                      currency: widget.group.currency,
+                              (_groupDetail?.group ?? widget.group).netBalance)
+                          : (_groupDetail?.group ?? widget.group).netBalance,
+                      currency: (_groupDetail?.group ?? widget.group).currency,
                     ),
                   ],
                 ),
@@ -1106,9 +1120,10 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                   children: [
                     InkWell(
                       onTap: () {
-                        Clipboard.setData(ClipboardData(text: widget.group.inviteCode));
+                        final code = (_groupDetail?.group ?? widget.group).inviteCode;
+                        Clipboard.setData(ClipboardData(text: code));
                         HapticFeedback.lightImpact();
-                        AppSnackbar.showSuccess(context, 'Invite code ${widget.group.inviteCode} copied!');
+                        AppSnackbar.showSuccess(context, 'Invite code $code copied!');
                       },
                       borderRadius: BorderRadius.circular(8),
                       child: Container(
@@ -1123,7 +1138,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                             Icon(Icons.copy_rounded, size: 13, color: isDark ? AppColors.mintAccent : AppColors.forestGreen),
                             const SizedBox(width: 6),
                             Text(
-                              'Code: ${widget.group.inviteCode}',
+                              'Code: ${(_groupDetail?.group ?? widget.group).inviteCode}',
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
@@ -1219,6 +1234,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
   }
 
   Widget _buildBalancesTab(bool isDark) {
+    final activeGroup = _groupDetail?.group ?? widget.group;
     final simplified = _groupDetail?.simplifiedDebts ?? [];
     final bilateral = _groupDetail?.bilateralDebts ?? [];
 
@@ -1241,14 +1257,14 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          widget.group.simplifyDebts ? 'Debt Simplification Active' : 'Standard Bilateral Debts',
+                          activeGroup.simplifyDebts ? 'Debt Simplification Active' : 'Standard Bilateral Debts',
                           style: TextStyle(
                             fontWeight: FontWeight.w700,
                             color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
                           ),
                         ),
                         Text(
-                          widget.group.simplifyDebts
+                          activeGroup.simplifyDebts
                               ? 'Transactions minimized mathematically to resolve all debts with fewest cash transfers.'
                               : 'Pairwise individual member balances without graph netting.',
                           style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 12),
@@ -1263,14 +1279,14 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
           const SizedBox(height: AppSpacing.md),
 
           Text(
-            widget.group.simplifyDebts
+            activeGroup.simplifyDebts
                 ? 'Suggested Simplified Transfers (${simplified.length})'
                 : 'Bilateral Debts (${bilateral.length})',
             style: AppTypography.labelLarge(isDark),
           ),
           const SizedBox(height: AppSpacing.xs),
 
-          if (widget.group.simplifyDebts) ...[
+          if (activeGroup.simplifyDebts) ...[
             if (simplified.isEmpty)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 36.0),
@@ -1358,8 +1374,14 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
   }
 
   Widget _buildMembersTab(bool isDark) {
+    final activeGroup = _groupDetail?.group ?? widget.group;
     final members = _groupDetail?.members ?? [];
     final netBalances = _groupDetail?.netBalances ?? [];
+    final callerRole = members
+        .where((me) => me.userId == _currentUserId)
+        .firstOrNull
+        ?.role;
+    final canManageInvites = callerRole == 'OWNER' || callerRole == 'ADMIN';
 
     return RefreshIndicator(
       onRefresh: _loadData,
@@ -1426,17 +1448,13 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
           ...members.map((m) {
             final netBal = netBalances.firstWhere(
               (nb) => nb.userId == m.userId,
-              orElse: () => NetBalanceModel(userId: m.userId, fullName: m.fullName, netBalance: 0.0, currency: widget.group.currency),
+              orElse: () => NetBalanceModel(userId: m.userId, fullName: m.fullName, netBalance: 0.0, currency: activeGroup.currency),
             );
             final displayContact = m.email.endsWith('@member.evenbill.local')
                 ? 'Added directly'
                 : m.email;
-            final callerRole = members
-                .where((me) => me.userId == _currentUserId)
-                .firstOrNull
-                ?.role;
             final canRemove = _currentUserId != null &&
-                ((callerRole == 'OWNER' || callerRole == 'ADMIN') || m.userId == _currentUserId) &&
+                (canManageInvites || m.userId == _currentUserId) &&
                 m.role != 'OWNER';
 
             return Card(
@@ -1462,13 +1480,13 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
                         onPressed: () async {
                           try {
                             await Injection.groupRepository.removeGroupMember(
-                              groupId: widget.group.id,
+                              groupId: activeGroup.id,
                               userId: m.userId,
                             );
                             Injection.dataCache.invalidateAfterMutation();
                             if (!context.mounted) return;
                             if (m.userId == _currentUserId) {
-                              AppSnackbar.showInfo(context, 'You left ${widget.group.name}.');
+                              AppSnackbar.showInfo(context, 'You left ${activeGroup.name}.');
                               widget.onBack();
                             } else {
                               AppSnackbar.showSuccess(context, 'Removed ${m.fullName} from group.');
@@ -1486,6 +1504,51 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> with SingleTick
               ),
             );
           }),
+          if (_pendingInvitations.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.md),
+            Text(
+              'Pending Email Invitations (${_pendingInvitations.length})',
+              style: AppTypography.labelLarge(isDark),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            ..._pendingInvitations.map(
+              (inv) => Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  leading: const CircleAvatar(
+                    child: Icon(Icons.mail_outline_rounded, size: 18),
+                  ),
+                  title: Text(
+                    inv.email,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                  ),
+                  subtitle: const Text(
+                    'Awaiting sign-up / verification to auto-join',
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                  trailing: canManageInvites
+                      ? TextButton(
+                          onPressed: () async {
+                            try {
+                              await Injection.groupRepository.revokeInvitation(inv.id);
+                              if (!context.mounted) return;
+                              AppSnackbar.showInfo(context, 'Revoked invite for ${inv.email}');
+                              await _loadData();
+                            } catch (e) {
+                              if (context.mounted) {
+                                AppSnackbar.showError(context, 'Failed to revoke invite: $e');
+                              }
+                            }
+                          },
+                          child: const Text('Revoke', style: TextStyle(color: AppColors.negativeRed)),
+                        )
+                      : null,
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 70),
         ],
       ),

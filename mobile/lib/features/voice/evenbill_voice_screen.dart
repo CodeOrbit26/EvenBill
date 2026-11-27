@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io' show Platform;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
 import '../../core/di/injection.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
@@ -61,7 +63,8 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
           ? 'web'
           : (Platform.isIOS ? 'ios' : 'android');
       _controller = VoiceSessionController(
-        repository: widget.repository ??
+        repository:
+            widget.repository ??
             ApiVoiceSessionRepository(apiClient: Injection.apiClient),
         permissionService:
             widget.permissionService ?? DeviceVoicePermissionService(),
@@ -146,13 +149,14 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
               actions: [
                 Container(
                   margin: const EdgeInsets.only(right: 14),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
                   decoration: BoxDecoration(
-                    color: (isDark
-                            ? AppColors.mintAccent
-                            : AppColors.forestGreen)
-                        .withOpacity(0.12),
+                    color:
+                        (isDark ? AppColors.mintAccent : AppColors.forestGreen)
+                            .withOpacity(0.12),
                     borderRadius: AppRadius.roundedPill,
                   ),
                   child: Row(
@@ -192,7 +196,8 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                     _buildLanguageChips(isDark),
                     const SizedBox(height: AppSpacing.sm),
                     _buildWaveformStageCard(isDark),
-                    if (_controller.state == VoiceConnectionState.permissionDenied)
+                    if (_controller.state ==
+                        VoiceConnectionState.permissionDenied)
                       Padding(
                         padding: const EdgeInsets.only(top: AppSpacing.sm),
                         child: _buildPermissionDeniedCard(isDark),
@@ -222,7 +227,9 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                           final draft = _controller.activeDraft;
                           if (draft == null) return;
                           if (_controller.isSessionActive) {
-                            await _controller.disconnect(clearTranscriptBuffers: false);
+                            await _controller.disconnect(
+                              clearTranscriptBuffers: false,
+                            );
                           }
                           if (!mounted) return;
                           if (widget.onReviewDraft != null) {
@@ -233,7 +240,8 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                                 builder: (routeCtx) => AddEditExpenseScreen(
                                   initialVoiceDraft: draft,
                                   onSaved: () {
-                                    Injection.dataCache.invalidateAfterMutation();
+                                    Injection.dataCache
+                                        .invalidateAfterMutation();
                                     Navigator.of(routeCtx).pop();
                                     widget.onBack();
                                   },
@@ -248,7 +256,8 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                       const SizedBox(height: AppSpacing.sm),
                     ],
                     SizedBox(
-                      height: _controller.activeDraft != null &&
+                      height:
+                          _controller.activeDraft != null &&
                               _controller.activeDraft!.hasVisibleContent
                           ? 175
                           : 210,
@@ -304,7 +313,8 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
               children: [
                 Text(
                   'Temporary Voice • Hindi, English & Hinglish',
-                  style: AppTypography.labelLarge(isDark).copyWith(fontSize: 13),
+                  style: AppTypography.labelLarge(isDark)
+                      .copyWith(fontSize: 13),
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -342,8 +352,8 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                 color: selected
                     ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
                     : (isDark
-                        ? AppColors.darkTextSecondary
-                        : AppColors.lightTextSecondary),
+                          ? AppColors.darkTextSecondary
+                          : AppColors.lightTextSecondary),
               ),
             ),
           );
@@ -362,7 +372,7 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
         border: Border.all(
           color: _controller.isSessionActive
               ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                  .withOpacity(0.45)
+                    .withOpacity(0.45)
               : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
         ),
       ),
@@ -372,8 +382,10 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
             children: [
               Container(
                 key: const Key('voice_connection_badge'),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
                 decoration: BoxDecoration(
                   color: badge.color.withOpacity(0.14),
                   borderRadius: AppRadius.roundedPill,
@@ -403,8 +415,7 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
               ),
               const Spacer(),
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
                   color: isDark
                       ? AppColors.darkCardSubtle
@@ -439,7 +450,10 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
           const SizedBox(height: 10),
           VoiceWaveform(
             bars: _controller.waveformBars,
-            isActive: _controller.isSessionActive,
+            isActive:
+                _controller.state == VoiceConnectionState.connected ||
+                _controller.state == VoiceConnectionState.listening ||
+                _controller.state == VoiceConnectionState.speaking,
             isSpeaking:
                 _controller.userSpeaking || _controller.assistantSpeaking,
             isMuted: _controller.isMuted,
@@ -449,9 +463,8 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
             _activitySubtitle(),
             key: const Key('voice_activity_subtitle'),
             textAlign: TextAlign.center,
-            style: AppTypography.bodySmall(isDark).copyWith(
-              fontWeight: FontWeight.w600,
-            ),
+            style: AppTypography.bodySmall(isDark)
+                .copyWith(fontWeight: FontWeight.w600),
           ),
         ],
       ),
@@ -477,11 +490,17 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
       case VoiceConnectionState.connecting:
         return (label: 'Connecting', color: AppColors.warningAmber);
       case VoiceConnectionState.connected:
+        if (_controller.isInterpretingTurn) {
+          return (label: 'Processing', color: AppColors.warningAmber);
+        }
         return (
           label: _controller.isMuted ? 'Muted' : 'Connected',
           color: _controller.isMuted ? AppColors.warningAmber : activeAccent,
         );
       case VoiceConnectionState.listening:
+        if (_controller.isInterpretingTurn) {
+          return (label: 'Processing', color: AppColors.warningAmber);
+        }
         return (
           label: _controller.isMuted ? 'Muted' : 'Listening',
           color: _controller.isMuted ? AppColors.warningAmber : activeAccent,
@@ -516,10 +535,16 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
       case VoiceConnectionState.connecting:
         return 'Opening encrypted WebRTC audio channel...';
       case VoiceConnectionState.connected:
+        if (_controller.isInterpretingTurn) {
+          return 'Processing speech & extracting expense draft...';
+        }
         return _controller.isMuted
             ? 'Microphone muted'
             : 'Connected cleanly. Start speaking anytime.';
       case VoiceConnectionState.listening:
+        if (_controller.isInterpretingTurn) {
+          return 'Processing speech & extracting expense draft...';
+        }
         if (_controller.isMuted) {
           return 'Microphone muted — tap Unmute to speak';
         }
@@ -548,8 +573,11 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
         children: [
           Row(
             children: [
-              const Icon(Icons.mic_off_rounded,
-                  size: 18, color: AppColors.negativeRed),
+              const Icon(
+                Icons.mic_off_rounded,
+                size: 18,
+                color: AppColors.negativeRed,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -562,8 +590,7 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
           ),
           const SizedBox(height: 6),
           Text(
-            _controller.errorMessage ??
-                'Allow microphone permission to start a live voice conversation.',
+            _controller.errorMessage ?? 'Allow microphone permission to start a live voice conversation.',
             style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 12.5),
           ),
           const SizedBox(height: 10),
@@ -601,8 +628,11 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
       ),
       child: Row(
         children: [
-          const Icon(Icons.wifi_off_rounded,
-              size: 18, color: AppColors.negativeRed),
+          const Icon(
+            Icons.wifi_off_rounded,
+            size: 18,
+            color: AppColors.negativeRed,
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -633,15 +663,20 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
       ),
       child: Row(
         children: [
-          const Icon(Icons.info_outline_rounded,
-              size: 16, color: AppColors.warningAmber),
+          const Icon(
+            Icons.info_outline_rounded,
+            size: 16,
+            color: AppColors.warningAmber,
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               _controller.statusNote!,
               style: AppTypography.bodySmall(isDark).copyWith(
                 fontWeight: FontWeight.w600,
-                color: isDark ? AppColors.darkTextPrimary : AppColors.primaryText,
+                color: isDark
+                    ? AppColors.darkTextPrimary
+                    : AppColors.primaryText,
               ),
             ),
           ),
@@ -669,14 +704,8 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
             children: [
               Text('Live Transcript', style: AppTypography.labelLarge(isDark)),
               const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Temporary only',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTypography.bodySmall(isDark),
-                ),
-              ),
+              Text('Temporary only', style: AppTypography.bodySmall(isDark)),
+              const Spacer(),
               if (_controller.isSessionActive)
                 IconButton(
                   key: const Key('voice_toggle_text_input'),
@@ -688,10 +717,12 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                     Icons.keyboard_alt_outlined,
                     size: 18,
                     color: _showManualInput
-                        ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
+                        ? (isDark
+                              ? AppColors.mintAccent
+                              : AppColors.forestGreen)
                         : (isDark
-                            ? AppColors.darkTextSecondary
-                            : AppColors.lightTextSecondary),
+                              ? AppColors.darkTextSecondary
+                              : AppColors.lightTextSecondary),
                   ),
                   onPressed: () {
                     setState(() => _showManualInput = !_showManualInput);
@@ -702,8 +733,10 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                 TextButton(
                   onPressed: _controller.clearTemporaryTranscripts,
                   style: TextButton.styleFrom(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
                     minimumSize: Size.zero,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
@@ -769,11 +802,11 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                       final isUser = entry.speaker == VoiceSpeaker.user;
                       final bubbleColor = isUser
                           ? (isDark
-                              ? AppColors.mintAccent.withOpacity(0.16)
-                              : AppColors.forestGreen.withOpacity(0.09))
+                                ? AppColors.mintAccent.withOpacity(0.16)
+                                : AppColors.forestGreen.withOpacity(0.09))
                           : (isDark
-                              ? AppColors.darkCardSubtle
-                              : AppColors.lightCardSubtle);
+                                ? AppColors.darkCardSubtle
+                                : AppColors.lightCardSubtle);
 
                       return Align(
                         alignment: isUser
@@ -830,8 +863,8 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
   Widget _buildControlsDock(bool isDark) {
     final isConnecting =
         _controller.state == VoiceConnectionState.checkingPermission ||
-            _controller.state == VoiceConnectionState.creatingSession ||
-            _controller.state == VoiceConnectionState.connecting;
+        _controller.state == VoiceConnectionState.creatingSession ||
+        _controller.state == VoiceConnectionState.connecting;
 
     if (!_controller.isSessionActive) {
       return PrimaryButton(
@@ -863,8 +896,7 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
             Expanded(
               child: OutlinedButton.icon(
                 key: const Key('voice_mute_button'),
-                onPressed:
-                    isConnecting ? null : () => _controller.toggleMute(),
+                onPressed: isConnecting ? null : () => _controller.toggleMute(),
                 icon: Icon(
                   _controller.isMuted
                       ? Icons.mic_off_rounded

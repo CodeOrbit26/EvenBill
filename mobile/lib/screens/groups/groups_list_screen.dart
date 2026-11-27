@@ -332,10 +332,20 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
         title: const Text('Groups'),
         actions: [
           if (widget.onActivityTap != null)
-            IconButton(
-              icon: const Icon(Icons.notifications_outlined),
-              tooltip: 'Activity',
-              onPressed: widget.onActivityTap,
+            ValueListenableBuilder<int>(
+              valueListenable: Injection.dataCache.unreadNotificationsNotifier,
+              builder: (_, unread, _) => IconButton(
+                icon: Badge(
+                  isLabelVisible: unread > 0,
+                  label: Text(
+                    unread > 99 ? '99+' : '$unread',
+                    style: const TextStyle(fontSize: 10),
+                  ),
+                  child: const Icon(Icons.notifications_outlined),
+                ),
+                tooltip: 'Notifications',
+                onPressed: widget.onActivityTap,
+              ),
             ),
           IconButton(
             icon: const Icon(Icons.group_add_outlined),
@@ -589,6 +599,8 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
                                 children: [
                                   Text(
                                     grp.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: AppTypography.titleMedium(isDark).copyWith(
                                       fontWeight: FontWeight.w700,
                                       fontSize: 16,
@@ -748,7 +760,7 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 128),
+          const SizedBox(height: 144),
         ],
       ],
     );

@@ -154,9 +154,13 @@ class MockAuthRepository extends AuthRepository {
   }) async {
     currentUser = currentUser.copyWith(
       fullName: fullName ?? currentUser.fullName,
-      phoneNumber: phoneNumber == null ? currentUser.phoneNumber : (phoneNumber.trim().isEmpty ? null : phoneNumber.trim()),
+      phoneNumber: phoneNumber == null
+          ? currentUser.phoneNumber
+          : (phoneNumber.trim().isEmpty ? null : phoneNumber.trim()),
       defaultCurrency: defaultCurrency ?? currentUser.defaultCurrency,
-      avatarUrl: avatarUrl == null ? currentUser.avatarUrl : (avatarUrl.trim().isEmpty ? null : avatarUrl.trim()),
+      avatarUrl: avatarUrl == null
+          ? currentUser.avatarUrl
+          : (avatarUrl.trim().isEmpty ? null : avatarUrl.trim()),
     );
     return currentUser;
   }
@@ -397,7 +401,9 @@ class MockGroupRepository extends GroupRepository {
     final cleanEmail = email.trim().toLowerCase();
     final matchedName = registeredVerifiedUsers[cleanEmail];
     if (matchedName != null) {
-      final already = extraMembers.any((m) => m.email.toLowerCase() == cleanEmail);
+      final already = extraMembers.any(
+        (m) => m.email.toLowerCase() == cleanEmail,
+      );
       if (already) {
         return GroupMemberResolveResult(
           status: 'ALREADY_MEMBER',

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/constants/currency_constants.dart';
+import '../../core/constants/group_styles.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/widgets/avatars/group_avatar.dart';
@@ -621,15 +622,52 @@ class _OverviewScreenState extends State<OverviewScreen> {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    '${grp.type} • ${grp.memberCount} ${grp.memberCount == 1 ? "member" : "members"}',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: isDark
-                                          ? AppColors.darkTextMuted
-                                          : AppColors.lightTextMuted,
-                                    ),
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: GroupStyles.resolve(
+                                            groupId: grp.id,
+                                            groupType: grp.type,
+                                            iconKey: grp.iconKey,
+                                            accentColor: grp.accentColor,
+                                          ).color.withValues(alpha: isDark ? 0.22 : 0.12),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          grp.type,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                            color: GroupStyles.resolve(
+                                              groupId: grp.id,
+                                              groupType: grp.type,
+                                              iconKey: grp.iconKey,
+                                              accentColor: grp.accentColor,
+                                            ).color,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          '• ${grp.memberCount} ${grp.memberCount == 1 ? "member" : "members"}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: isDark
+                                                ? AppColors.darkTextMuted
+                                                : AppColors.lightTextMuted,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
@@ -743,24 +781,34 @@ class _OverviewScreenState extends State<OverviewScreen> {
 
             // Activities List or Empty State
             if (filteredActivities.isEmpty)
-              hasGroups
+              _activities.isNotEmpty
                   ? EmptyStateView(
-                      icon: Icons.receipt_long_outlined,
-                      title: 'No expenses recorded yet',
+                      icon: Icons.filter_alt_off_outlined,
+                      title: 'No matching expenses',
                       description:
-                          'Tap "+ Add Expense" below to start sharing bills with precision and clarity.',
-                      buttonLabel: 'Add Expense',
-                      onButtonPressed: widget.onAddExpenseTap,
+                          'No recent expenses match this filter. Switch back to view all activity.',
+                      buttonLabel: 'Show All',
+                      onButtonPressed: () =>
+                          setState(() => _activeFilter = 'ALL'),
                     )
-                  : EmptyStateView(
-                      icon: Icons.group_add_outlined,
-                      title: 'Create a Group First',
-                      description:
-                          'A group is required before adding shared expenses. Create your first group to start tracking bills.',
-                      buttonLabel: 'Create Group',
-                      onButtonPressed: () => _startNewGroup(context),
-                    )
-            else
+                  : hasGroups
+                      ? EmptyStateView(
+                          icon: Icons.receipt_long_outlined,
+                          title: 'No expenses recorded yet',
+                          description:
+                              'Tap "+ Add Expense" below to start sharing bills with precision and clarity.',
+                          buttonLabel: 'Add Expense',
+                          onButtonPressed: widget.onAddExpenseTap,
+                        )
+                      : EmptyStateView(
+                          icon: Icons.group_add_outlined,
+                          title: 'Create a Group First',
+                          description:
+                              'A group is required before adding shared expenses. Create your first group to start tracking bills.',
+                          buttonLabel: 'Create Group',
+                          onButtonPressed: () => _startNewGroup(context),
+                        )
+            else ...[
               ...filteredActivities.map((act) {
                 final payerText = act.description.isNotEmpty
                     ? act.description
@@ -803,7 +851,8 @@ class _OverviewScreenState extends State<OverviewScreen> {
                   ),
                 ),
             ],
-          const SizedBox(height: 128),
+            ],
+          const SizedBox(height: 144),
         ],
       ),
     );

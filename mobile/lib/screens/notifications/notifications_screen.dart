@@ -183,16 +183,128 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
     final gid = notif.groupId ?? notif.metadata['group_id']?.toString();
     final eid = notif.metadata['expense_id']?.toString();
+    final isRemovedFromGroup =
+        notif.notificationType == 'GROUP_MEMBER_REMOVED' ||
+        (notif.notificationType == 'GROUP_MEMBERSHIP_CHANGED' &&
+            notif.metadata['change']?.toString() == 'REMOVED');
+    final matchingPendingInvite = notif.notificationType == 'GROUP_INVITATION_SENT'
+        ? _pendingInvitations.where((inv) {
+            if (notif.invitationId != null && notif.invitationId!.isNotEmpty) {
+              return inv.id == notif.invitationId;
+            }
+            return gid != null && inv.groupId == gid;
+          }).firstOrNull
+        : null;
+
+    if (matchingPendingInvite != null) {
+      if (mounted) {
+        _showNotificationDetailsSheet(notif, pendingInvite: matchingPendingInvite);
+      }
+      return;
+    }
+
+    if (isRemovedFromGroup || notif.notificationType == 'EXPENSE_DELETED') {
+      if (mounted) {
+        _showNotificationDetailsSheet(notif);
+      }
+      return;
+    }
+
     if (eid != null &&
         eid.isNotEmpty &&
-        notif.notificationType != 'EXPENSE_DELETED' &&
         widget.onOpenExpense != null) {
       widget.onOpenExpense!(eid, gid);
       return;
     }
     if (gid != null && gid.isNotEmpty && widget.onOpenGroup != null) {
       widget.onOpenGroup!(gid);
+      return;
     }
+    if (mounted) {
+      _showNotificationDetailsSheet(notif);
+    }
+  }
+
+  void _showNotificationDetailsSheet(
+    AppNotificationModel notif, {
+    GroupInvitationModel? pendingInvite,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  backgroundColor: accent.withValues(alpha: 0.14),
+                  child: Icon(_iconForType(notif.notificationType), color: accent, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    notif.title,
+                    style: AppTypography.titleMedium(isDark).copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () => Navigator.pop(ctx),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(notif.body, style: AppTypography.bodyMedium(isDark)),
+            const SizedBox(height: 8),
+            Text(
+              notif.createdAt.toLocal().toString().substring(0, 16),
+              style: const TextStyle(fontSize: 11, color: Colors.grey),
+            ),
+            const SizedBox(height: 16),
+            if (pendingInvite != null)
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _declineInvitation(pendingInvite);
+                      },
+                      child: const Text('Decline'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _acceptInvitation(pendingInvite);
+                      },
+                      child: const Text('Accept & Join'),
+                    ),
+                  ),
+                ],
+              )
+            else
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Close'),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _acceptInvitation(GroupInvitationModel inv) async {
@@ -480,10 +592,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   ),
                 );
               }
-              final canOpen = notif.groupId != null ||
-                  notif.invitationId != null ||
-                  (notif.metadata['expense_id']?.toString().isNotEmpty == true &&
-                      notif.notificationType != 'EXPENSE_DELETED');
+              final isRemovedOrDeleted =
+                  notif.notificationType == 'GROUP_MEMBER_REMOVED' ||
+                  (notif.notificationType == 'GROUP_MEMBERSHIP_CHANGED' &&
+                      notif.metadata['change']?.toString() == 'REMOVED') ||
+                  notif.notificationType == 'EXPENSE_DELETED';
+              final canOpen = !isRemovedOrDeleted &&
+                  (notif.groupId != null ||
+                      notif.invitationId != null ||
+                      notif.metadata['expense_id']?.toString().isNotEmpty == true);
               widgets.add(
                 Card(
                   margin: const EdgeInsets.only(bottom: AppSpacing.xs),
@@ -531,9 +648,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         ),
                       ],
                     ),
-                    trailing: canOpen
-                        ? const Icon(Icons.chevron_right_rounded, size: 18)
-                        : null,
+                    trailing: Icon(
+                      canOpen ? Icons.chevron_right_rounded : Icons.info_outline_rounded,
+                      size: 18,
+                    ),
                   ),
                 ),
               );
