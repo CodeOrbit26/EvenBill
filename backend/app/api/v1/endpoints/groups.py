@@ -26,6 +26,8 @@ from app.schemas.group import (
     GroupInvitationCreate,
     GroupInvitationResponse,
     GroupMemberAdd,
+    GroupMemberResolveRequest,
+    GroupMemberResolveResponse,
     GroupMemberResponse,
     GroupResponse,
     GroupUpdate,
@@ -52,12 +54,54 @@ def _build_group_response(
         simplify_debts=group.simplify_debts,
         invite_code=group.invite_code,
         avatar_url=group.avatar_url,
+        icon_key=group.icon_key,
+        accent_color=group.accent_color,
         created_by=group.created_by,
         is_archived=group.is_archived,
         created_at=group.created_at,
         member_count=member_count,
         net_balance=net_balance,
     )
+
+
+async def _require_group_admin(
+    db: AsyncSession,
+    *,
+    group_id: str,
+    current_user: User,
+    action_label: str,
+) -> Group:
+    grp_res = await db.execute(select(Group).where(Group.id == group_id, Group.is_archived == False))
+    group = grp_res.scalar_one_or_none()
+    if not group:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
+
+    caller_res = await db.execute(
+        select(GroupMember).where(
+            GroupMember.group_id == group_id,
+            GroupMember.user_id == current_user.id,
+            GroupMember.is_active == True,
+        )
+    )
+    caller_membership = caller_res.scalar_one_or_none()
+    if not caller_membership or caller_membership.role not in ("OWNER", "ADMIN"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Only group owners or admins can {action_label}",
+        )
+    return group
+
+
+async def _find_verified_user_by_email(db: AsyncSession, clean_email: str) -> Optional[User]:
+    u_res = await db.execute(
+        select(User).where(
+            func.lower(User.email) == clean_email,
+            User.is_active == True,
+            User.is_verified == True,
+            ~User.email.like("%@member.evenbill.local"),
+        )
+    )
+    return u_res.scalar_one_or_none()
 
 
 def _serialize_invitation(
@@ -104,6 +148,8 @@ async def create_group(
         base_currency=data.base_currency.upper(),
         simplify_debts=data.simplify_debts,
         invite_code=invite_code,
+        icon_key=data.icon_key,
+        accent_color=data.accent_color,
         created_by=current_user.id,
     )
     db.add(group)
@@ -407,6 +453,73 @@ async def _find_or_create_pending_invitation(
     return invitation, True
 
 
+@router.post(
+    "/{group_id}/members/resolve",
+    response_model=APIResponse[GroupMemberResolveResponse],
+    dependencies=[Depends(rate_limit(max_requests=30, window_seconds=3600, scope="group_member_resolve"))],
+)
+async def resolve_group_member(
+    group_id: str,
+    data: GroupMemberResolveRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Step 1 of secure email-only member lookup (restricted to group OWNER/ADMIN + rate limited).
+    Resolves verified registered account holder profile name before add/invite confirmation.
+    """
+    await _require_group_admin(
+        db,
+        group_id=group_id,
+        current_user=current_user,
+        action_label="look up members to add",
+    )
+    clean_email = str(data.email).strip().lower()
+    if clean_email.endswith("@member.evenbill.local"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Synthetic placeholder emails cannot be invited or added",
+        )
+
+    target_user = await _find_verified_user_by_email(db, clean_email)
+    if target_user:
+        existing_mem = (
+            await db.execute(
+                select(GroupMember).where(
+                    GroupMember.group_id == group_id,
+                    GroupMember.user_id == target_user.id,
+                    GroupMember.is_active == True,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing_mem:
+            return APIResponse(
+                data=GroupMemberResolveResponse(
+                    status="ALREADY_MEMBER",
+                    email=target_user.email,
+                    full_name=target_user.full_name,
+                    message=f"{target_user.full_name} is already an active member of this group.",
+                )
+            )
+        return APIResponse(
+            data=GroupMemberResolveResponse(
+                status="REGISTERED",
+                email=target_user.email,
+                full_name=target_user.full_name,
+                message=f"Verified EvenBill account: {target_user.full_name}",
+            )
+        )
+
+    return APIResponse(
+        data=GroupMemberResolveResponse(
+            status="UNREGISTERED",
+            email=clean_email,
+            full_name=None,
+            message="No verified EvenBill account matches this email yet. Confirming will send a pending group invitation.",
+        )
+    )
+
+
 @router.post("/{group_id}/members", response_model=APIResponse[GroupMemberResponse], status_code=status.HTTP_201_CREATED)
 async def add_group_member(
     group_id: str,
@@ -419,24 +532,12 @@ async def add_group_member(
     - Verified registered account matching normalized email -> adds real user_id + profile full_name.
     - Unregistered (or unverified) email -> creates pending GroupInvitation (never creates fake users).
     """
-    grp_res = await db.execute(select(Group).where(Group.id == group_id, Group.is_archived == False))
-    group = grp_res.scalar_one_or_none()
-    if not group:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
-
-    caller_res = await db.execute(
-        select(GroupMember).where(
-            GroupMember.group_id == group_id,
-            GroupMember.user_id == current_user.id,
-            GroupMember.is_active == True,
-        )
+    group = await _require_group_admin(
+        db,
+        group_id=group_id,
+        current_user=current_user,
+        action_label="add members",
     )
-    caller_membership = caller_res.scalar_one_or_none()
-    if not caller_membership or caller_membership.role not in ("OWNER", "ADMIN"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only group owners or admins can add members",
-        )
 
     clean_email = str(data.email).strip().lower()
     if clean_email.endswith("@member.evenbill.local"):
@@ -445,18 +546,7 @@ async def add_group_member(
             detail="Synthetic placeholder emails cannot be invited or added",
         )
 
-    clean_name = data.full_name.strip() if data.full_name and data.full_name.strip() else None
-
-    # Match strictly against active, email-verified non-synthetic users
-    u_res = await db.execute(
-        select(User).where(
-            func.lower(User.email) == clean_email,
-            User.is_active == True,
-            User.is_verified == True,
-            ~User.email.like("%@member.evenbill.local"),
-        )
-    )
-    target_user = u_res.scalar_one_or_none()
+    target_user = await _find_verified_user_by_email(db, clean_email)
 
     if target_user:
         existing_mem = (
@@ -548,7 +638,6 @@ async def add_group_member(
     await db.commit()
     await db.refresh(invitation)
 
-    display_name = clean_name or clean_email.split("@")[0]
     inv_resp = _serialize_invitation(
         invitation,
         inviter_name=current_user.full_name,
@@ -560,7 +649,7 @@ async def add_group_member(
         data=GroupMemberResponse(
             id=None,
             user_id=None,
-            full_name=display_name,
+            full_name=clean_email,
             email=clean_email,
             avatar_url=None,
             role="PENDING",
@@ -662,14 +751,35 @@ async def update_group(
     if not group:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
 
-    if data.name is not None:
+    changed = False
+    if data.name is not None and data.name.strip() != group.name:
         group.name = data.name.strip()
-    if data.group_type is not None:
+        changed = True
+    if data.group_type is not None and data.group_type.upper().strip() != group.group_type:
         group.group_type = data.group_type.upper().strip()
-    if data.simplify_debts is not None:
+        changed = True
+    if data.simplify_debts is not None and data.simplify_debts != group.simplify_debts:
         group.simplify_debts = data.simplify_debts
-    if data.avatar_url is not None:
-        group.avatar_url = data.avatar_url.strip()
+        changed = True
+    if "avatar_url" in data.model_fields_set:
+        cleaned_avatar = data.avatar_url.strip() if data.avatar_url else None
+        cleaned_avatar = cleaned_avatar or None
+        if cleaned_avatar != group.avatar_url:
+            group.avatar_url = cleaned_avatar
+            changed = True
+    if data.clear_customization and (group.icon_key is not None or group.accent_color is not None):
+        group.icon_key = None
+        group.accent_color = None
+        changed = True
+    if "icon_key" in data.model_fields_set and data.icon_key is not None and data.icon_key != group.icon_key:
+        group.icon_key = data.icon_key
+        changed = True
+    if "accent_color" in data.model_fields_set and data.accent_color is not None and data.accent_color != group.accent_color:
+        group.accent_color = data.accent_color
+        changed = True
+
+    if changed:
+        await NotificationService.notify_group_updated(db, group=group, actor=current_user)
 
     await db.commit()
     await db.refresh(group)

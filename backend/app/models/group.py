@@ -5,6 +5,7 @@ EvenBill Group, GroupMember, and Invitation ORM Models
 import uuid
 import secrets
 from datetime import datetime, timezone, timedelta
+from typing import Optional
 from sqlalchemy import String, Boolean, DateTime, ForeignKey, UniqueConstraint, Text, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.session import Base, UID_TYPE
@@ -15,11 +16,13 @@ class Group(Base):
 
     id: Mapped[str] = mapped_column(UID_TYPE, primary_key=True, default=lambda: str(uuid.uuid4()))
     name: Mapped[str] = mapped_column(String(150), nullable=False)
-    group_type: Mapped[str] = mapped_column(String(32), default="OTHER", nullable=False)  # HOME, TRIP, COUPLE, OTHER
+    group_type: Mapped[str] = mapped_column(String(32), default="OTHER", nullable=False)  # HOME, TRIP, FOOD, SHOPPING, WORK, FRIENDS, COUPLE, OTHER
     base_currency: Mapped[str] = mapped_column(String(3), default="USD", nullable=False)
     simplify_debts: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     invite_code: Mapped[str] = mapped_column(String(16), unique=True, index=True, nullable=False)
-    avatar_url: Mapped[str] = mapped_column(String(512), nullable=True)
+    avatar_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    icon_key: Mapped[Optional[str]] = mapped_column(String(48), nullable=True)
+    accent_color: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     created_by: Mapped[str] = mapped_column(UID_TYPE, ForeignKey("profiles.id"), nullable=False)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 

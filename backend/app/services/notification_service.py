@@ -23,6 +23,11 @@ class NotificationType:
     GROUP_INVITATION_SENT = "GROUP_INVITATION_SENT"
     GROUP_INVITATION_ACCEPTED = "GROUP_INVITATION_ACCEPTED"
     GROUP_MEMBERSHIP_CHANGED = "GROUP_MEMBERSHIP_CHANGED"
+    GROUP_UPDATED = "GROUP_UPDATED"
+    EXPENSE_ADDED = "EXPENSE_ADDED"
+    EXPENSE_UPDATED = "EXPENSE_UPDATED"
+    EXPENSE_DELETED = "EXPENSE_DELETED"
+    SETTLEMENT_RECORDED = "SETTLEMENT_RECORDED"
 
 
 class NotificationService:
@@ -78,8 +83,17 @@ class NotificationService:
             NotificationType.GROUP_INVITATION_SENT,
             NotificationType.GROUP_INVITATION_ACCEPTED,
             NotificationType.GROUP_MEMBERSHIP_CHANGED,
+            NotificationType.GROUP_UPDATED,
         ):
             return bool(prefs.group_invitations)
+        if notification_type in (
+            NotificationType.EXPENSE_ADDED,
+            NotificationType.EXPENSE_UPDATED,
+            NotificationType.EXPENSE_DELETED,
+        ):
+            return bool(prefs.expense_added)
+        if notification_type == NotificationType.SETTLEMENT_RECORDED:
+            return bool(prefs.settlement_recorded)
         return True
 
     @classmethod
@@ -406,3 +420,137 @@ class NotificationService:
         if created_count > 0:
             await db.flush()
         return created_count
+
+    @classmethod
+    async def notify_group_updated(
+        cls,
+        db: AsyncSession,
+        *,
+        group: Group,
+        actor: User,
+    ) -> None:
+        co_res = await db.execute(
+            select(GroupMember.user_id).where(
+                GroupMember.group_id == group.id,
+                GroupMember.is_active == True,
+                GroupMember.user_id != actor.id,
+            )
+        )
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+        for (member_uid,) in co_res.fetchall():
+            await cls.create_notification(
+                db,
+                recipient_user_id=member_uid,
+                actor_user_id=actor.id,
+                group_id=group.id,
+                notification_type=NotificationType.GROUP_UPDATED,
+                title=f"Group updated: {group.name}",
+                body=f"{actor.full_name} updated settings for '{group.name}'.",
+                deep_link=f"/groups/{group.id}",
+                metadata={
+                    "group_id": group.id,
+                    "group_name": group.name,
+                    "actor_id": actor.id,
+                },
+                dedupe_key=f"grp_upd:{group.id}:{member_uid}:{stamp}",
+            )
+
+    @classmethod
+    async def notify_expense_event(
+        cls,
+        db: AsyncSession,
+        *,
+        expense_id: str,
+        description: str,
+        amount_str: str,
+        currency: str,
+        group_id: Optional[str],
+        actor: User,
+        recipient_user_ids: List[str],
+        action: str,
+        version: int,
+    ) -> None:
+        group_name: Optional[str] = None
+        if group_id:
+            grp_res = await db.execute(select(Group.name).where(Group.id == group_id))
+            group_name = grp_res.scalar_one_or_none()
+
+        clean_recipients = sorted({uid for uid in recipient_user_ids if uid and uid != actor.id})
+        if not clean_recipients:
+            return
+
+        if action == "DELETE":
+            ntype = NotificationType.EXPENSE_DELETED
+            title = f"Expense deleted: {description}"
+            body = f"{actor.full_name} deleted '{description}' ({currency} {amount_str})."
+        elif action == "UPDATE":
+            ntype = NotificationType.EXPENSE_UPDATED
+            title = f"Expense updated: {description}"
+            body = f"{actor.full_name} updated '{description}' ({currency} {amount_str})."
+        else:
+            ntype = NotificationType.EXPENSE_ADDED
+            title = f"New expense: {description}"
+            ctx_label = f" in {group_name}" if group_name else ""
+            body = f"{actor.full_name} added '{description}' ({currency} {amount_str}){ctx_label}."
+
+        for uid in clean_recipients:
+            await cls.create_notification(
+                db,
+                recipient_user_id=uid,
+                actor_user_id=actor.id,
+                group_id=group_id,
+                notification_type=ntype,
+                title=title,
+                body=body,
+                deep_link=f"/expenses/{expense_id}",
+                metadata={
+                    "expense_id": expense_id,
+                    "group_id": group_id,
+                    "group_name": group_name,
+                    "currency": currency,
+                    "amount": amount_str,
+                    "action": action,
+                },
+                dedupe_key=f"exp:{action}:{expense_id}:v{version}:{uid}",
+            )
+
+    @classmethod
+    async def notify_settlement_recorded(
+        cls,
+        db: AsyncSession,
+        *,
+        settlement_id: str,
+        group_id: Optional[str],
+        payer_id: str,
+        recipient_id: str,
+        amount_str: str,
+        currency: str,
+        actor: User,
+    ) -> None:
+        other_uid = recipient_id if actor.id == payer_id else payer_id
+        if not other_uid or other_uid == actor.id:
+            return
+        body = (
+            f"{actor.full_name} recorded a settlement of {currency} {amount_str} to you."
+            if actor.id == payer_id
+            else f"{actor.full_name} confirmed receiving {currency} {amount_str} from you."
+        )
+        await cls.create_notification(
+            db,
+            recipient_user_id=other_uid,
+            actor_user_id=actor.id,
+            group_id=group_id,
+            notification_type=NotificationType.SETTLEMENT_RECORDED,
+            title="Settlement recorded",
+            body=body,
+            deep_link=f"/groups/{group_id}" if group_id else "/overview",
+            metadata={
+                "settlement_id": settlement_id,
+                "group_id": group_id,
+                "payer_id": payer_id,
+                "recipient_id": recipient_id,
+                "amount": amount_str,
+                "currency": currency,
+            },
+            dedupe_key=f"settlement:{settlement_id}:{other_uid}",
+        )

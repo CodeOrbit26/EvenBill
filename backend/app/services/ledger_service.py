@@ -400,6 +400,20 @@ class LedgerService:
             new_state=json.dumps(audit_payload)
         ))
 
+        from app.services.notification_service import NotificationService
+        await NotificationService.notify_expense_event(
+            db,
+            expense_id=expense.id,
+            description=expense.description,
+            amount_str=str(quantized_total),
+            currency=currency,
+            group_id=expense.group_id,
+            actor=creator,
+            recipient_user_ids=list(referenced_uids),
+            action="CREATE",
+            version=expense.version,
+        )
+
         await db.commit()
         await db.refresh(expense)
         return expense
@@ -758,6 +772,20 @@ class LedgerService:
             new_state=json.dumps(new_state)
         ))
 
+        from app.services.notification_service import NotificationService
+        await NotificationService.notify_expense_event(
+            db,
+            expense_id=expense.id,
+            description=expense.description,
+            amount_str=str(expense.total_amount),
+            currency=expense.currency,
+            group_id=expense.group_id,
+            actor=user,
+            recipient_user_ids=list(referenced_uids),
+            action="UPDATE",
+            version=expense.version,
+        )
+
         await db.commit()
         await db.refresh(expense)
         return expense
@@ -821,6 +849,25 @@ class LedgerService:
             previous_state=json.dumps({"is_deleted": False, "version": expense.version - 1}),
             new_state=json.dumps({"is_deleted": True, "version": expense.version})
         ))
+
+        from app.services.notification_service import NotificationService
+        del_recipients = (
+            {expense.created_by}
+            | {p.user_id for p in expense.payers}
+            | {s.user_id for s in expense.splits}
+        )
+        await NotificationService.notify_expense_event(
+            db,
+            expense_id=expense.id,
+            description=expense.description,
+            amount_str=str(expense.total_amount),
+            currency=expense.currency,
+            group_id=expense.group_id,
+            actor=user,
+            recipient_user_ids=list(del_recipients),
+            action="DELETE",
+            version=expense.version,
+        )
 
         await db.commit()
         return True
@@ -914,6 +961,18 @@ class LedgerService:
             performed_by=creator.id,
             new_state=json.dumps(audit_payload)
         ))
+
+        from app.services.notification_service import NotificationService
+        await NotificationService.notify_settlement_recorded(
+            db,
+            settlement_id=settlement.id,
+            group_id=settlement.group_id,
+            payer_id=payer_id,
+            recipient_id=data.recipient_id,
+            amount_str=str(quantized_amount),
+            currency=currency,
+            actor=creator,
+        )
 
         await db.commit()
         await db.refresh(settlement)

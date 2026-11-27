@@ -2,17 +2,79 @@
 EvenBill Group Pydantic Schemas
 """
 
-from typing import Any, List, Optional, Dict
+import re
+from typing import Any, List, Optional
 from datetime import datetime
 from decimal import Decimal
 from pydantic import BaseModel, Field, ConfigDict, EmailStr, field_validator
 
 
+ALLOWED_GROUP_ICON_KEYS = {
+    "home",
+    "flight",
+    "luggage",
+    "restaurant",
+    "shopping_bag",
+    "work",
+    "people",
+    "favorite",
+    "receipt",
+    "weekend",
+    "sports",
+    "coffee",
+    "sparkles",
+    "group",
+}
+
+_HEX_COLOR_PATTERN = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
+def _clean_optional_icon_key(v: Any) -> Optional[str]:
+    if v is None:
+        return None
+    if isinstance(v, str):
+        cleaned = v.strip().lower()
+        if not cleaned:
+            return None
+        if cleaned not in ALLOWED_GROUP_ICON_KEYS:
+            raise ValueError(f"Unsupported group icon_key: {cleaned}")
+        return cleaned
+    raise ValueError("icon_key must be a string")
+
+
+def _clean_optional_accent_color(v: Any) -> Optional[str]:
+    if v is None:
+        return None
+    if isinstance(v, str):
+        cleaned = v.strip()
+        if not cleaned:
+            return None
+        if not _HEX_COLOR_PATTERN.match(cleaned):
+            raise ValueError("accent_color must be a 6-digit hex color such as #153C32")
+        return cleaned.upper()
+    raise ValueError("accent_color must be a string")
+
+
 class GroupCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=150)
-    group_type: str = Field(default="OTHER", description="HOME, TRIP, COUPLE, OTHER")
+    group_type: str = Field(
+        default="OTHER",
+        description="HOME, TRIP, FOOD, SHOPPING, WORK, FRIENDS, COUPLE, OTHER",
+    )
     base_currency: str = Field(default="USD", min_length=3, max_length=3)
     simplify_debts: bool = True
+    icon_key: Optional[str] = Field(default=None, max_length=48)
+    accent_color: Optional[str] = Field(default=None, max_length=16)
+
+    @field_validator("icon_key", mode="before")
+    @classmethod
+    def validate_icon_key(cls, v: Any) -> Optional[str]:
+        return _clean_optional_icon_key(v)
+
+    @field_validator("accent_color", mode="before")
+    @classmethod
+    def validate_accent_color(cls, v: Any) -> Optional[str]:
+        return _clean_optional_accent_color(v)
 
 
 class GroupUpdate(BaseModel):
@@ -20,6 +82,37 @@ class GroupUpdate(BaseModel):
     group_type: Optional[str] = None
     simplify_debts: Optional[bool] = None
     avatar_url: Optional[str] = None
+    icon_key: Optional[str] = Field(default=None, max_length=48)
+    accent_color: Optional[str] = Field(default=None, max_length=16)
+    clear_customization: bool = False
+
+    @field_validator("icon_key", mode="before")
+    @classmethod
+    def validate_icon_key(cls, v: Any) -> Optional[str]:
+        return _clean_optional_icon_key(v)
+
+    @field_validator("accent_color", mode="before")
+    @classmethod
+    def validate_accent_color(cls, v: Any) -> Optional[str]:
+        return _clean_optional_accent_color(v)
+
+
+class GroupMemberResolveRequest(BaseModel):
+    email: EmailStr
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            return v.strip().lower()
+        return v
+
+
+class GroupMemberResolveResponse(BaseModel):
+    status: str  # REGISTERED | UNREGISTERED | ALREADY_MEMBER
+    email: str
+    full_name: Optional[str] = None
+    message: str
 
 
 class GroupMemberAdd(BaseModel):
@@ -60,6 +153,8 @@ class GroupResponse(BaseModel):
     simplify_debts: bool
     invite_code: str
     avatar_url: Optional[str] = None
+    icon_key: Optional[str] = None
+    accent_color: Optional[str] = None
     created_by: str
     is_archived: bool
     created_at: datetime
@@ -128,4 +223,3 @@ class GroupInvitationResponse(BaseModel):
 
 
 GroupMemberResponse.model_rebuild()
-

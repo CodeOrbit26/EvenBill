@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.api.deps import get_current_user
 from app.models.user import User
-from app.schemas.user import UserUpdate, UserResponse
+from app.schemas.user import UserUpdate, UserResponse, apply_user_profile_update, build_user_response
 from app.schemas.common import APIResponse
 from app.services.privacy_service import PrivacyService
 from app.core.rate_limit import rate_limit
@@ -22,21 +22,7 @@ router = APIRouter(prefix="/users", tags=["Users & Privacy"])
 async def get_user_profile(
     current_user: User = Depends(get_current_user)
 ):
-    is_pro = any(sub.is_pro for sub in current_user.subscriptions)
-    user_response = UserResponse(
-        id=current_user.id,
-        email=current_user.email,
-        full_name=current_user.full_name,
-        phone_number=current_user.phone_number,
-        avatar_url=current_user.avatar_url,
-        default_currency=current_user.default_currency,
-        is_active=current_user.is_active,
-        is_verified=current_user.is_verified,
-        has_password=bool(current_user.hashed_password or getattr(current_user, "_token_has_password", False)),
-        is_pro=is_pro,
-        created_at=current_user.created_at
-    )
-    return APIResponse(data=user_response)
+    return APIResponse(data=build_user_response(current_user))
 
 
 @router.put("/me", response_model=APIResponse[UserResponse])
@@ -45,31 +31,12 @@ async def update_user_profile(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    if data.full_name is not None:
-        current_user.full_name = data.full_name.strip()
-    if data.default_currency is not None:
-        current_user.default_currency = data.default_currency.upper().strip()
-    if data.avatar_url is not None:
-        current_user.avatar_url = data.avatar_url.strip()
+    apply_user_profile_update(current_user, data)
 
     await db.commit()
     await db.refresh(current_user)
 
-    is_pro = any(sub.is_pro for sub in current_user.subscriptions)
-    user_response = UserResponse(
-        id=current_user.id,
-        email=current_user.email,
-        full_name=current_user.full_name,
-        phone_number=current_user.phone_number,
-        avatar_url=current_user.avatar_url,
-        default_currency=current_user.default_currency,
-        is_active=current_user.is_active,
-        is_verified=current_user.is_verified,
-        has_password=bool(current_user.hashed_password or getattr(current_user, "_token_has_password", False)),
-        is_pro=is_pro,
-        created_at=current_user.created_at
-    )
-    return APIResponse(data=user_response)
+    return APIResponse(data=build_user_response(current_user))
 
 
 @router.post(

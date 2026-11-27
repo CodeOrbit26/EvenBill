@@ -51,7 +51,27 @@ class UserUpdate(BaseModel):
     full_name: Optional[str] = Field(None, min_length=1, max_length=120)
     phone_number: Optional[str] = Field(None, max_length=32)
     default_currency: Optional[str] = Field(None, min_length=3, max_length=3)
-    avatar_url: Optional[str] = None
+    avatar_url: Optional[str] = Field(None, max_length=512)
+
+    @field_validator("phone_number", mode="before")
+    @classmethod
+    def normalize_phone_number(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = str(v).strip()
+        return cleaned or None
+
+    @field_validator("avatar_url", mode="before")
+    @classmethod
+    def validate_avatar_url(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = str(v).strip()
+        if not cleaned:
+            return None
+        if not cleaned.lower().startswith("https://"):
+            raise ValueError("avatar_url must use https://")
+        return cleaned
 
 
 class UserResponse(BaseModel):
@@ -68,6 +88,36 @@ class UserResponse(BaseModel):
     has_password: bool = False
     is_pro: bool = False
     created_at: datetime
+
+
+def apply_user_profile_update(user: object, data: UserUpdate) -> None:
+    """Apply validated editable profile fields without touching restricted privilege attributes."""
+    if data.full_name is not None:
+        user.full_name = data.full_name.strip()
+    if "phone_number" in data.model_fields_set:
+        user.phone_number = data.phone_number
+    if data.default_currency is not None:
+        user.default_currency = data.default_currency.upper().strip()
+    if "avatar_url" in data.model_fields_set:
+        user.avatar_url = data.avatar_url
+
+
+def build_user_response(user: object) -> UserResponse:
+    """Serialize ORM User + token-derived password presence into UserResponse."""
+    is_pro = any(sub.is_pro for sub in getattr(user, "subscriptions", []))
+    return UserResponse(
+        id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        phone_number=user.phone_number,
+        avatar_url=user.avatar_url,
+        default_currency=user.default_currency,
+        is_active=user.is_active,
+        is_verified=user.is_verified,
+        has_password=bool(user.hashed_password or getattr(user, "_token_has_password", False)),
+        is_pro=is_pro,
+        created_at=user.created_at,
+    )
 
 
 class Token(BaseModel):
