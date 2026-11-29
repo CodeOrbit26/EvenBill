@@ -248,8 +248,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Get Started'), findsOneWidget);
-      expect(find.text('Sign In'), findsOneWidget);
+      expect(find.text('Welcome to EvenBill'), findsOneWidget);
+      expect(find.text('Log In'), findsOneWidget);
+      expect(find.text('Create Account'), findsOneWidget);
     });
 
     testWidgets('GoRouter navigates to deep link /sign-in', (tester) async {

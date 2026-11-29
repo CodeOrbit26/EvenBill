@@ -41,6 +41,7 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
   String _selectedCurrency = CurrencyConstants.defaultCurrency;
   bool _isLoading = false;
   bool _isSocialLoading = false;
+  bool _obscurePassword = true;
 
   List<String> get _currencies =>
       CurrencyConstants.supportedCurrencies.map((c) => c.code).toList();
@@ -55,6 +56,7 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
   }
 
   Future<void> _handleRegister() async {
+    if (_isLoading || _isSocialLoading) return;
     final name = _nameController.text.trim();
     final email = _emailController.text.trim();
     final phone = _phoneController.text.trim();
@@ -135,6 +137,7 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
   }
 
   Future<void> _handleGoogleSignUp() async {
+    if (_isLoading || _isSocialLoading) return;
     setState(() => _isSocialLoading = true);
     try {
       final googleResult = await GoogleAuthService.signIn();
@@ -247,8 +250,18 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
                 label: 'Password',
                 hintText: 'At least 8 characters',
                 controller: _passwordController,
-                obscureText: true,
+                obscureText: _obscurePassword,
                 prefixIcon: Icons.lock_outline_rounded,
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _obscurePassword
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    size: 20,
+                  ),
+                  onPressed: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
+                ),
               ),
               const SizedBox(height: AppSpacing.md),
 
@@ -341,8 +354,9 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
               const SizedBox(height: AppSpacing.xl),
 
               Center(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
                       'Already have an account?',

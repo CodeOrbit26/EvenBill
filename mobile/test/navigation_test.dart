@@ -29,12 +29,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 2300));
     await tester.pumpAndSettle();
 
-    // Verify Onboarding screen is shown
-    expect(find.text('Sign In'), findsOneWidget);
-    expect(find.text('Get Started'), findsOneWidget);
+    // Verify Two-Option Welcome screen is shown
+    expect(find.text('Welcome to EvenBill'), findsOneWidget);
+    expect(find.text('Log In'), findsOneWidget);
+    expect(find.text('Create Account'), findsOneWidget);
 
-    // Tap Sign In to go to SignInScreen
-    await tester.tap(find.text('Sign In'));
+    // Tap Log In to go to SignInScreen
+    await tester.tap(find.text('Log In'));
     await tester.pumpAndSettle();
 
     // Verify Sign In screen is shown

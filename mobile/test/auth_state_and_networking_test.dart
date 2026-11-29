@@ -421,8 +421,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Get Started'), findsOneWidget);
-      expect(find.text('Sign In'), findsOneWidget);
+      expect(find.text('Welcome to EvenBill'), findsOneWidget);
+      expect(find.text('Log In'), findsOneWidget);
+      expect(find.text('Create Account'), findsOneWidget);
     });
 
     test('Test 14: Google OAuth sign-in establishes authenticated state and stores session', () async {
