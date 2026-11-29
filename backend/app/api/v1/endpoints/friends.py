@@ -2,10 +2,10 @@
 EvenBill Friends & Bilateral Relationships REST Endpoints
 """
 
-from typing import List, Optional
+from typing import Dict, List, Optional
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, or_, and_
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +22,16 @@ from app.services.ledger_service import LedgerService
 router = APIRouter(prefix="/friends", tags=["Friends"])
 
 
+class SharedGroupSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    group_type: str = "OTHER"
+    icon_key: Optional[str] = None
+    accent_color: Optional[str] = None
+
+
 class FriendItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -32,10 +42,77 @@ class FriendItem(BaseModel):
     net_balance: Decimal
     currency: str
     status: str  # YOU_ARE_OWED, YOU_OWE, SETTLED
+    shared_groups_count: int = 0
+    shared_groups: List[SharedGroupSummary] = Field(default_factory=list)
 
 
 class AddFriendRequest(BaseModel):
     email: str
+
+
+def _sanitize_friend_email(raw_email: Optional[str]) -> str:
+    email = (raw_email or "").strip()
+    if email.lower().endswith("@member.evenbill.local"):
+        return ""
+    return email
+
+
+async def _fetch_shared_groups_by_user(
+    db: AsyncSession,
+    current_user_id: str,
+    target_user_ids: Optional[List[str]] = None,
+) -> Dict[str, List[SharedGroupSummary]]:
+    my_active_groups_sq = (
+        select(GroupMember.group_id)
+        .join(Group, Group.id == GroupMember.group_id)
+        .where(
+            GroupMember.user_id == current_user_id,
+            GroupMember.is_active == True,
+            Group.is_archived == False,
+        )
+    )
+    filters = [
+        GroupMember.group_id.in_(my_active_groups_sq),
+        GroupMember.user_id != current_user_id,
+        GroupMember.is_active == True,
+        Group.is_archived == False,
+    ]
+    if target_user_ids is not None:
+        if not target_user_ids:
+            return {}
+        filters.append(GroupMember.user_id.in_(target_user_ids))
+
+    co_members_stmt = (
+        select(
+            GroupMember.user_id,
+            Group.id,
+            Group.name,
+            Group.group_type,
+            Group.icon_key,
+            Group.accent_color,
+        )
+        .join(Group, Group.id == GroupMember.group_id)
+        .where(*filters)
+        .order_by(func.lower(Group.name))
+    )
+    co_res = await db.execute(co_members_stmt)
+    shared_map: Dict[str, List[SharedGroupSummary]] = {}
+    seen_pairs: set[tuple[str, str]] = set()
+    for uid, grp_id, grp_name, grp_type, icon_key, accent_color in co_res.fetchall():
+        pair = (uid, grp_id)
+        if pair in seen_pairs:
+            continue
+        seen_pairs.add(pair)
+        shared_map.setdefault(uid, []).append(
+            SharedGroupSummary(
+                id=grp_id,
+                name=grp_name,
+                group_type=grp_type or "OTHER",
+                icon_key=icon_key,
+                accent_color=accent_color,
+            )
+        )
+    return shared_map
 
 
 @router.get("/", response_model=APIResponse[List[FriendItem]])
@@ -55,28 +132,13 @@ async def list_friends(
     )
     friend_user_ids = set(direct_counterparties)
 
-    # 2. Discover active co-members across shared non-archived groups in a single query
-    my_active_groups_sq = (
-        select(GroupMember.group_id)
-        .join(Group, Group.id == GroupMember.group_id)
-        .where(
-            GroupMember.user_id == current_user.id,
-            GroupMember.is_active == True,
-            Group.is_archived == False,
-        )
+    # 2. Discover active co-members AND their shared non-archived groups in one single query
+    shared_groups_by_user = await _fetch_shared_groups_by_user(
+        db=db,
+        current_user_id=current_user.id,
     )
-    co_members_stmt = (
-        select(GroupMember.user_id)
-        .distinct()
-        .where(
-            GroupMember.group_id.in_(my_active_groups_sq),
-            GroupMember.user_id != current_user.id,
-            GroupMember.is_active == True,
-        )
-    )
-    co_res = await db.execute(co_members_stmt)
-    for (uid,) in co_res.fetchall():
-        friend_user_ids.add(uid)
+    friend_user_ids.update(shared_groups_by_user.keys())
+    friend_user_ids.discard(current_user.id)
 
     if not friend_user_ids:
         return APIResponse(data=[])
@@ -101,15 +163,23 @@ async def list_friends(
         else:
             bal_status = "SETTLED"
 
+        public_email = _sanitize_friend_email(f.email)
+        display_name = (f.full_name or "").strip() or (
+            public_email.split("@")[0] if public_email else "Group Member"
+        )
+        shared_groups = shared_groups_by_user.get(f.id, [])
+
         items.append(
             FriendItem(
                 id=f.id,
-                name=f.full_name,
-                email=f.email,
+                name=display_name,
+                email=public_email,
                 avatar_url=f.avatar_url,
                 net_balance=net_bal,
                 currency=currency,
-                status=bal_status
+                status=bal_status,
+                shared_groups_count=len(shared_groups),
+                shared_groups=shared_groups,
             )
         )
 
@@ -156,12 +226,25 @@ async def add_friend(
     else:
         bal_status = "SETTLED"
 
+    shared_map = await _fetch_shared_groups_by_user(
+        db=db,
+        current_user_id=current_user.id,
+        target_user_ids=[friend.id],
+    )
+    shared_groups = shared_map.get(friend.id, [])
+    public_email = _sanitize_friend_email(friend.email)
+    display_name = (friend.full_name or "").strip() or (
+        public_email.split("@")[0] if public_email else "Group Member"
+    )
+
     return APIResponse(data=FriendItem(
         id=friend.id,
-        name=friend.full_name,
-        email=friend.email,
+        name=display_name,
+        email=public_email,
         avatar_url=friend.avatar_url,
         net_balance=net_bal,
         currency=currency,
-        status=bal_status
+        status=bal_status,
+        shared_groups_count=len(shared_groups),
+        shared_groups=shared_groups,
     ))

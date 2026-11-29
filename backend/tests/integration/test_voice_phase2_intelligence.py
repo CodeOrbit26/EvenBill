@@ -61,6 +61,8 @@ def _mock_openai_completion(extraction_payload: Dict[str, Any]) -> Dict[str, Any
         "replace_split_allocations": False,
         "clear_fields": [],
         "direct_reply": None,
+        "recipient_mention": None,
+        "query_topic": None,
     }
     base.update(extraction_payload)
     return {
@@ -954,3 +956,129 @@ async def test_phase2_multi_payer_and_production_redis_fail_closed(
     ).status_code == 503
 
     await _assert_zero_financial_writes(db_session)
+
+
+@pytest.mark.asyncio
+async def test_phase2_settlement_proposal_and_financial_queries(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch,
+):
+    """
+    Tests PREPARE_SETTLEMENT (grounded against real LedgerService debt without auto-saving)
+    and strictly read-only FINANCIAL_QUERY answers scoped to authenticated user data.
+    """
+    from datetime import datetime, timezone
+    from decimal import Decimal
+
+    owner = await _register_and_login(client, "vq_owner@evenbill.app", "Abhay Owner", "INR")
+    ananya = await _register_and_login(client, "vq_ananya@evenbill.app", "Ananya Sharma", "INR")
+    rahul1 = await _register_and_login(client, "vq_rahul1@evenbill.app", "Rahul Kumar", "INR")
+    rahul2 = await _register_and_login(client, "vq_rahul2@evenbill.app", "Rahul Verma", "INR")
+    group_id = await _setup_group_and_friends(
+        db_session, owner, [ananya, rahul1, rahul2], "Manali Trip", "INR"
+    )
+
+    # Seed one real expense where Ananya paid 1000 INR split equally between Owner and Ananya -> Owner owes Ananya 500
+    exp_resp = await client.post(
+        "/api/v1/expenses/",
+        headers=ananya["headers"],
+        json={
+            "group_id": group_id,
+            "description": "Bus Tickets",
+            "total_amount": "1000.00",
+            "currency": "INR",
+            "category": "TRAVEL",
+            "split_type": "EQUAL",
+            "payers": [{"user_id": ananya["id"], "amount_paid": "1000.00"}],
+            "participant_ids": [owner["id"], ananya["id"]],
+        },
+    )
+    assert exp_resp.status_code == 201
+
+    def extractor(ctx: Dict[str, Any], _req: Dict[str, Any]) -> Dict[str, Any]:
+        u = ctx["latest_utterance"]
+        if u == "settle_ananya":
+            return {
+                "intent": "PREPARE_SETTLEMENT",
+                "recipient_mention": "Ananya",
+                "group_mention": "Manali Trip",
+            }
+        if u == "settle_ambiguous_rahul":
+            return {
+                "intent": "PREPARE_SETTLEMENT",
+                "recipient_mention": "Rahul",
+            }
+        if u == "q_overall":
+            return {"intent": "FINANCIAL_QUERY", "query_topic": "OVERALL_BALANCE"}
+        if u == "q_who_to_pay":
+            return {"intent": "FINANCIAL_QUERY", "query_topic": "WHO_TO_PAY"}
+        if u == "q_person":
+            return {
+                "intent": "FINANCIAL_QUERY",
+                "query_topic": "PERSON_BALANCE",
+                "recipient_mention": "Ananya",
+            }
+        if u == "q_top_group":
+            return {"intent": "FINANCIAL_QUERY", "query_topic": "HIGHEST_GROUP"}
+        if u == "q_top_payer":
+            return {"intent": "FINANCIAL_QUERY", "query_topic": "TOP_PAYER_MONTH"}
+        return {"intent": "FINANCIAL_QUERY", "query_topic": "APP_HELP"}
+
+    _configure_voice_mocks(monkeypatch, extractor)
+    sid = await _start_voice_session(client, owner["headers"], "en")
+
+    # 1. Verified settlement proposal returns Ananya & 500.00 INR without recording any settlement
+    s1 = await client.post(
+        f"/api/v1/voice/sessions/{sid}/turns",
+        headers=owner["headers"],
+        json={"utterance": "settle_ananya"},
+    )
+    assert s1.status_code == 200
+    d_s1 = s1.json()["data"]
+    assert d_s1["intent"] == "PREPARE_SETTLEMENT"
+    assert d_s1["draft_only"] is True
+    assert d_s1["settlement_proposal"]["recipient_id"] == ananya["id"]
+    assert Decimal(d_s1["settlement_proposal"]["amount"]) == Decimal("500.00")
+    assert d_s1["settlement_proposal"]["group"]["group_id"] == group_id
+
+    # 2. Ambiguous settlement target never guesses automatically
+    s_amb = await client.post(
+        f"/api/v1/voice/sessions/{sid}/turns",
+        headers=owner["headers"],
+        json={"utterance": "settle_ambiguous_rahul"},
+    )
+    assert s_amb.status_code == 200
+    d_amb = s_amb.json()["data"]
+    assert d_amb["intent"] == "PREPARE_SETTLEMENT"
+    assert d_amb["settlement_proposal"] is None
+    assert d_amb["ready_for_confirmation"] is False
+    assert "Rahul Kumar" in d_amb["assistant_speech"] and "Rahul Verma" in d_amb["assistant_speech"]
+
+    # 3. Read-only financial queries reflect real balances & group totals
+    for utt, expected_topic, expected_snippet in [
+        ("q_overall", "OVERALL_BALANCE", "500.00"),
+        ("q_who_to_pay", "WHO_TO_PAY", "Ananya Sharma"),
+        ("q_person", "PERSON_BALANCE", "500.00"),
+        ("q_top_group", "HIGHEST_GROUP", "Manali Trip"),
+        ("q_top_payer", "TOP_PAYER_MONTH", "Ananya Sharma"),
+        ("q_help", "APP_HELP", "Hold"),
+    ]:
+        qr = await client.post(
+            f"/api/v1/voice/sessions/{sid}/turns",
+            headers=owner["headers"],
+            json={"utterance": utt},
+        )
+        assert qr.status_code == 200
+        qdata = qr.json()["data"]
+        assert qdata["intent"] == "FINANCIAL_QUERY"
+        assert qdata["draft_only"] is True
+        assert qdata["query_result"]["topic"] == expected_topic
+        combined_text = (
+            qdata["query_result"]["summary"] + " " + " ".join(qdata["query_result"]["highlights"])
+        )
+        assert expected_snippet in combined_text
+
+    # Zero settlements created and seeded expense unchanged
+    assert (await db_session.scalar(select(func.count(Settlement.id)))) == 0
+    assert (await db_session.scalar(select(func.count(Expense.id)))) == 1

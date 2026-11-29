@@ -452,3 +452,119 @@ async def test_performance_sql_pushdown_pagination_and_query_bounds(
         assert len(act_p1) == 2 and len(act_p2) == 1
     finally:
         event.remove(sync_engine, "before_cursor_execute", _count)
+
+
+@pytest.mark.asyncio
+async def test_friends_shared_groups_and_activity_overview_endpoint(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    """
+    Verifies:
+    - /friends/ returns unique co-members with sorted shared_groups metadata & shared_groups_count
+      while excluding outsiders, current user, and masking synthetic placeholder emails.
+    - /activity/overview returns {summary, groups, activities} accurately in one composite response.
+    """
+    from app.models.group import Group
+
+    uid_owner = str(uuid.uuid4())
+    uid_shared = str(uuid.uuid4())
+    uid_ghost = str(uuid.uuid4())
+    uid_outsider = str(uuid.uuid4())
+
+    tok_owner = _mint_supabase_jwt(
+        user_id=uid_owner, email="ov_owner@example.com", full_name="Abhay Gupta", verified=True
+    )
+    tok_shared = _mint_supabase_jwt(
+        user_id=uid_shared, email="ov_maya@example.com", full_name="Maya Nair", verified=True
+    )
+    tok_outsider = _mint_supabase_jwt(
+        user_id=uid_outsider, email="ov_outsider@example.com", full_name="Outsider User", verified=True
+    )
+    assert (await client.get("/api/v1/auth/me", headers=_headers(tok_owner))).status_code == 200
+    assert (await client.get("/api/v1/auth/me", headers=_headers(tok_shared))).status_code == 200
+    assert (await client.get("/api/v1/auth/me", headers=_headers(tok_outsider))).status_code == 200
+
+    ghost_user = User(
+        id=uid_ghost,
+        email=f"guest_{uuid.uuid4().hex[:6]}@member.evenbill.local",
+        full_name="Offline Guest",
+        default_currency="INR",
+        is_active=True,
+        is_verified=False,
+    )
+    db_session.add(ghost_user)
+
+    g_alpha = Group(
+        name="Alpha Trip",
+        group_type="TRIP",
+        base_currency="INR",
+        invite_code=uuid.uuid4().hex[:8].upper(),
+        created_by=uid_owner,
+    )
+    g_flat = Group(
+        name="Flat 4B",
+        group_type="HOME",
+        base_currency="INR",
+        invite_code=uuid.uuid4().hex[:8].upper(),
+        created_by=uid_owner,
+    )
+    g_private = Group(
+        name="Outsider Secret Group",
+        group_type="OTHER",
+        base_currency="INR",
+        invite_code=uuid.uuid4().hex[:8].upper(),
+        created_by=uid_outsider,
+    )
+    db_session.add_all([g_alpha, g_flat, g_private])
+    await db_session.flush()
+
+    db_session.add_all([
+        GroupMember(group_id=g_alpha.id, user_id=uid_owner, role="OWNER", is_active=True),
+        GroupMember(group_id=g_alpha.id, user_id=uid_shared, role="MEMBER", is_active=True),
+        GroupMember(group_id=g_alpha.id, user_id=uid_ghost, role="MEMBER", is_active=True),
+        GroupMember(group_id=g_flat.id, user_id=uid_owner, role="OWNER", is_active=True),
+        GroupMember(group_id=g_flat.id, user_id=uid_shared, role="MEMBER", is_active=True),
+        GroupMember(group_id=g_private.id, user_id=uid_outsider, role="OWNER", is_active=True),
+    ])
+    await db_session.commit()
+
+    # Check query budget & response payload on /friends/
+    queries: list[str] = []
+
+    def _count(conn, cursor, stmt, params, ctx, executemany):
+        queries.append(stmt)
+
+    sync_engine = db_session.bind.sync_engine if hasattr(db_session.bind, "sync_engine") else db_session.bind
+    event.listen(sync_engine, "before_cursor_execute", _count)
+    try:
+        f_resp = await client.get("/api/v1/friends/", headers=_headers(tok_owner))
+        assert f_resp.status_code == 200
+        assert len(queries) <= 9
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", _count)
+
+    friends_data = f_resp.json()["data"]
+    assert len(friends_data) == 2
+    by_id = {f["id"]: f for f in friends_data}
+    assert uid_owner not in by_id
+    assert uid_outsider not in by_id
+
+    maya_item = by_id[uid_shared]
+    assert maya_item["email"] == "ov_maya@example.com"
+    assert maya_item["shared_groups_count"] == 2
+    assert [g["name"] for g in maya_item["shared_groups"]] == ["Alpha Trip", "Flat 4B"]
+
+    ghost_item = by_id[uid_ghost]
+    assert ghost_item["email"] == ""
+    assert ghost_item["shared_groups_count"] == 1
+    assert ghost_item["shared_groups"][0]["name"] == "Alpha Trip"
+
+    # Check composite /activity/overview returns summary, groups, and activities together
+    ov_resp = await client.get("/api/v1/activity/overview?limit=15", headers=_headers(tok_owner))
+    assert ov_resp.status_code == 200
+    ov = ov_resp.json()["data"]
+    assert ov["summary"]["active_groups_count"] == 2
+    assert {g["name"] for g in ov["groups"]} == {"Alpha Trip", "Flat 4B"}
+    assert "Outsider Secret Group" not in {g["name"] for g in ov["groups"]}
+    assert isinstance(ov["activities"], list)

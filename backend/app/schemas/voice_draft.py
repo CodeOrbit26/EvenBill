@@ -14,6 +14,8 @@ VoiceIntent = Literal[
     "CREATE_OR_UPDATE_EXPENSE",
     "CORRECTION",
     "CANCEL_DRAFT",
+    "PREPARE_SETTLEMENT",
+    "FINANCIAL_QUERY",
     "CHITCHAT_OR_QUESTION",
     "UNSUPPORTED_FINANCIAL_WRITE",
 ]
@@ -112,6 +114,8 @@ class StructuredExtractionOutput(BaseModel):
     replace_split_allocations: bool = Field(default=False)
     clear_fields: List[str] = Field(default_factory=list)
     direct_reply: Optional[str] = Field(default=None, max_length=400)
+    recipient_mention: Optional[str] = Field(default=None, max_length=120)
+    query_topic: Optional[str] = Field(default=None, max_length=64)
 
 
 class DraftEntityRef(BaseModel):
@@ -246,6 +250,40 @@ class VoiceSessionDraftContext(BaseModel):
     updated_at: datetime
 
 
+class VoiceSettlementProposal(BaseModel):
+    """Server-verified read-only settlement proposal requiring explicit confirmation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    recipient_id: str
+    recipient_name: str
+    amount: Decimal
+    currency: str
+    verified_owed_amount: Optional[Decimal] = None
+    group: Optional[DraftGroupRef] = None
+    payment_method: str = "UPI"
+    draft_only: bool = True
+    ready_for_confirmation: bool = True
+    note: Optional[str] = None
+
+    @field_validator("currency")
+    @classmethod
+    def _upper_settlement_currency(cls, value: str) -> str:
+        return value.strip().upper()
+
+
+class VoiceQueryResult(BaseModel):
+    """Read-only authenticated answer to a balance, group, spending, or help question."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    topic: str
+    headline: str
+    summary: str
+    suggested_route: Optional[str] = None
+    highlights: List[str] = Field(default_factory=list)
+
+
 class VoiceTurnResponse(BaseModel):
     """API response after interpreting a spoken expense utterance or clarification reply."""
 
@@ -258,3 +296,5 @@ class VoiceTurnResponse(BaseModel):
     clarification_question: Optional[str] = None
     assistant_speech: str
     draft: VoiceExpenseDraft
+    settlement_proposal: Optional[VoiceSettlementProposal] = None
+    query_result: Optional[VoiceQueryResult] = None

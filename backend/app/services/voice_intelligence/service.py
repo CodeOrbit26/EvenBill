@@ -25,9 +25,15 @@ from app.schemas.voice_draft import (
     DraftSplitShare,
     VoiceDraftTurnRecord,
     VoiceExpenseDraft,
+    VoiceQueryResult,
     VoiceSessionDraftContext,
+    VoiceSettlementProposal,
     VoiceTurnRequest,
     VoiceTurnResponse,
+)
+from app.services.voice_intelligence.assistant_queries import (
+    answer_financial_query,
+    build_settlement_proposal,
 )
 from app.services.voice_intelligence.clarification_generator import (
     build_clarification_or_summary,
@@ -177,6 +183,51 @@ class VoiceExpenseIntelligenceService:
             catalog=catalog,
             local_today=local_today,
         )
+
+        if extracted.intent == "PREPARE_SETTLEMENT":
+            draft, _ = self._build_draft_from_context(ctx=ctx, catalog=catalog)
+            proposal, clarif, speech = await build_settlement_proposal(
+                db=db,
+                current_user=user,
+                catalog=catalog,
+                extracted=extracted,
+                default_currency=default_currency,
+            )
+            self._append_turn(ctx, request.utterance, extracted.intent, speech, ref_time)
+            await self._persist_context(ctx, sess)
+            return VoiceTurnResponse(
+                session_id=session_id,
+                intent=extracted.intent,
+                draft_only=True,
+                ready_for_confirmation=bool(proposal and proposal.ready_for_confirmation),
+                clarification_question=clarif,
+                assistant_speech=speech,
+                draft=draft,
+                settlement_proposal=proposal,
+            )
+
+        if extracted.intent == "FINANCIAL_QUERY":
+            draft, _ = self._build_draft_from_context(ctx=ctx, catalog=catalog)
+            query_res: VoiceQueryResult = await answer_financial_query(
+                db=db,
+                current_user=user,
+                catalog=catalog,
+                extracted=extracted,
+                default_currency=default_currency,
+            )
+            speech = query_res.summary
+            self._append_turn(ctx, request.utterance, extracted.intent, speech, ref_time)
+            await self._persist_context(ctx, sess)
+            return VoiceTurnResponse(
+                session_id=session_id,
+                intent=extracted.intent,
+                draft_only=True,
+                ready_for_confirmation=False,
+                clarification_question=None,
+                assistant_speech=speech,
+                draft=draft,
+                query_result=query_res,
+            )
 
         if extracted.intent == "CHITCHAT_OR_QUESTION":
             draft, _ = self._build_draft_from_context(ctx=ctx, catalog=catalog)

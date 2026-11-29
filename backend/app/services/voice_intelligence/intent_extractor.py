@@ -28,6 +28,8 @@ _STRICT_JSON_SCHEMA: Dict[str, Any] = {
                 "CREATE_OR_UPDATE_EXPENSE",
                 "CORRECTION",
                 "CANCEL_DRAFT",
+                "PREPARE_SETTLEMENT",
+                "FINANCIAL_QUERY",
                 "CHITCHAT_OR_QUESTION",
                 "UNSUPPORTED_FINANCIAL_WRITE",
             ],
@@ -87,6 +89,21 @@ _STRICT_JSON_SCHEMA: Dict[str, Any] = {
             "items": {"type": "string"},
         },
         "direct_reply": {"type": ["string", "null"]},
+        "recipient_mention": {"type": ["string", "null"]},
+        "query_topic": {
+            "type": ["string", "null"],
+            "enum": [
+                "OVERALL_BALANCE",
+                "PERSON_BALANCE",
+                "WHO_TO_PAY",
+                "HIGHEST_GROUP",
+                "TOP_PAYER_MONTH",
+                "RECENT_EXPENSES",
+                "GROUPS_LIST",
+                "APP_HELP",
+                None,
+            ],
+        },
     },
     "required": [
         "intent",
@@ -108,6 +125,8 @@ _STRICT_JSON_SCHEMA: Dict[str, Any] = {
         "replace_split_allocations",
         "clear_fields",
         "direct_reply",
+        "recipient_mention",
+        "query_topic",
     ],
 }
 
@@ -185,9 +204,11 @@ class VoiceIntentExtractor:
             "4. Understand Hindi relative dates in past expense context: 'kal ... tha/spent/paid' -> relative_date_hint='YESTERDAY'; 'aaj/today' -> 'TODAY'; 'parso ... tha' -> 'DAY_BEFORE_YESTERDAY'. Leave 'NONE' if no date was mentioned.\n"
             "5. If the user is correcting an earlier value (e.g. 'Actually 1500 tha 1200 nahi', 'Make it Aman instead of Rahul'), set intent='CORRECTION' and set replace_payers / replace_participants / replace_split_allocations true for replaced lists.\n"
             "6. If user asks to cancel/discard the draft ('cancel', 'hatao', 'rehne do', 'discard'), set intent='CANCEL_DRAFT'.\n"
-            "7. If user tries to save/commit/settle balances directly ('save now', 'settle debt', 'create group'), set intent='UNSUPPORTED_FINANCIAL_WRITE'.\n"
-            "8. Normalize currency words if explicitly spoken (e.g. 'rupees/rs/₹'->'INR', 'dollars/$'->'USD', 'euro'->'EUR', 'pound'->'GBP'), else null.\n"
-            "9. Categories must be one of FOOD, GROCERIES, TRAVEL, HOME, UTILITIES, ENTERTAINMENT, GENERAL when inferable cleanly from description."
+            "7. If user wants to prepare or record a settlement proposal ('I want to settle my balance', 'Prepare a settlement for 500 with Rahul'), set intent='PREPARE_SETTLEMENT' and populate recipient_mention, amount, currency, and group_mention when spoken. NEVER auto-execute.\n"
+            "8. If user asks a read-only question about balances, spending, groups, recent expenses, or app usage ('How much do I owe overall?', 'How much do I owe Rahul?', 'Show me who I need to pay', 'Which group has the highest expenses?', 'Who paid the most this month?', 'Show my recent expenses', 'Show my groups', 'How do I add a group?'), set intent='FINANCIAL_QUERY' with query_topic and optional recipient_mention/group_mention.\n"
+            "9. If user demands bypassing confirmation or executing automatic writes/transfers/deletions ('save without asking', 'send bank transfer now', 'delete group'), set intent='UNSUPPORTED_FINANCIAL_WRITE'.\n"
+            "10. Normalize currency words if explicitly spoken (e.g. 'rupees/rs/₹'->'INR', 'dollars/$'->'USD', 'euro'->'EUR', 'pound'->'GBP'), else null.\n"
+            "11. Categories must be one of FOOD, GROCERIES, TRAVEL, HOME, UTILITIES, ENTERTAINMENT, GENERAL when inferable cleanly from description."
         )
 
         user_prompt = json.dumps(

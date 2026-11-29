@@ -17,6 +17,7 @@ from app.models.group import Group, GroupMember
 from app.models.expense import Expense, ExpensePayer, ExpenseSplit
 from app.models.settlement import Settlement
 from app.schemas.common import APIResponse
+from app.schemas.group import GroupResponse
 from app.services.ledger_service import LedgerService
 from app.core.money import quantize_currency
 
@@ -53,19 +54,25 @@ class ActivitySummaryResponse(BaseModel):
     active_friends_count: int
 
 
-@router.get("/", response_model=APIResponse[List[ActivityItem]])
-async def list_activity(
-    group_id: Optional[str] = Query(None, description="Filter by group"),
-    category: Optional[str] = Query(None, description="Filter by category"),
-    search: Optional[str] = Query(None, description="Search term in description or notes"),
-    limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
-):
+class ActivityOverviewResponse(BaseModel):
+    summary: ActivitySummaryResponse
+    groups: List[GroupResponse]
+    activities: List[ActivityItem]
+
+
+async def _fetch_user_activity_items(
+    *,
+    db: AsyncSession,
+    current_user: User,
+    group_id: Optional[str] = None,
+    category: Optional[str] = None,
+    search: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+    preloaded_group_ids: Optional[List[str]] = None,
+) -> List[ActivityItem]:
     fetch_window = limit + offset
 
-    # Query expenses involving user (or all in group if group_id specified)
     exp_stmt = (
         select(Expense)
         .where(Expense.is_deleted == False)
@@ -78,9 +85,8 @@ async def list_activity(
         .order_by(Expense.expense_date.desc(), Expense.created_at.desc())
     )
 
-    user_group_ids = []
+    user_group_ids: List[str] = []
     if group_id:
-        # Strictly enforce active membership authorization
         mem_stmt = select(GroupMember).where(
             GroupMember.group_id == group_id,
             GroupMember.user_id == current_user.id,
@@ -94,13 +100,15 @@ async def list_activity(
             )
         exp_stmt = exp_stmt.where(Expense.group_id == group_id)
     else:
-        # Strictly isolate expenses: user's active groups OR personal expenses involving user
-        user_group_ids_stmt = select(GroupMember.group_id).where(
-            GroupMember.user_id == current_user.id,
-            GroupMember.is_active == True,
-        )
-        user_group_ids_res = await db.execute(user_group_ids_stmt)
-        user_group_ids = [r[0] for r in user_group_ids_res.fetchall()]
+        if preloaded_group_ids is not None:
+            user_group_ids = preloaded_group_ids
+        else:
+            user_group_ids_stmt = select(GroupMember.group_id).where(
+                GroupMember.user_id == current_user.id,
+                GroupMember.is_active == True,
+            )
+            user_group_ids_res = await db.execute(user_group_ids_stmt)
+            user_group_ids = [r[0] for r in user_group_ids_res.fetchall()]
 
         involvement_conditions = [
             Expense.created_by == current_user.id,
@@ -125,7 +133,6 @@ async def list_activity(
     exp_res = await db.execute(exp_stmt.limit(fetch_window))
     user_expenses = exp_res.scalars().all()
 
-    # Query settlements involving user
     settle_stmt = (
         select(Settlement)
         .where(Settlement.is_deleted == False)
@@ -157,7 +164,6 @@ async def list_activity(
 
     items: List[ActivityItem] = []
 
-    # Map Expenses to ActivityItem
     for exp in user_expenses:
         paid_by_me = sum((p.amount_paid for p in exp.payers if p.user_id == current_user.id), Decimal("0"))
         owed_by_me = sum((s.owed_amount for s in exp.splits if s.user_id == current_user.id), Decimal("0"))
@@ -198,7 +204,6 @@ async def list_activity(
             timestamp=exp.created_at
         ))
 
-    # Map Settlements to ActivityItem
     for s in all_settlements:
         payer_name = s.payer.full_name if s.payer else "Someone"
         recipient_name = s.recipient.full_name if s.recipient else "Someone"
@@ -240,9 +245,30 @@ async def list_activity(
             timestamp=s.settled_at
         ))
 
-    # Sort descending by timestamp and return requested page window
     items.sort(key=lambda x: x.timestamp, reverse=True)
-    return APIResponse(data=items[offset : offset + limit])
+    return items[offset : offset + limit]
+
+
+@router.get("/", response_model=APIResponse[List[ActivityItem]])
+async def list_activity(
+    group_id: Optional[str] = Query(None, description="Filter by group"),
+    category: Optional[str] = Query(None, description="Filter by category"),
+    search: Optional[str] = Query(None, description="Search term in description or notes"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    items = await _fetch_user_activity_items(
+        db=db,
+        current_user=current_user,
+        group_id=group_id,
+        category=category,
+        search=search,
+        limit=limit,
+        offset=offset,
+    )
+    return APIResponse(data=items)
 
 
 @router.get("/summary", response_model=APIResponse[ActivitySummaryResponse])
@@ -331,3 +357,132 @@ async def get_activity_summary(
         active_friends_count=len(friend_ids)
     )
     return APIResponse(data=summary)
+
+
+@router.get("/overview", response_model=APIResponse[ActivityOverviewResponse])
+async def get_activity_overview(
+    currency: Optional[str] = Query(None, description="Preferred currency code"),
+    limit: int = Query(20, ge=1, le=50),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Composite startup overview endpoint: computes summary balances, active groups
+    with net balances (sharing a single batch ledger pass), and recent activity in one request.
+    """
+    selected_currency = currency.upper().strip() if currency else (current_user.default_currency or "USD")
+
+    group_memberships_stmt = (
+        select(GroupMember)
+        .where(
+            GroupMember.user_id == current_user.id,
+            GroupMember.is_active == True,
+        )
+        .options(selectinload(GroupMember.group).selectinload(Group.members))
+    )
+    gm_res = await db.execute(group_memberships_stmt)
+    memberships = gm_res.scalars().all()
+    active_groups = sorted(
+        [m.group for m in memberships if m.group and not m.group.is_archived],
+        key=lambda g: g.created_at,
+        reverse=True,
+    )
+
+    batch_group_balances = await LedgerService.get_groups_net_balances_batch(db, active_groups)
+
+    total_owed_to_user = Decimal("0")
+    total_owed_by_user = Decimal("0")
+    group_responses: List[GroupResponse] = []
+    friend_ids: set[str] = set()
+    active_group_ids: List[str] = []
+
+    for g in active_groups:
+        active_group_ids.append(g.id)
+        net_bals, group_currency = batch_group_balances.get(g.id, ({}, g.base_currency))
+        bal = net_bals.get(current_user.id, Decimal("0"))
+        converted_bal = LedgerService._convert_amount(bal, group_currency, selected_currency)
+        if converted_bal > Decimal("0"):
+            total_owed_to_user += converted_bal
+        elif converted_bal < Decimal("0"):
+            total_owed_by_user += abs(converted_bal)
+
+        active_members = [m for m in g.members if m.is_active]
+        for m in active_members:
+            if m.user_id != current_user.id:
+                friend_ids.add(m.user_id)
+
+        group_responses.append(
+            GroupResponse(
+                id=g.id,
+                name=g.name,
+                group_type=g.group_type,
+                base_currency=g.base_currency,
+                simplify_debts=g.simplify_debts,
+                invite_code=g.invite_code,
+                avatar_url=g.avatar_url,
+                icon_key=g.icon_key,
+                accent_color=g.accent_color,
+                created_by=g.created_by,
+                is_archived=g.is_archived,
+                created_at=g.created_at,
+                member_count=len(active_members),
+                net_balance=bal,
+            )
+        )
+
+    _, direct_owed_to, direct_owed_by, direct_friends = (
+        await LedgerService.get_direct_bilateral_overview(db, current_user.id, selected_currency)
+    )
+    total_owed_to_user += direct_owed_to
+    total_owed_by_user += direct_owed_by
+    friend_ids.update(direct_friends)
+
+    today = date.today()
+    start_of_month = date(today.year, today.month, 1)
+    spending_stmt = (
+        select(
+            func.coalesce(func.sum(ExpenseSplit.owed_amount), 0),
+            Expense.currency,
+        )
+        .join(Expense, Expense.id == ExpenseSplit.expense_id)
+        .where(
+            ExpenseSplit.user_id == current_user.id,
+            Expense.is_deleted == False,
+            Expense.expense_date >= start_of_month,
+        )
+        .group_by(Expense.currency)
+    )
+    spend_res = await db.execute(spending_stmt)
+    monthly_spending = sum(
+        (
+            LedgerService._convert_amount(Decimal(str(amt or 0)), exp_curr, selected_currency)
+            for amt, exp_curr in spend_res.fetchall()
+        ),
+        Decimal("0"),
+    )
+
+    activities = await _fetch_user_activity_items(
+        db=db,
+        current_user=current_user,
+        limit=limit,
+        offset=0,
+        preloaded_group_ids=active_group_ids,
+    )
+
+    net_total = total_owed_to_user - total_owed_by_user
+    summary = ActivitySummaryResponse(
+        total_net_balance=quantize_currency(net_total, selected_currency),
+        you_are_owed_total=quantize_currency(total_owed_to_user, selected_currency),
+        you_owe_total=quantize_currency(total_owed_by_user, selected_currency),
+        monthly_spending=quantize_currency(Decimal(str(monthly_spending)), selected_currency),
+        currency=selected_currency,
+        active_groups_count=len(active_groups),
+        active_friends_count=len(friend_ids),
+    )
+    return APIResponse(
+        data=ActivityOverviewResponse(
+            summary=summary,
+            groups=group_responses,
+            activities=activities,
+        )
+    )
