@@ -1,0 +1,500 @@
+"""
+EvenBill Push Delivery Service (Firebase Cloud Messaging HTTP v1)
+Handles server credential validation, device token registration/logout cleanup,
+OAuth2 RS256 access-token exchange, and fail-safe post-commit push dispatch.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import json
+import logging
+from pathlib import Path
+import time
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+import uuid
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding
+import httpx
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.db.session import AsyncSessionLocal
+from app.models.notification_preference import NotificationPreference
+from app.models.push_device_token import PushDeviceToken
+
+logger = logging.getLogger(__name__)
+
+_FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
+_GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+_PERMANENT_FCM_ERROR_CODES = {
+    "UNREGISTERED",
+    "SENDER_ID_MISMATCH",
+    "THIRD_PARTY_AUTH_ERROR",
+}
+
+TestPushSender = Callable[[str, str, Dict[str, Any]], Awaitable[Tuple[bool, Optional[str]]]]
+
+
+@dataclass(frozen=True)
+class PendingPushDispatch:
+    notification_id: str
+    recipient_user_id: str
+    notification_type: str
+    title: str
+    body: str
+    deep_link: Optional[str]
+    group_id: Optional[str]
+    invitation_id: Optional[str]
+    tokens: Tuple[Tuple[str, str], ...]  # ((token, platform), ...)
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _mask_token(token: str) -> str:
+    clean = token.strip()
+    if len(clean) <= 10:
+        return "***"
+    return f"...{clean[-8:]}"
+
+
+class PushService:
+    _cached_creds_fingerprint: Optional[str] = None
+    _cached_creds: Optional[Dict[str, str]] = None
+    _cached_oauth_token: Optional[str] = None
+    _cached_oauth_expiry: float = 0.0
+    _oauth_lock: Optional[asyncio.Lock] = None
+
+    _active_tasks: set[asyncio.Task[Any]] = set()
+    _test_configured_override: Optional[bool] = None
+    _test_sender: Optional[TestPushSender] = None
+    _session_factory: Optional[Any] = None
+
+    @classmethod
+    def _get_lock(cls) -> asyncio.Lock:
+        if cls._oauth_lock is None:
+            cls._oauth_lock = asyncio.Lock()
+        return cls._oauth_lock
+
+    @classmethod
+    def reset_for_testing(cls) -> None:
+        cls._cached_creds_fingerprint = None
+        cls._cached_creds = None
+        cls._cached_oauth_token = None
+        cls._cached_oauth_expiry = 0.0
+        cls._oauth_lock = None
+        cls._test_configured_override = None
+        cls._test_sender = None
+        cls._session_factory = None
+        cls._active_tasks.clear()
+
+    @classmethod
+    def set_test_hooks(
+        cls,
+        *,
+        configured: Optional[bool] = None,
+        sender: Optional[TestPushSender] = None,
+        session_factory: Optional[Any] = None,
+    ) -> None:
+        cls._test_configured_override = configured
+        cls._test_sender = sender
+        cls._session_factory = session_factory
+
+    @classmethod
+    def _load_credentials(cls) -> Optional[Dict[str, str]]:
+        if settings.PUSH_NOTIFICATIONS_ENABLED is False:
+            return None
+
+        raw_json = (settings.FIREBASE_SERVICE_ACCOUNT_JSON or "").strip()
+        raw_path = (settings.FIREBASE_SERVICE_ACCOUNT_PATH or "").strip()
+        project_override = (settings.FCM_PROJECT_ID or "").strip()
+
+        fingerprint = f"{raw_json}|{raw_path}|{project_override}"
+        if cls._cached_creds_fingerprint == fingerprint and cls._cached_creds is not None:
+            return cls._cached_creds
+
+        payload: Optional[Dict[str, Any]] = None
+        if raw_json:
+            try:
+                parsed = json.loads(raw_json)
+                if isinstance(parsed, dict):
+                    payload = parsed
+            except Exception:
+                return None
+        elif raw_path:
+            try:
+                file_obj = Path(raw_path)
+                if file_obj.is_file():
+                    parsed = json.loads(file_obj.read_text(encoding="utf-8"))
+                    if isinstance(parsed, dict):
+                        payload = parsed
+            except Exception:
+                return None
+
+        if not payload:
+            return None
+
+        client_email = str(payload.get("client_email") or "").strip()
+        private_key = str(payload.get("private_key") or "").replace("\\n", "\n").strip()
+        project_id = project_override or str(payload.get("project_id") or "").strip()
+        token_uri = str(payload.get("token_uri") or _GOOGLE_TOKEN_URL).strip()
+
+        if not client_email or not private_key or not project_id:
+            return None
+
+        try:
+            serialization.load_pem_private_key(
+                private_key.encode("utf-8"), password=None
+            )
+        except Exception:
+            return None
+
+        creds = {
+            "client_email": client_email,
+            "private_key": private_key,
+            "project_id": project_id,
+            "token_uri": token_uri or _GOOGLE_TOKEN_URL,
+        }
+        cls._cached_creds_fingerprint = fingerprint
+        cls._cached_creds = creds
+        return creds
+
+    @classmethod
+    def is_push_configured(cls) -> bool:
+        if settings.PUSH_NOTIFICATIONS_ENABLED is False:
+            return False
+        if cls._test_configured_override is not None:
+            return cls._test_configured_override
+        return cls._load_credentials() is not None
+
+    @classmethod
+    async def register_device_token(
+        cls,
+        db: AsyncSession,
+        *,
+        user_id: str,
+        token: str,
+        platform: str,
+        device_id: Optional[str] = None,
+        app_version: Optional[str] = None,
+    ) -> PushDeviceToken:
+        clean_token = token.strip()
+        clean_platform = platform.lower().strip()
+        clean_device_id = device_id.strip() if device_id and device_id.strip() else None
+        clean_version = app_version.strip() if app_version and app_version.strip() else None
+        now = datetime.now(timezone.utc)
+
+        existing = (
+            await db.execute(
+                select(PushDeviceToken).where(PushDeviceToken.token == clean_token)
+            )
+        ).scalar_one_or_none()
+
+        if existing:
+            existing.user_id = user_id
+            existing.platform = clean_platform
+            existing.device_id = clean_device_id or existing.device_id
+            existing.app_version = clean_version or existing.app_version
+            existing.is_active = True
+            existing.last_seen_at = now
+            existing.last_failure_reason = None
+            await db.commit()
+            await db.refresh(existing)
+            return existing
+
+        row = PushDeviceToken(
+            id=str(uuid.uuid4()),
+            user_id=user_id,
+            token=clean_token,
+            platform=clean_platform,
+            device_id=clean_device_id,
+            app_version=clean_version,
+            is_active=True,
+            last_seen_at=now,
+        )
+        db.add(row)
+        await db.commit()
+        await db.refresh(row)
+        return row
+
+    @classmethod
+    async def unregister_device_token(
+        cls,
+        db: AsyncSession,
+        *,
+        user_id: str,
+        token: Optional[str] = None,
+        device_id: Optional[str] = None,
+    ) -> int:
+        filters = [
+            PushDeviceToken.user_id == user_id,
+            PushDeviceToken.is_active == True,
+        ]
+        if token and token.strip():
+            filters.append(PushDeviceToken.token == token.strip())
+        elif device_id and device_id.strip():
+            filters.append(PushDeviceToken.device_id == device_id.strip())
+
+        now = datetime.now(timezone.utc)
+        res = await db.execute(
+            update(PushDeviceToken)
+            .where(*filters)
+            .values(is_active=False, updated_at=now)
+        )
+        await db.commit()
+        return int(res.rowcount or 0)
+
+    @classmethod
+    async def get_user_push_status(
+        cls,
+        db: AsyncSession,
+        *,
+        user_id: str,
+    ) -> Dict[str, Any]:
+        total_q = select(func.count()).select_from(PushDeviceToken).where(
+            PushDeviceToken.user_id == user_id
+        )
+        active_q = select(func.count()).select_from(PushDeviceToken).where(
+            PushDeviceToken.user_id == user_id,
+            PushDeviceToken.is_active == True,
+        )
+        pref_q = select(NotificationPreference.push_enabled).where(
+            NotificationPreference.user_id == user_id
+        )
+        registered_count = int((await db.execute(total_q)).scalar() or 0)
+        active_count = int((await db.execute(active_q)).scalar() or 0)
+        pref_val = (await db.execute(pref_q)).scalar_one_or_none()
+        configured = cls.is_push_configured()
+        return {
+            "push_configured": configured,
+            "registered_devices_count": registered_count,
+            "active_devices_count": active_count,
+            "push_enabled": bool(True if pref_val is None else pref_val),
+            "provider": "fcm_http_v1" if configured else None,
+        }
+
+    @classmethod
+    async def _get_access_token(cls, client: httpx.AsyncClient, creds: Dict[str, str]) -> Optional[str]:
+        now = time.time()
+        if cls._cached_oauth_token and now < (cls._cached_oauth_expiry - 120):
+            return cls._cached_oauth_token
+
+        async with cls._get_lock():
+            now = time.time()
+            if cls._cached_oauth_token and now < (cls._cached_oauth_expiry - 120):
+                return cls._cached_oauth_token
+
+            header = {"alg": "RS256", "typ": "JWT"}
+            claims = {
+                "iss": creds["client_email"],
+                "scope": _FCM_SCOPE,
+                "aud": creds["token_uri"],
+                "iat": int(now),
+                "exp": int(now) + 3600,
+            }
+            signing_input = f"{_b64url(json.dumps(header, separators=(',', ':')).encode())}.{_b64url(json.dumps(claims, separators=(',', ':')).encode())}"
+            private_key = serialization.load_pem_private_key(
+                creds["private_key"].encode("utf-8"), password=None
+            )
+            signature = private_key.sign(
+                signing_input.encode("ascii"),
+                padding.PKCS1v15(),
+                hashes.SHA256(),
+            )
+            jwt_assertion = f"{signing_input}.{_b64url(signature)}"
+
+            res = await client.post(
+                creds["token_uri"],
+                data={
+                    "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                    "assertion": jwt_assertion,
+                },
+            )
+            if res.status_code != 200:
+                logger.warning("[PushService] OAuth token exchange failed (%s)", res.status_code)
+                return None
+
+            token_json = res.json()
+            access_token = token_json.get("access_token")
+            expires_in = int(token_json.get("expires_in") or 3600)
+            if not access_token:
+                return None
+
+            cls._cached_oauth_token = access_token
+            cls._cached_oauth_expiry = now + expires_in
+            return access_token
+
+    @classmethod
+    def _build_fcm_message(
+        cls,
+        *,
+        token: str,
+        platform: str,
+        dispatch: PendingPushDispatch,
+    ) -> Dict[str, Any]:
+        data_payload = {
+            "notification_id": dispatch.notification_id,
+            "notification_type": dispatch.notification_type,
+            "deep_link": dispatch.deep_link or "/notifications",
+        }
+        if dispatch.group_id:
+            data_payload["group_id"] = dispatch.group_id
+        if dispatch.invitation_id:
+            data_payload["invitation_id"] = dispatch.invitation_id
+
+        message: Dict[str, Any] = {
+            "token": token,
+            "notification": {
+                "title": dispatch.title,
+                "body": dispatch.body,
+            },
+            "data": data_payload,
+            "android": {
+                "priority": "HIGH",
+                "notification": {
+                    "channel_id": "evenbill_alerts",
+                    "click_action": "FLUTTER_NOTIFICATION_CLICK",
+                },
+            },
+            "apns": {
+                "payload": {
+                    "aps": {
+                        "sound": "default",
+                    }
+                }
+            },
+        }
+        return {"message": message}
+
+    @classmethod
+    def _extract_permanent_failure(cls, status_code: int, body_text: str) -> Optional[str]:
+        if status_code == 404:
+            return "UNREGISTERED"
+        if status_code not in (400, 403):
+            return None
+        try:
+            parsed = json.loads(body_text or "{}")
+            details = parsed.get("error", {}).get("details", [])
+            for item in details:
+                code = str(item.get("errorCode") or "").upper()
+                if code in _PERMANENT_FCM_ERROR_CODES or (
+                    code == "INVALID_ARGUMENT" and "registration token" in str(parsed).lower()
+                ):
+                    return code
+            status_val = str(parsed.get("error", {}).get("status") or "").upper()
+            if status_val == "NOT_FOUND":
+                return "UNREGISTERED"
+        except Exception:
+            pass
+        return None
+
+    @classmethod
+    async def deliver_batch(cls, dispatches: List[PendingPushDispatch]) -> None:
+        if not dispatches or not cls.is_push_configured():
+            return
+
+        invalidated_tokens: List[Tuple[str, str]] = []
+        sender = cls._test_sender
+
+        if sender is not None:
+            for item in dispatches:
+                for tok, plat in item.tokens:
+                    payload = cls._build_fcm_message(token=tok, platform=plat, dispatch=item)
+                    try:
+                        ok, err_code = await sender(tok, plat, payload)
+                        if not ok and err_code:
+                            invalidated_tokens.append((tok, err_code))
+                    except Exception as exc:
+                        logger.warning("[PushService] Test push delivery failed cleanly: %s", exc)
+        else:
+            creds = cls._load_credentials()
+            if not creds:
+                return
+            url = f"https://fcm.googleapis.com/v1/projects/{creds['project_id']}/messages:send"
+            timeout = float(settings.FCM_REQUEST_TIMEOUT_SECONDS or 5.0)
+            try:
+                async with httpx.AsyncClient(timeout=timeout) as client:
+                    access_token = await cls._get_access_token(client, creds)
+                    if not access_token:
+                        return
+                    headers = {
+                        "Authorization": f"Bearer {access_token}",
+                        "Content-Type": "application/json",
+                    }
+                    for item in dispatches:
+                        for tok, plat in item.tokens:
+                            payload = cls._build_fcm_message(
+                                token=tok, platform=plat, dispatch=item
+                            )
+                            try:
+                                resp = await client.post(url, headers=headers, json=payload)
+                                if resp.status_code >= 400:
+                                    reason = cls._extract_permanent_failure(
+                                        resp.status_code, resp.text
+                                    )
+                                    if reason:
+                                        invalidated_tokens.append((tok, reason))
+                            except Exception as exc:
+                                logger.warning(
+                                    "[PushService] FCM request failed for token %s: %s",
+                                    _mask_token(tok),
+                                    exc,
+                                )
+            except Exception as exc:
+                logger.warning("[PushService] Push dispatch skipped cleanly: %s", exc)
+
+        if invalidated_tokens:
+            session_maker = cls._session_factory or AsyncSessionLocal
+            try:
+                async with session_maker() as db:
+                    now = datetime.now(timezone.utc)
+                    for bad_token, reason in invalidated_tokens:
+                        await db.execute(
+                            update(PushDeviceToken)
+                            .where(PushDeviceToken.token == bad_token)
+                            .values(
+                                is_active=False,
+                                last_failure_reason=reason[:255],
+                                updated_at=now,
+                            )
+                        )
+                    await db.commit()
+            except Exception as exc:
+                logger.warning("[PushService] Failed deactivating stale tokens: %s", exc)
+
+    @classmethod
+    def schedule_delivery(cls, dispatches: List[PendingPushDispatch]) -> None:
+        if not dispatches:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(cls.deliver_batch(dispatches))
+        cls._active_tasks.add(task)
+        task.add_done_callback(cls._active_tasks.discard)
+
+    @classmethod
+    async def wait_for_pending_tasks(cls) -> None:
+        while cls._active_tasks:
+            pending = list(cls._active_tasks)
+            await asyncio.gather(*pending, return_exceptions=True)
+
+
+def serialize_device_token(row: PushDeviceToken) -> Dict[str, Any]:
+    return {
+        "id": row.id,
+        "platform": row.platform,
+        "device_id": row.device_id,
+        "is_active": bool(row.is_active),
+        "token_preview": _mask_token(row.token),
+        "last_seen_at": row.last_seen_at,
+        "push_configured": PushService.is_push_configured(),
+    }

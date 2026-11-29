@@ -3,8 +3,8 @@ EvenBill Notification & Notification Preference Pydantic Schemas
 """
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, ConfigDict
+from typing import Any, Dict, List, Literal, Optional
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class NotificationResponse(BaseModel):
@@ -59,3 +59,35 @@ class NotificationPreferenceUpdate(BaseModel):
     settlement_recorded: Optional[bool] = None
     group_invitations: Optional[bool] = None
     weekly_digest: Optional[bool] = None
+
+
+class PushDeviceRegisterRequest(BaseModel):
+    token: str = Field(..., min_length=16, max_length=512)
+    platform: Literal["android", "ios", "web"]
+    device_id: Optional[str] = Field(default=None, max_length=128)
+    app_version: Optional[str] = Field(default=None, max_length=32)
+
+
+class PushDeviceUnregisterRequest(BaseModel):
+    token: Optional[str] = Field(default=None, min_length=8, max_length=512)
+    device_id: Optional[str] = Field(default=None, max_length=128)
+
+
+class PushDeviceTokenResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    platform: str
+    device_id: Optional[str] = None
+    is_active: bool
+    token_preview: str
+    last_seen_at: datetime
+    push_configured: bool = False
+
+
+class PushStatusResponse(BaseModel):
+    push_configured: bool = False
+    registered_devices_count: int = 0
+    active_devices_count: int = 0
+    push_enabled: bool = True
+    provider: Optional[str] = None

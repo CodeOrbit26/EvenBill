@@ -22,6 +22,7 @@ from app.models.comment import ExpenseComment
 from app.models.activity_event import ActivityEvent
 from app.models.notification import Notification
 from app.models.notification_preference import NotificationPreference
+from app.models.push_device_token import PushDeviceToken
 from app.models.exchange_rate import ExchangeRateSnapshot
 
 __all__ = [
@@ -52,5 +53,6 @@ __all__ = [
     "ActivityEvent",
     "Notification",
     "NotificationPreference",
+    "PushDeviceToken",
     "ExchangeRateSnapshot",
 ]

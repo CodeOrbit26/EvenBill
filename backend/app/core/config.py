@@ -142,6 +142,26 @@ class Settings(BaseSettings):
     VOICE_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=60, validation_alias="VOICE_RATE_LIMIT_WINDOW_SECONDS")
     VOICE_REQUIRE_SHARED_REDIS: bool = Field(default=True, validation_alias="VOICE_REQUIRE_SHARED_REDIS")
 
+    # Push Notifications (FCM HTTP v1 via Firebase Service Account credentials)
+    # Disabled honestly unless valid server credentials are provisioned.
+    PUSH_NOTIFICATIONS_ENABLED: Optional[bool] = Field(
+        default=None,
+        validation_alias="PUSH_NOTIFICATIONS_ENABLED",
+    )
+    FCM_PROJECT_ID: Optional[str] = Field(default=None, validation_alias="FCM_PROJECT_ID")
+    FIREBASE_SERVICE_ACCOUNT_JSON: Optional[str] = Field(
+        default=None,
+        validation_alias="FIREBASE_SERVICE_ACCOUNT_JSON",
+    )
+    FIREBASE_SERVICE_ACCOUNT_PATH: Optional[str] = Field(
+        default=None,
+        validation_alias="FIREBASE_SERVICE_ACCOUNT_PATH",
+    )
+    FCM_REQUEST_TIMEOUT_SECONDS: float = Field(
+        default=5.0,
+        validation_alias="FCM_REQUEST_TIMEOUT_SECONDS",
+    )
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

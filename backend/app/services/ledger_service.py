@@ -8,16 +8,17 @@ import json
 from decimal import Decimal
 from typing import List, Dict, Tuple, Optional, Any, Set
 from datetime import datetime, timezone
-from sqlalchemy import select, and_, or_
-from sqlalchemy.orm import selectinload
+from sqlalchemy import select, and_, or_, func
+from sqlalchemy.orm import selectinload, aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException, status
 
 from app.core.money import MoneyEngine, quantize_currency, ItemizedEntry
 from app.core.simplification import DebtSimplifier, SimplifiedDebt, BilateralDebt
 from app.models.user import User
+from app.models.friendship import Friendship
 from app.models.group import Group, GroupMember
-from app.models.expense import Expense, ExpensePayer, ExpenseSplit
+from app.models.expense import Expense, ExpensePayer, ExpenseSplit, ExpenseParticipant
 from app.models.settlement import Settlement
 from app.models.audit import FinancialAuditLog
 from app.schemas.expense import ExpenseCreate, ExpenseUpdate
@@ -873,6 +874,91 @@ class LedgerService:
         return True
 
     @staticmethod
+    def is_ineligible_settlement_user(user: User) -> bool:
+        """Rejects deactivated, GDPR-anonymized, or synthetic offline placeholder accounts."""
+        email = (user.email or "").strip().lower()
+        return (
+            not bool(user.is_active)
+            or email.endswith("@member.evenbill.local")
+            or email.endswith("@anonymized.evenbill.app")
+        )
+
+    @staticmethod
+    async def has_settlement_relationship(
+        db: AsyncSession,
+        user_id_1: str,
+        user_id_2: str,
+    ) -> bool:
+        """
+        Verifies two users share at least one active non-archived group, accepted
+        friendship, mutual non-deleted expense, or prior non-deleted settlement.
+        """
+        gm1 = aliased(GroupMember)
+        gm2 = aliased(GroupMember)
+        shared_group_stmt = (
+            select(gm1.group_id)
+            .join(gm2, gm1.group_id == gm2.group_id)
+            .join(Group, Group.id == gm1.group_id)
+            .where(
+                gm1.user_id == user_id_1,
+                gm2.user_id == user_id_2,
+                gm1.is_active == True,
+                gm2.is_active == True,
+                Group.is_archived == False,
+            )
+            .limit(1)
+        )
+        if (await db.execute(shared_group_stmt)).scalar_one_or_none():
+            return True
+
+        friendship_stmt = (
+            select(Friendship.id)
+            .where(
+                Friendship.status == "ACCEPTED",
+                or_(
+                    and_(Friendship.user_id == user_id_1, Friendship.friend_id == user_id_2),
+                    and_(Friendship.user_id == user_id_2, Friendship.friend_id == user_id_1),
+                ),
+            )
+            .limit(1)
+        )
+        if (await db.execute(friendship_stmt)).scalar_one_or_none():
+            return True
+
+        def _involved(uid: str):
+            return or_(
+                Expense.created_by == uid,
+                Expense.id.in_(select(ExpensePayer.expense_id).where(ExpensePayer.user_id == uid)),
+                Expense.id.in_(select(ExpenseSplit.expense_id).where(ExpenseSplit.user_id == uid)),
+                Expense.id.in_(select(ExpenseParticipant.expense_id).where(ExpenseParticipant.user_id == uid)),
+            )
+
+        shared_expense_stmt = (
+            select(Expense.id)
+            .where(
+                Expense.is_deleted == False,
+                _involved(user_id_1),
+                _involved(user_id_2),
+            )
+            .limit(1)
+        )
+        if (await db.execute(shared_expense_stmt)).scalar_one_or_none():
+            return True
+
+        prior_settlement_stmt = (
+            select(Settlement.id)
+            .where(
+                Settlement.is_deleted == False,
+                or_(
+                    and_(Settlement.payer_id == user_id_1, Settlement.recipient_id == user_id_2),
+                    and_(Settlement.payer_id == user_id_2, Settlement.recipient_id == user_id_1),
+                ),
+            )
+            .limit(1)
+        )
+        return bool((await db.execute(prior_settlement_stmt)).scalar_one_or_none())
+
+    @staticmethod
     async def record_settlement(
         db: AsyncSession,
         creator: User,
@@ -907,29 +993,46 @@ class LedgerService:
                 detail="Settlement amount must be strictly positive"
             )
 
-        # Verify both users exist
+        # Verify both users exist and are eligible non-synthetic active accounts in one batch
+        users_res = await db.execute(
+            select(User).where(User.id.in_([payer_id, data.recipient_id]))
+        )
+        users_by_id = {u.id: u for u in users_res.scalars().all()}
         for uid in (payer_id, data.recipient_id):
-            u_res = await db.execute(select(User.id).where(User.id == uid))
-            if not u_res.scalar_one_or_none():
+            user_obj = users_by_id.get(uid)
+            if not user_obj:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"User {uid} not found"
                 )
+            if LedgerService.is_ineligible_settlement_user(user_obj):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot record settlement with an inactive, deleted, or synthetic offline user"
+                )
 
-        # Verify active group membership if group_id is specified
+        # Verify active group membership if group_id is specified, or an eligible bilateral relationship otherwise
         if data.group_id:
-            for uid in (payer_id, data.recipient_id):
-                gm_stmt = select(GroupMember).where(
+            mem_res = await db.execute(
+                select(GroupMember.user_id).where(
                     GroupMember.group_id == data.group_id,
-                    GroupMember.user_id == uid,
+                    GroupMember.user_id.in_([payer_id, data.recipient_id]),
                     GroupMember.is_active == True,
                 )
-                res = await db.execute(gm_stmt)
-                if not res.scalar_one_or_none():
+            )
+            active_uids = {row[0] for row in mem_res.fetchall()}
+            for uid in (payer_id, data.recipient_id):
+                if uid not in active_uids:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail=f"User {uid} is not an active member of group {data.group_id}"
                     )
+        else:
+            if not await LedgerService.has_settlement_relationship(db, payer_id, data.recipient_id):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Settlement partners must share an active group, friendship, or mutual expense"
+                )
 
         settlement = Settlement(
             idempotency_key=data.idempotency_key,

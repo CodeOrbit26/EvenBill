@@ -4,8 +4,8 @@ EvenBill In-App Notification & Notification Preference REST Endpoints
 
 from datetime import datetime, timezone
 import json
-from typing import Any, Dict, List
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from typing import Any, Dict, List, Optional
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,8 +20,13 @@ from app.schemas.notification import (
     NotificationPreferenceUpdate,
     NotificationResponse,
     NotificationUnreadCountResponse,
+    PushDeviceRegisterRequest,
+    PushDeviceTokenResponse,
+    PushDeviceUnregisterRequest,
+    PushStatusResponse,
 )
 from app.services.notification_service import NotificationService
+from app.services.push_service import PushService, serialize_device_token
 
 router = APIRouter(prefix="/notifications", tags=["Notifications"])
 
@@ -215,3 +220,50 @@ async def update_notification_preferences(
             updated_at=prefs.updated_at,
         )
     )
+
+
+@router.get("/push-status", response_model=APIResponse[PushStatusResponse])
+async def get_push_status(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    status_data = await PushService.get_user_push_status(db, user_id=current_user.id)
+    return APIResponse(data=PushStatusResponse(**status_data))
+
+
+@router.post("/devices", response_model=APIResponse[PushDeviceTokenResponse])
+async def register_push_device(
+    data: PushDeviceRegisterRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Registers or refreshes an FCM/APNs push device token for the authenticated user."""
+    row = await PushService.register_device_token(
+        db,
+        user_id=current_user.id,
+        token=data.token,
+        platform=data.platform,
+        device_id=data.device_id,
+        app_version=data.app_version,
+    )
+    return APIResponse(data=PushDeviceTokenResponse(**serialize_device_token(row)))
+
+
+@router.delete("/devices", response_model=APIResponse[dict])
+async def unregister_push_device(
+    token: Optional[str] = Query(None),
+    device_id: Optional[str] = Query(None),
+    data: Optional[PushDeviceUnregisterRequest] = Body(default=None),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Deactivates registered push token(s) on sign-out or revocation."""
+    target_token = token or (data.token if data else None)
+    target_device_id = device_id or (data.device_id if data else None)
+    removed = await PushService.unregister_device_token(
+        db,
+        user_id=current_user.id,
+        token=target_token,
+        device_id=target_device_id,
+    )
+    return APIResponse(data={"deactivated": removed})

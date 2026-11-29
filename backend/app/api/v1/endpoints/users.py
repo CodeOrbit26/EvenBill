@@ -3,8 +3,9 @@ EvenBill User Profile & Privacy Endpoints
 Handles profile retrieval, updates, GDPR/CCPA data export, and right-to-be-forgotten deletion.
 """
 
+import json
 from typing import Dict, Any
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
@@ -54,6 +55,38 @@ async def export_my_data(
     """
     export_bundle = await PrivacyService.export_user_data(db, current_user)
     return APIResponse(data=export_bundle)
+
+
+@router.get(
+    "/me/export/download",
+    dependencies=[Depends(rate_limit(max_requests=10, window_seconds=3600, scope="user_export_download"))],
+)
+async def download_my_data_export(
+    format: str = Query("json", pattern="^(json|csv)$"),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Downloads the user's GDPR/CCPA data export as a file attachment in JSON or CSV format.
+    """
+    export_bundle = await PrivacyService.export_user_data(db, current_user)
+    if format == "csv":
+        csv_body = PrivacyService.export_to_csv(export_bundle)
+        return Response(
+            content=csv_body.encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": 'attachment; filename="evenbill-data-export.csv"',
+            },
+        )
+    json_body = json.dumps(export_bundle, indent=2, default=str)
+    return Response(
+        content=json_body.encode("utf-8"),
+        media_type="application/json; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="evenbill-data-export.json"',
+        },
+    )
 
 
 @router.delete(

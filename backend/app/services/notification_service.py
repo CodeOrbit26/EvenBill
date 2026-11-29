@@ -7,15 +7,39 @@ import json
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import Session, selectinload
 
 from app.models.group import Group, GroupInvitation, GroupMember
 from app.models.notification import Notification
 from app.models.notification_preference import NotificationPreference
+from app.models.push_device_token import PushDeviceToken
 from app.models.user import User
+from app.services.push_service import PendingPushDispatch, PushService
+
+_LISTENERS_REGISTERED = False
+
+
+def _ensure_session_push_listeners() -> None:
+    global _LISTENERS_REGISTERED
+    if _LISTENERS_REGISTERED:
+        return
+    _LISTENERS_REGISTERED = True
+
+    @event.listens_for(Session, "after_commit")
+    def _after_commit_push(session: Session) -> None:
+        queued = session.info.pop("_pending_push_notifications", None)
+        if queued:
+            PushService.schedule_delivery(list(queued))
+
+    @event.listens_for(Session, "after_rollback")
+    def _after_rollback_push(session: Session) -> None:
+        session.info.pop("_pending_push_notifications", None)
+
+
+_ensure_session_push_listeners()
 
 
 class NotificationType:
@@ -35,8 +59,8 @@ class NotificationService:
 
     @staticmethod
     def is_push_configured() -> bool:
-        """Push provider (FCM/APNs/OneSignal) is not configured in this deployment."""
-        return False
+        """True only when valid FCM credentials are provisioned and enabled."""
+        return PushService.is_push_configured()
 
     @staticmethod
     async def get_or_create_preferences(
@@ -67,17 +91,21 @@ class NotificationService:
         return prefs
 
     @staticmethod
-    async def _is_category_enabled(
+    async def _get_recipient_delivery_flags(
         db: AsyncSession,
         recipient_user_id: str,
         notification_type: str,
-    ) -> bool:
+    ) -> tuple[bool, bool]:
+        """Returns (category_enabled, push_enabled) for a recipient in one query."""
         res = await db.execute(
-            select(NotificationPreference).where(NotificationPreference.user_id == recipient_user_id)
+            select(NotificationPreference).where(
+                NotificationPreference.user_id == recipient_user_id
+            )
         )
         prefs = res.scalar_one_or_none()
         if not prefs:
-            return True
+            return True, True
+        push_enabled = bool(prefs.push_enabled)
         if notification_type in (
             NotificationType.GROUP_MEMBER_ADDED,
             NotificationType.GROUP_INVITATION_SENT,
@@ -85,16 +113,27 @@ class NotificationService:
             NotificationType.GROUP_MEMBERSHIP_CHANGED,
             NotificationType.GROUP_UPDATED,
         ):
-            return bool(prefs.group_invitations)
+            return bool(prefs.group_invitations), push_enabled
         if notification_type in (
             NotificationType.EXPENSE_ADDED,
             NotificationType.EXPENSE_UPDATED,
             NotificationType.EXPENSE_DELETED,
         ):
-            return bool(prefs.expense_added)
+            return bool(prefs.expense_added), push_enabled
         if notification_type == NotificationType.SETTLEMENT_RECORDED:
-            return bool(prefs.settlement_recorded)
-        return True
+            return bool(prefs.settlement_recorded), push_enabled
+        return True, push_enabled
+
+    @staticmethod
+    async def _is_category_enabled(
+        db: AsyncSession,
+        recipient_user_id: str,
+        notification_type: str,
+    ) -> bool:
+        enabled, _ = await NotificationService._get_recipient_delivery_flags(
+            db, recipient_user_id, notification_type
+        )
+        return enabled
 
     @classmethod
     async def create_notification(
@@ -115,7 +154,10 @@ class NotificationService:
         if not recipient_user_id:
             return None
 
-        if not await cls._is_category_enabled(db, recipient_user_id, notification_type):
+        category_enabled, push_enabled = await cls._get_recipient_delivery_flags(
+            db, recipient_user_id, notification_type
+        )
+        if not category_enabled:
             return None
 
         if dedupe_key:
@@ -147,7 +189,6 @@ class NotificationService:
             async with db.begin_nested():
                 db.add(notif)
                 await db.flush()
-            return notif
         except IntegrityError:
             if dedupe_key:
                 existing = await db.execute(
@@ -158,6 +199,34 @@ class NotificationService:
                 )
                 return existing.scalar_one_or_none()
             return None
+
+        if push_enabled and PushService.is_push_configured():
+            try:
+                tok_res = await db.execute(
+                    select(PushDeviceToken.token, PushDeviceToken.platform).where(
+                        PushDeviceToken.user_id == recipient_user_id,
+                        PushDeviceToken.is_active == True,
+                    )
+                )
+                device_tokens = tuple((t, p) for t, p in tok_res.fetchall())
+                if device_tokens:
+                    db.info.setdefault("_pending_push_notifications", []).append(
+                        PendingPushDispatch(
+                            notification_id=notif.id,
+                            recipient_user_id=recipient_user_id,
+                            notification_type=notif.notification_type,
+                            title=notif.title,
+                            body=notif.body,
+                            deep_link=notif.deep_link,
+                            group_id=notif.group_id,
+                            invitation_id=notif.invitation_id,
+                            tokens=device_tokens,
+                        )
+                    )
+            except Exception:
+                # Push lookup errors never roll back or break in-app notifications.
+                pass
+        return notif
 
     @classmethod
     async def notify_member_added(
