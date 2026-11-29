@@ -24,6 +24,7 @@ import 'package:evenbill/core/models/fx_model.dart';
 import 'package:evenbill/core/models/bank_model.dart';
 import 'package:evenbill/core/models/notification_model.dart';
 import 'package:evenbill/core/repositories/notification_repository.dart';
+import 'package:evenbill/core/services/data_export_service.dart';
 import 'package:evenbill/core/di/injection.dart';
 
 class MockAuthRepository extends AuthRepository {
@@ -41,6 +42,8 @@ class MockAuthRepository extends AuthRepository {
   bool failPasswordReset = false;
   String? lastOAuthNonce;
   String? lastOAuthIdToken;
+  Exception? exportError;
+  Map<String, dynamic>? customExportData;
 
   MockAuthRepository({TokenStorage? tokenStorage})
     : super(
@@ -179,12 +182,30 @@ class MockAuthRepository extends AuthRepository {
   Future<bool> isAuthenticated() async => authenticated;
 
   @override
-  Future<Map<String, dynamic>> exportUserData() async => {
-    'profile': currentUser.toJson(),
-    'groups': [],
-    'expenses': [],
-    'settlements': [],
-  };
+  Future<Map<String, dynamic>> exportUserData() async {
+    if (exportError != null) {
+      throw exportError!;
+    }
+    if (customExportData != null) {
+      return customExportData!;
+    }
+    return {
+      'profile': currentUser.toJson(),
+      'groups': [],
+      'expenses': [],
+      'settlements': [],
+      'receipts': [],
+    };
+  }
+
+  @override
+  Future<String> downloadUserExport({String format = 'json'}) async {
+    final data = await exportUserData();
+    if (format == 'csv') {
+      return DataExportService.buildCsvFromExport(data);
+    }
+    return DataExportService.formatPrettyJson(data);
+  }
 }
 
 class MockGroupRepository extends GroupRepository {
@@ -739,8 +760,57 @@ class MockExpenseRepository extends ExpenseRepository {
 
 class MockSettlementRepository extends SettlementRepository {
   final List<SettlementModel> settlements = [];
+  List<FriendModel>? customPartners;
+  Exception? partnersError;
+  int partnersFetchCount = 0;
 
   MockSettlementRepository() : super(apiClient: ApiClient());
+
+  @override
+  Future<List<FriendModel>> listEligiblePartners({String? groupId}) async {
+    partnersFetchCount++;
+    if (partnersError != null) {
+      throw partnersError!;
+    }
+    final currentUserId = Injection.dataCache.cachedProfile?.id ?? 'user_1';
+    final List<FriendModel> source;
+    if (customPartners != null) {
+      source = customPartners!;
+    } else if (groupId != null && groupId.trim().isNotEmpty) {
+      final detail = await Injection.groupRepository.getGroupDetails(groupId);
+      source = detail.members
+          .where((m) => m.userId != currentUserId)
+          .map(
+            (m) => FriendModel(
+              id: m.userId,
+              name: m.fullName,
+              email: m.email,
+              avatarUrl: m.avatarUrl,
+              netBalance: 0.0,
+              currency: detail.group.currency,
+            ),
+          )
+          .toList();
+    } else {
+      source = await Injection.friendRepository.listFriends();
+    }
+    final seen = <String>{};
+    final filtered = <FriendModel>[];
+    for (final p in source) {
+      final lowerEmail = p.email.trim().toLowerCase();
+      if (p.id.trim().isEmpty ||
+          p.id == currentUserId ||
+          seen.contains(p.id) ||
+          lowerEmail.endsWith('@member.evenbill.local') ||
+          lowerEmail.endsWith('@anonymized.evenbill.app')) {
+        continue;
+      }
+      seen.add(p.id);
+      filtered.add(p);
+    }
+    Injection.dataCache.setSettlementPartners(filtered, groupId: groupId);
+    return filtered;
+  }
 
   @override
   Future<SettlementModel> recordSettlement({
@@ -1280,6 +1350,7 @@ class MockProRepository extends ProRepository {
 
 class MockNotificationRepository extends NotificationRepository {
   final List<AppNotificationModel> notifications = <AppNotificationModel>[];
+  final List<Map<String, dynamic>> registeredDevices = <Map<String, dynamic>>[];
   NotificationPreferenceModel prefs = const NotificationPreferenceModel(
     userId: 'user_1',
     emailEnabled: true,
@@ -1366,5 +1437,52 @@ class MockNotificationRepository extends NotificationRepository {
       weeklyDigest: weeklyDigest,
     );
     return prefs;
+  }
+
+  @override
+  Future<Map<String, dynamic>> registerPushDevice({
+    required String token,
+    required String platform,
+    String? deviceId,
+    String? appVersion,
+  }) async {
+    final entry = {
+      'id': 'dev_${registeredDevices.length + 1}',
+      'token': token,
+      'platform': platform,
+      'device_id': deviceId,
+      'app_version': appVersion,
+      'is_active': true,
+      'push_configured': prefs.pushConfigured,
+    };
+    registeredDevices.removeWhere((d) => d['token'] == token);
+    registeredDevices.add(entry);
+    return entry;
+  }
+
+  @override
+  Future<int> unregisterPushDevice({String? token, String? deviceId}) async {
+    int count = 0;
+    for (final d in registeredDevices) {
+      if ((token == null || d['token'] == token) &&
+          (deviceId == null || d['device_id'] == deviceId) &&
+          d['is_active'] == true) {
+        d['is_active'] = false;
+        count++;
+      }
+    }
+    return count;
+  }
+
+  @override
+  Future<Map<String, dynamic>> getPushStatus() async {
+    final activeCount = registeredDevices.where((d) => d['is_active'] == true).length;
+    return {
+      'push_configured': prefs.pushConfigured,
+      'registered_devices_count': registeredDevices.length,
+      'active_devices_count': activeCount,
+      'push_enabled': prefs.pushEnabled,
+      'provider': prefs.pushConfigured ? 'fcm_http_v1' : null,
+    };
   }
 }

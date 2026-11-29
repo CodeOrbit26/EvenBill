@@ -1,7 +1,10 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../../core/di/injection.dart';
 import '../../core/services/app_data_cache.dart';
+import '../../core/services/push_notification_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/widgets/logo/evenbill_logo.dart';
@@ -83,12 +86,18 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     _unreadNotifications = Injection.dataCache.unreadNotificationsCount;
     Injection.currencyPreference.notifier.addListener(_onCurrencyPrefChanged);
     Injection.dataCache.groupStatusNotifier.addListener(_onGroupStatusChanged);
-    Injection.dataCache.unreadNotificationsNotifier.addListener(_onUnreadChanged);
+    Injection.dataCache.unreadNotificationsNotifier.addListener(
+      _onUnreadChanged,
+    );
     Injection.dataCache.notificationsVersion.addListener(_refreshUnreadCount);
+    PushNotificationService.setOnNotificationTap(_handlePushNotificationTap);
     _loadUserCurrency();
-    // Defer low-priority unread count fetch so critical Overview balances request lands first
+    // Defer low-priority unread count and push client init so critical Overview balances request lands first
     _unreadInitTimer = Timer(const Duration(milliseconds: 350), () {
-      if (mounted) _refreshUnreadCount();
+      if (mounted) {
+        _refreshUnreadCount();
+        unawaited(_syncPushRegistrationInBackground());
+      }
     });
   }
 
@@ -96,10 +105,19 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
   void dispose() {
     _unreadInitTimer?.cancel();
     _unreadInitTimer = null;
-    Injection.currencyPreference.notifier.removeListener(_onCurrencyPrefChanged);
-    Injection.dataCache.groupStatusNotifier.removeListener(_onGroupStatusChanged);
-    Injection.dataCache.unreadNotificationsNotifier.removeListener(_onUnreadChanged);
-    Injection.dataCache.notificationsVersion.removeListener(_refreshUnreadCount);
+    PushNotificationService.setOnNotificationTap(null);
+    Injection.currencyPreference.notifier.removeListener(
+      _onCurrencyPrefChanged,
+    );
+    Injection.dataCache.groupStatusNotifier.removeListener(
+      _onGroupStatusChanged,
+    );
+    Injection.dataCache.unreadNotificationsNotifier.removeListener(
+      _onUnreadChanged,
+    );
+    Injection.dataCache.notificationsVersion.removeListener(
+      _refreshUnreadCount,
+    );
     _ownedVoiceController?.dispose();
     _ownedVoiceController = null;
     super.dispose();
@@ -178,12 +196,65 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     try {
       final count = await Injection.dataCache.deduplicate(
         'notifications:unread_count',
-        () => Injection.notificationRepository
-            .getUnreadCount()
-            .timeout(const Duration(seconds: 12)),
+        () => Injection.notificationRepository.getUnreadCount().timeout(
+          const Duration(seconds: 12),
+        ),
       );
       Injection.dataCache.setUnreadNotificationsCount(count);
     } catch (_) {}
+  }
+
+  Future<void> _syncPushRegistrationInBackground() async {
+    try {
+      final prefs = Injection.dataCache.cachedNotificationPreferences;
+      final backendConfigured = prefs?.pushConfigured ?? false;
+      final pushEnabled = prefs?.pushEnabled ?? true;
+      await PushNotificationService.evaluateAndSync(
+        backendPushConfigured: backendConfigured,
+        pushEnabled: pushEnabled,
+        requestPermissionIfNeeded: false,
+      );
+    } catch (_) {}
+  }
+
+  void _handlePushNotificationTap(String? deepLink, Map<String, dynamic> data) {
+    if (!mounted) return;
+    final groupId = data['group_id']?.toString();
+    final expenseId = data['expense_id']?.toString();
+    final link = (deepLink ?? '').trim();
+
+    if (expenseId != null && expenseId.isNotEmpty) {
+      unawaited(_openExpenseFromDeepLink(expenseId, groupId));
+      return;
+    }
+    if (link.startsWith('/expenses/')) {
+      final parsedId = link.substring('/expenses/'.length).trim();
+      if (parsedId.isNotEmpty) {
+        unawaited(_openExpenseFromDeepLink(parsedId, groupId));
+        return;
+      }
+    }
+    if (groupId != null && groupId.isNotEmpty) {
+      unawaited(_openGroupFromDeepLink(groupId));
+      return;
+    }
+    if (link.startsWith('/groups/')) {
+      final parsedId = link.substring('/groups/'.length).trim();
+      if (parsedId.isNotEmpty) {
+        unawaited(_openGroupFromDeepLink(parsedId));
+        return;
+      }
+    }
+    if (link == '/overview') {
+      setState(() {
+        _isOpenNotifications = false;
+        _selectedGroup = null;
+        _selectedExpense = null;
+        _currentIndex = 0;
+      });
+      return;
+    }
+    setState(() => _isOpenNotifications = true);
   }
 
   Future<void> _openGroupFromDeepLink(String groupId) async {
@@ -213,7 +284,10 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     }
   }
 
-  Future<void> _openExpenseFromDeepLink(String expenseId, String? groupId) async {
+  Future<void> _openExpenseFromDeepLink(
+    String expenseId,
+    String? groupId,
+  ) async {
     try {
       final expense = await Injection.expenseRepository
           .getExpense(expenseId)
@@ -249,7 +323,8 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
 
   Future<void> _loadUserCurrency() async {
     try {
-      final user = Injection.dataCache.cachedProfile ??
+      final user =
+          Injection.dataCache.cachedProfile ??
           await Injection.authRepository.getCachedUser();
       Injection.dataCache.bindOwner(user?.id);
       final resolved = await Injection.currencyPreference.load(user: user);
@@ -330,7 +405,9 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     }
 
     if (_isOpenPaywall) {
-      return ProPaywallScreen(onBack: () => setState(() => _isOpenPaywall = false));
+      return ProPaywallScreen(
+        onBack: () => setState(() => _isOpenPaywall = false),
+      );
     }
 
     if (_isOpenInsights) {
@@ -341,7 +418,9 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     }
 
     if (_isOpenSearch) {
-      return SearchExpensesSheet(onBack: () => setState(() => _isOpenSearch = false));
+      return SearchExpensesSheet(
+        onBack: () => setState(() => _isOpenSearch = false),
+      );
     }
 
     if (_isScanningAndPaying) {
@@ -361,9 +440,12 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
       return AddEditExpenseScreen(
         initialExpense: _selectedExpense,
         initialVoiceDraft: _pendingVoiceDraft,
-        preselectedGroupId: _selectedGroup?.id ?? _pendingVoiceDraft?.group?.groupId,
+        preselectedGroupId:
+            _selectedGroup?.id ?? _pendingVoiceDraft?.group?.groupId,
         preselectedCurrency:
-            _selectedExpense?.currency ?? _pendingVoiceDraft?.currency ?? _activeCurrency,
+            _selectedExpense?.currency ??
+            _pendingVoiceDraft?.currency ??
+            _activeCurrency,
         onSaved: () {
           Injection.dataCache.invalidateAfterMutation();
           setState(() {
@@ -425,15 +507,16 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
         group: _selectedGroup!,
         onAddExpense: () => _requestAddExpense(forGroup: _selectedGroup),
         onExpenseTap: (exp) => setState(() => _selectedExpense = exp),
-        onSettleDebt: (debtorId, debtorName, creditorId, creditorName, amount, currency) {
-          _openSettlement(
-            recipientId: creditorId,
-            recipientName: creditorName,
-            amount: amount,
-            currency: currency,
-            groupId: _selectedGroup!.id,
-          );
-        },
+        onSettleDebt:
+            (debtorId, debtorName, creditorId, creditorName, amount, currency) {
+              _openSettlement(
+                recipientId: creditorId,
+                recipientName: creditorName,
+                amount: amount,
+                currency: currency,
+                groupId: _selectedGroup!.id,
+              );
+            },
         onBack: () {
           Injection.dataCache.invalidateAfterMutation();
           setState(() {
@@ -464,7 +547,8 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
 
     final showVoiceFab =
         _currentIndex != 2 && (!_isVoiceOverlayOpen || _isHoldingVoiceFab);
-    final showAddExpenseFab = _currentIndex != 2 &&
+    final showAddExpenseFab =
+        _currentIndex != 2 &&
         _groupLoadStatus == GroupLoadStatus.loadedHasGroups &&
         _hasValidActiveGroup;
 
@@ -482,7 +566,9 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
                   icon: Badge(
                     isLabelVisible: _unreadNotifications > 0,
                     label: Text(
-                      _unreadNotifications > 99 ? '99+' : '$_unreadNotifications',
+                      _unreadNotifications > 99
+                          ? '99+'
+                          : '$_unreadNotifications',
                       style: const TextStyle(fontSize: 10),
                     ),
                     child: const Icon(Icons.notifications_outlined),
@@ -507,13 +593,13 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
                         final ctrl =
                             widget.voiceController ?? _ownedVoiceController;
                         if (ctrl != null) {
-                          unawaited(ctrl.disconnect(clearTranscriptBuffers: true));
+                          unawaited(
+                            ctrl.disconnect(clearTranscriptBuffers: true),
+                          );
                         }
                         setState(() => _isVoiceOverlayOpen = false);
                       },
-                child: Container(
-                  color: Colors.black.withValues(alpha: 0.22),
-                ),
+                child: Container(color: Colors.black.withValues(alpha: 0.22)),
               ),
             ),
             Positioned(
@@ -579,10 +665,12 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
                         FloatingActionButton.extended(
                           key: const Key('add_expense_fab'),
                           heroTag: 'add_expense_fab',
-                          backgroundColor:
-                              isDark ? AppColors.mintAccent : AppColors.forestGreen,
-                          foregroundColor:
-                              isDark ? AppColors.darkBackground : Colors.white,
+                          backgroundColor: isDark
+                              ? AppColors.mintAccent
+                              : AppColors.forestGreen,
+                          foregroundColor: isDark
+                              ? AppColors.darkBackground
+                              : Colors.white,
                           icon: const Icon(Icons.add_rounded, size: 22),
                           label: const Text(
                             'Add Expense',

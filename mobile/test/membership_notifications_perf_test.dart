@@ -243,7 +243,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Group & Invite Alerts'), findsOneWidget);
-    expect(find.text('Not Configured'), findsOneWidget);
+    expect(find.text('Not configured'), findsOneWidget);
     final groupSwitch = find.widgetWithText(SwitchListTile, 'Group & Invite Alerts');
     await tester.scrollUntilVisible(groupSwitch, 200, scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();

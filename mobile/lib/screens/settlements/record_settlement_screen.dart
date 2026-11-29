@@ -13,6 +13,8 @@ import '../../core/widgets/inputs/app_text_field.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/di/injection.dart';
 import '../../core/models/friend_model.dart';
+import '../../core/models/user_model.dart';
+import '../../core/utils/identity_utils.dart';
 
 class RecordSettlementScreen extends StatefulWidget {
   final FriendModel? preselectedFriend;
@@ -52,14 +54,41 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
   String _paymentMethod = 'UPI'; // UPI, CASH, BANK_TRANSFER
   bool _isYouPaying = true;
   bool _isLoadingPartners = true;
+  bool _isRefreshingPartners = false;
   bool _isSubmitting = false;
+  String? _partnersError;
 
   List<FriendModel> _partners = [];
   final List<String> _methods = ['UPI', 'CASH', 'BANK_TRANSFER'];
 
+  static List<FriendModel> _filterEligiblePartners(
+    List<FriendModel> source, {
+    String? currentUserId,
+  }) {
+    final seenIds = <String>{};
+    final result = <FriendModel>[];
+    for (final p in source) {
+      final cleanId = p.id.trim();
+      final lowerEmail = p.email.trim().toLowerCase();
+      if (cleanId.isEmpty ||
+          cleanId == currentUserId ||
+          isPlaceholderUserId(cleanId) ||
+          seenIds.contains(cleanId) ||
+          lowerEmail.endsWith('@member.evenbill.local') ||
+          lowerEmail.endsWith('@anonymized.evenbill.app')) {
+        continue;
+      }
+      seenIds.add(cleanId);
+      result.add(p);
+    }
+    return result;
+  }
+
   @override
   void initState() {
     super.initState();
+    _currentUserId = Injection.dataCache.cachedProfile?.id;
+
     if (widget.preselectedFriend != null) {
       _recipientId = widget.preselectedFriend!.id;
       _recipientName = widget.preselectedFriend!.name;
@@ -87,91 +116,113 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
       _amountController.text = decimals == 0 ? '500' : '500.00';
     }
 
+    // Hydrate cached eligible partners synchronously so first paint is immediate.
+    final cachedScopePartners = Injection.dataCache.cachedSettlementPartners(
+      groupId: widget.preselectedGroupId,
+    );
+    final cachedFallback = widget.preselectedGroupId == null
+        ? Injection.dataCache.cachedFriends
+        : null;
+    final cachedSource = cachedScopePartners ?? cachedFallback;
+    if (cachedSource != null) {
+      _partners = _filterEligiblePartners(
+        cachedSource,
+        currentUserId: _currentUserId,
+      );
+      _isLoadingPartners = false;
+      if (_recipientId == null && _partners.isNotEmpty) {
+        _recipientId = _partners.first.id;
+        _recipientName = _partners.first.name;
+      }
+    }
+
     _loadPartners();
   }
 
-  Future<void> _loadPartners() async {
-    const timeout = Duration(seconds: 22);
+  Future<UserModel?> _resolveUserOnce() async {
+    final inMemory = Injection.dataCache.cachedProfile;
+    if (inMemory != null && inMemory.id.trim().isNotEmpty) {
+      return inMemory;
+    }
+    final cached = await Injection.tokenStorage.getCachedUser();
+    if (cached != null && cached.id.trim().isNotEmpty) {
+      return cached;
+    }
     try {
-      var cachedUser = await Injection.tokenStorage.getCachedUser();
-      if (cachedUser == null) {
-        try {
-          cachedUser = await Injection.authRepository.getMe().timeout(timeout);
-        } catch (_) {}
-      }
-      final preferredCurrency = await Injection.currencyPreference.load(user: cachedUser);
-      if (mounted &&
-          widget.preselectedFriend == null &&
-          (widget.preselectedCurrency == null || widget.preselectedCurrency!.isEmpty)) {
-        setState(() => _currency = preferredCurrency);
-      }
-      final currentUserId = cachedUser?.id;
-      final byUserId = <String, FriendModel>{};
-
-      if (widget.preselectedGroupId != null) {
-        try {
-          final detail = await Injection.groupRepository.getGroupDetails(widget.preselectedGroupId!);
-          for (final m in detail.members) {
-            if (m.userId != currentUserId) {
-              byUserId[m.userId] = FriendModel(
-                id: m.userId,
-                name: m.fullName,
-                email: m.email,
-                avatarUrl: m.avatarUrl,
-                netBalance: 0.0,
-                currency: detail.group.currency,
-              );
-            }
-          }
-        } catch (_) {}
-      } else {
-        try {
-          final friends = await Injection.friendRepository.listFriends();
-          for (final f in friends) {
-            if (f.id != currentUserId) {
-              byUserId[f.id] = f;
-            }
-          }
-        } catch (_) {}
-
-        try {
-          final groups = await Injection.groupRepository.listGroups();
-          for (final g in groups) {
-            try {
-              final detail = await Injection.groupRepository.getGroupDetails(g.id);
-              for (final m in detail.members) {
-                if (m.userId != currentUserId && !byUserId.containsKey(m.userId)) {
-                  byUserId[m.userId] = FriendModel(
-                    id: m.userId,
-                    name: m.fullName,
-                    email: m.email,
-                    avatarUrl: m.avatarUrl,
-                    netBalance: 0.0,
-                    currency: g.currency,
-                  );
-                }
-              }
-            } catch (_) {}
-          }
-        } catch (_) {}
-      }
-
-      final partners = byUserId.values.toList();
-      if (mounted) {
-        setState(() {
-          _currentUserId = currentUserId;
-          _partners = partners;
-          _isLoadingPartners = false;
-          if (_recipientId == null && partners.isNotEmpty) {
-            _recipientId = partners.first.id;
-            _recipientName = partners.first.name;
-          }
-        });
-      }
+      return await Injection.authRepository
+          .getMe()
+          .timeout(const Duration(seconds: 12));
     } catch (_) {
-      if (mounted) {
-        setState(() => _isLoadingPartners = false);
-      }
+      return null;
+    }
+  }
+
+  Future<void> _loadPartners({bool forceRefresh = false}) async {
+    final hasDisplayedPartners = _partners.isNotEmpty;
+    if (mounted) {
+      setState(() {
+        _partnersError = null;
+        if (hasDisplayedPartners) {
+          _isRefreshingPartners = true;
+          _isLoadingPartners = false;
+        } else {
+          _isLoadingPartners = true;
+          _isRefreshingPartners = false;
+        }
+      });
+    }
+
+    try {
+      final results = await Future.wait<dynamic>([
+        _resolveUserOnce(),
+        Injection.settlementRepository
+            .listEligiblePartners(groupId: widget.preselectedGroupId)
+            .timeout(const Duration(seconds: 18)),
+      ]);
+      final resolvedUser = results[0] as UserModel?;
+      final fetchedPartners = results[1] as List<FriendModel>;
+      final currentUserId = resolvedUser?.id ?? _currentUserId;
+
+      final preferredCurrency = await Injection.currencyPreference.load(
+        user: resolvedUser,
+      );
+      final eligible = _filterEligiblePartners(
+        fetchedPartners,
+        currentUserId: currentUserId,
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _currentUserId = currentUserId;
+        if (widget.preselectedFriend == null &&
+            (widget.preselectedCurrency == null ||
+                widget.preselectedCurrency!.isEmpty)) {
+          _currency = preferredCurrency;
+        }
+        _partners = eligible;
+        _partnersError = null;
+        _isLoadingPartners = false;
+        _isRefreshingPartners = false;
+        if (_recipientId == null && eligible.isNotEmpty) {
+          _recipientId = eligible.first.id;
+          _recipientName = eligible.first.name;
+        } else if (_recipientId != null &&
+            widget.preselectedRecipientId == null &&
+            widget.preselectedFriend == null &&
+            eligible.isNotEmpty &&
+            !eligible.any((f) => f.id == _recipientId)) {
+          _recipientId = eligible.first.id;
+          _recipientName = eligible.first.name;
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoadingPartners = false;
+        _isRefreshingPartners = false;
+        _partnersError =
+            'Unable to load settlement members right now. Check your connection and try again.';
+      });
     }
   }
 
@@ -436,7 +487,19 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
               const SizedBox(height: AppSpacing.md),
 
               // Settlement Partner Selector
-              Text('Settlement Partner', style: AppTypography.labelLarge(isDark).copyWith(fontSize: 13)),
+              Row(
+                children: [
+                  Text('Settlement Partner', style: AppTypography.labelLarge(isDark).copyWith(fontSize: 13)),
+                  if (_isRefreshingPartners && _partners.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    const SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ],
+                ],
+              ),
               const SizedBox(height: AppSpacing.xxs),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -448,11 +511,18 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
                 child: DropdownButtonHideUnderline(
                   child: DropdownButton<String?>(
                     isExpanded: true,
-                    value: _recipientId,
+                    value: (_recipientId != null &&
+                            (_partners.any((f) => f.id == _recipientId) ||
+                                widget.preselectedRecipientId != null ||
+                                widget.preselectedFriend != null))
+                        ? _recipientId
+                        : null,
                     hint: Text(
                       _isLoadingPartners
                           ? 'Loading members...'
-                          : (_partners.isEmpty ? 'No members available yet' : _recipientName),
+                          : (_partnersError != null && _partners.isEmpty
+                              ? 'Could not load members'
+                              : (_partners.isEmpty ? 'No members available yet' : _recipientName)),
                     ),
                     items: [
                       if (_recipientId != null && !_partners.any((f) => f.id == _recipientId))
@@ -480,7 +550,57 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
                   ),
                 ),
               ),
-              if (!_isLoadingPartners && _partners.isEmpty && _recipientId == null) ...[
+              if (_partnersError != null && _partners.isEmpty && _recipientId == null) ...[
+                const SizedBox(height: AppSpacing.xs),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.negativeRed.withOpacity(0.08),
+                    borderRadius: AppRadius.roundedMd,
+                    border: Border.all(color: AppColors.negativeRed.withOpacity(0.3)),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.error_outline_rounded, size: 18, color: AppColors.negativeRed),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _partnersError!,
+                          style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 12),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => _loadPartners(forceRefresh: true),
+                        icon: const Icon(Icons.refresh_rounded, size: 16),
+                        label: const Text('Retry'),
+                      ),
+                    ],
+                  ),
+                ),
+              ] else if (_partnersError != null && _partners.isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.xxs),
+                Row(
+                  children: [
+                    Icon(Icons.cloud_off_rounded, size: 14, color: AppColors.warningAmber),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Showing saved members. Refresh failed.',
+                        style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 11.5),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => _loadPartners(forceRefresh: true),
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(0, 28),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ] else if (!_isLoadingPartners && _partners.isEmpty && _recipientId == null) ...[
                 const SizedBox(height: AppSpacing.xs),
                 Container(
                   padding: const EdgeInsets.all(12),

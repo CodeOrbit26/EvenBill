@@ -303,6 +303,26 @@ class ApiClient {
     }
   }
 
+  Future<String> getRawText(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    String accept = 'text/plain, application/json',
+  }) async {
+    try {
+      final res = await dio.get<String>(
+        path,
+        queryParameters: queryParameters,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: {'Accept': accept},
+        ),
+      );
+      return res.data ?? '';
+    } catch (e) {
+      throw _handleError(e);
+    }
+  }
+
   Future<dynamic> post(String path, {dynamic data, Map<String, dynamic>? queryParameters}) async {
     try {
       final res = await dio.post(path, data: data, queryParameters: queryParameters);

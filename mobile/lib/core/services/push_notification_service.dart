@@ -1,0 +1,543 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+import '../di/injection.dart';
+
+/// Top-level background handler registered safely when Firebase client config exists.
+@pragma('vm:entry-point')
+Future<void> evenbillFirebaseBackgroundHandler(RemoteMessage message) async {
+  try {
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp();
+    }
+  } catch (_) {}
+}
+
+enum PushNotificationStatus {
+  notConfigured,
+  permissionRequired,
+  permissionDenied,
+  deviceRegistered,
+  pushDeliveryActive,
+  temporarilyUnavailable,
+}
+
+extension PushNotificationStatusDisplay on PushNotificationStatus {
+  String get label {
+    switch (this) {
+      case PushNotificationStatus.notConfigured:
+        return 'Not configured';
+      case PushNotificationStatus.permissionRequired:
+        return 'Permission required';
+      case PushNotificationStatus.permissionDenied:
+        return 'Permission denied';
+      case PushNotificationStatus.deviceRegistered:
+        return 'Device registered';
+      case PushNotificationStatus.pushDeliveryActive:
+        return 'Push delivery active';
+      case PushNotificationStatus.temporarilyUnavailable:
+        return 'Temporarily unavailable';
+    }
+  }
+
+  bool get isDeliveryActive => this == PushNotificationStatus.pushDeliveryActive;
+
+  bool get canTogglePreference =>
+      this == PushNotificationStatus.deviceRegistered ||
+      this == PushNotificationStatus.pushDeliveryActive;
+}
+
+class PushNotificationSnapshot {
+  final PushNotificationStatus status;
+  final String detailMessage;
+  final bool clientConfigured;
+  final bool backendConfigured;
+  final bool hasPermission;
+  final bool deviceRegistered;
+  final bool pushEnabled;
+  final bool canRequestPermission;
+  final bool canOpenAppSettings;
+
+  const PushNotificationSnapshot({
+    required this.status,
+    required this.detailMessage,
+    this.clientConfigured = false,
+    this.backendConfigured = false,
+    this.hasPermission = false,
+    this.deviceRegistered = false,
+    this.pushEnabled = false,
+    this.canRequestPermission = false,
+    this.canOpenAppSettings = false,
+  });
+
+  static const PushNotificationSnapshot initial = PushNotificationSnapshot(
+    status: PushNotificationStatus.notConfigured,
+    detailMessage:
+        'Not configured on this build. In-app notifications remain active.',
+  );
+}
+
+typedef PushNotificationTapCallback =
+    void Function(String? deepLink, Map<String, dynamic> data);
+
+/// Manages Firebase/APNs push lifecycle, permission checks, local foreground alerts,
+/// backend token registration, logout revocation, and honest UI status reporting.
+class PushNotificationService {
+  static const String androidChannelId = 'evenbill_alerts';
+  static const String androidChannelName = 'EvenBill Alerts';
+  static const String androidChannelDescription =
+      'Expense, group invitation, and settlement alerts';
+
+  static final ValueNotifier<PushNotificationSnapshot> statusNotifier =
+      ValueNotifier<PushNotificationSnapshot>(PushNotificationSnapshot.initial);
+
+  static final FlutterLocalNotificationsPlugin _localNotifications =
+      FlutterLocalNotificationsPlugin();
+
+  static bool _initAttempted = false;
+  static bool _clientConfigured = false;
+  static bool _localPluginReady = false;
+  static bool _listenersBound = false;
+  static String? _registeredToken;
+  static PushNotificationTapCallback? _onNotificationTap;
+  static StreamSubscription<String>? _tokenRefreshSub;
+  static StreamSubscription<RemoteMessage>? _foregroundSub;
+  static StreamSubscription<RemoteMessage>? _openedAppSub;
+  static Future<bool>? _initFuture;
+  static PushNotificationSnapshot? _testOverride;
+
+  static PushNotificationSnapshot get currentSnapshot =>
+      _testOverride ?? statusNotifier.value;
+
+  static bool get isClientConfigured => _clientConfigured;
+
+  static void setOnNotificationTap(PushNotificationTapCallback? callback) {
+    _onNotificationTap = callback;
+  }
+
+  @visibleForTesting
+  static void setSnapshotForTesting(PushNotificationSnapshot? snapshot) {
+    _testOverride = snapshot;
+    statusNotifier.value = snapshot ?? PushNotificationSnapshot.initial;
+  }
+
+  static Future<bool> initializeClient() {
+    if (_testOverride != null) {
+      return Future<bool>.value(_testOverride!.clientConfigured);
+    }
+    if (_initAttempted) return Future<bool>.value(_clientConfigured);
+    return _initFuture ??= _performInitializeClient();
+  }
+
+  static Future<bool> _performInitializeClient() async {
+    try {
+      bool runningInTest = false;
+      try {
+        runningInTest = Platform.environment.containsKey('FLUTTER_TEST');
+      } catch (_) {}
+
+      if (kIsWeb || runningInTest) {
+        _clientConfigured = false;
+        return false;
+      }
+
+      if (Firebase.apps.isEmpty) {
+        await Firebase.initializeApp();
+      }
+      _clientConfigured = Firebase.apps.isNotEmpty;
+
+      if (_clientConfigured && !_listenersBound) {
+        _listenersBound = true;
+        FirebaseMessaging.onBackgroundMessage(evenbillFirebaseBackgroundHandler);
+        await _ensureLocalNotificationsReady();
+
+        _foregroundSub ??= FirebaseMessaging.onMessage.listen(
+          _handleForegroundMessage,
+        );
+        _openedAppSub ??= FirebaseMessaging.onMessageOpenedApp.listen(
+          _handleOpenedMessage,
+        );
+        _tokenRefreshSub ??= FirebaseMessaging.instance.onTokenRefresh.listen((
+          freshToken,
+        ) {
+          unawaited(_registerTokenWithBackend(freshToken));
+        });
+
+        try {
+          final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
+          if (initialMessage != null) {
+            _handleOpenedMessage(initialMessage);
+          }
+        } catch (_) {}
+      }
+      return _clientConfigured;
+    } catch (e) {
+      // Honest degradation when google-services.json / GoogleService-Info.plist are missing.
+      _clientConfigured = false;
+      debugPrint('[PushNotificationService] Firebase not configured: $e');
+      return false;
+    } finally {
+      _initAttempted = true;
+      _initFuture = null;
+    }
+  }
+
+  static Future<void> _ensureLocalNotificationsReady() async {
+    if (_localPluginReady || kIsWeb) return;
+    try {
+      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const iosInit = DarwinInitializationSettings(
+        requestAlertPermission: false,
+        requestBadgePermission: false,
+        requestSoundPermission: false,
+      );
+      await _localNotifications.initialize(
+        const InitializationSettings(
+          android: androidInit,
+          iOS: iosInit,
+        ),
+        onDidReceiveNotificationResponse: (details) {
+          final payload = details.payload;
+          if (payload != null && payload.isNotEmpty) {
+            _onNotificationTap?.call(payload, <String, dynamic>{
+              'deep_link': payload,
+            });
+          }
+        },
+      );
+
+      final androidImpl = _localNotifications
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
+      await androidImpl?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          androidChannelId,
+          androidChannelName,
+          description: androidChannelDescription,
+          importance: Importance.high,
+        ),
+      );
+      _localPluginReady = true;
+    } catch (e) {
+      debugPrint('[PushNotificationService] Local notification init skipped: $e');
+    }
+  }
+
+  static void _handleForegroundMessage(RemoteMessage message) {
+    Injection.dataCache.invalidateNotifications();
+    final title =
+        message.notification?.title ??
+        message.data['title']?.toString() ??
+        'EvenBill';
+    final body =
+        message.notification?.body ?? message.data['body']?.toString() ?? '';
+    final deepLink = message.data['deep_link']?.toString();
+
+    if (!_localPluginReady || body.isEmpty) return;
+    _localNotifications.show(
+      message.hashCode,
+      title,
+      body,
+      const NotificationDetails(
+        android: AndroidNotificationDetails(
+          androidChannelId,
+          androidChannelName,
+          channelDescription: androidChannelDescription,
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
+        iOS: DarwinNotificationDetails(
+          presentAlert: true,
+          presentBadge: true,
+          presentSound: true,
+        ),
+      ),
+      payload: deepLink,
+    );
+  }
+
+  static void _handleOpenedMessage(RemoteMessage message) {
+    final deepLink = message.data['deep_link']?.toString();
+    _onNotificationTap?.call(deepLink, Map<String, dynamic>.from(message.data));
+  }
+
+  static String _currentPlatformName() {
+    if (kIsWeb) return 'web';
+    try {
+      if (Platform.isIOS) return 'ios';
+      if (Platform.isAndroid) return 'android';
+    } catch (_) {}
+    return 'android';
+  }
+
+  static Future<(bool granted, bool permanentlyDenied)>
+  _checkPermissionState() async {
+    if (kIsWeb) return (false, false);
+    try {
+      if (Platform.isAndroid) {
+        final permStatus = await Permission.notification.status;
+        if (permStatus.isGranted) return (true, false);
+        if (permStatus.isPermanentlyDenied) return (false, true);
+        return (false, false);
+      }
+      final settings = await FirebaseMessaging.instance
+          .getNotificationSettings();
+      if (settings.authorizationStatus == AuthorizationStatus.authorized ||
+          settings.authorizationStatus == AuthorizationStatus.provisional) {
+        return (true, false);
+      }
+      if (settings.authorizationStatus == AuthorizationStatus.denied) {
+        return (false, true);
+      }
+      return (false, false);
+    } catch (_) {
+      return (false, false);
+    }
+  }
+
+  static Future<(bool granted, bool permanentlyDenied)>
+  _requestPermissionState() async {
+    if (kIsWeb) return (false, false);
+    try {
+      if (Platform.isAndroid) {
+        final res = await Permission.notification.request();
+        return (res.isGranted, res.isPermanentlyDenied);
+      }
+      final res = await FirebaseMessaging.instance.requestPermission(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+      final ok =
+          res.authorizationStatus == AuthorizationStatus.authorized ||
+          res.authorizationStatus == AuthorizationStatus.provisional;
+      return (ok, res.authorizationStatus == AuthorizationStatus.denied);
+    } catch (_) {
+      return (false, false);
+    }
+  }
+
+  static Future<bool> _registerTokenWithBackend(String token) async {
+    final clean = token.trim();
+    if (clean.length < 16) return false;
+    String? appVersion;
+    try {
+      final info = await PackageInfo.fromPlatform();
+      appVersion = '${info.version}+${info.buildNumber}';
+    } catch (_) {}
+
+    await Injection.notificationRepository
+        .registerPushDevice(
+          token: clean,
+          platform: _currentPlatformName(),
+          appVersion: appVersion,
+        )
+        .timeout(const Duration(seconds: 8));
+    _registeredToken = clean;
+    return true;
+  }
+
+  static Future<PushNotificationSnapshot> resolveFromProbe({
+    required bool clientConfigured,
+    required bool backendPushConfigured,
+    required bool pushEnabled,
+    required Future<(bool granted, bool permanentlyDenied)> Function() checkPermission,
+    required Future<(bool granted, bool permanentlyDenied)> Function() requestPermission,
+    required Future<String?> Function() fetchToken,
+    required Future<bool> Function(String token) registerToken,
+    bool requestPermissionIfNeeded = false,
+  }) async {
+    if (!clientConfigured || !backendPushConfigured) {
+      final reason = !clientConfigured && !backendPushConfigured
+          ? 'Not configured: Firebase push configuration and server credentials are not provisioned yet. In-app alerts remain active.'
+          : (!backendPushConfigured
+                ? 'Not configured: backend push delivery credentials are not active on this server. In-app alerts remain active.'
+                : 'Not configured: Firebase mobile push configuration is not included in this build.');
+      final snap = PushNotificationSnapshot(
+        status: PushNotificationStatus.notConfigured,
+        detailMessage: reason,
+        clientConfigured: clientConfigured,
+        backendConfigured: backendPushConfigured,
+        pushEnabled: false,
+      );
+      statusNotifier.value = snap;
+      return snap;
+    }
+
+    var (granted, permanentlyDenied) = await checkPermission();
+    if (!granted && !permanentlyDenied && requestPermissionIfNeeded) {
+      final requested = await requestPermission();
+      granted = requested.$1;
+      permanentlyDenied = requested.$2;
+    }
+
+    if (!granted) {
+      final snap = permanentlyDenied
+          ? const PushNotificationSnapshot(
+              status: PushNotificationStatus.permissionDenied,
+              detailMessage:
+                  'Permission denied. Enable EvenBill notifications in device settings.',
+              clientConfigured: true,
+              backendConfigured: true,
+              hasPermission: false,
+              canOpenAppSettings: true,
+            )
+          : const PushNotificationSnapshot(
+              status: PushNotificationStatus.permissionRequired,
+              detailMessage:
+                  'Permission required to register this device for push alerts.',
+              clientConfigured: true,
+              backendConfigured: true,
+              hasPermission: false,
+              canRequestPermission: true,
+            );
+      statusNotifier.value = snap;
+      return snap;
+    }
+
+    try {
+      final token = await fetchToken();
+      if (token == null || token.trim().isEmpty) {
+        final snap = PushNotificationSnapshot(
+          status: PushNotificationStatus.temporarilyUnavailable,
+          detailMessage:
+              'Temporarily unavailable: waiting for device push token from Google/Apple.',
+          clientConfigured: true,
+          backendConfigured: true,
+          hasPermission: true,
+          pushEnabled: pushEnabled,
+        );
+        statusNotifier.value = snap;
+        return snap;
+      }
+
+      if (token.trim() != _registeredToken) {
+        await registerToken(token.trim());
+        _registeredToken = token.trim();
+      }
+
+      final snap = pushEnabled
+          ? const PushNotificationSnapshot(
+              status: PushNotificationStatus.pushDeliveryActive,
+              detailMessage: 'Push delivery active on this device.',
+              clientConfigured: true,
+              backendConfigured: true,
+              hasPermission: true,
+              deviceRegistered: true,
+              pushEnabled: true,
+            )
+          : const PushNotificationSnapshot(
+              status: PushNotificationStatus.deviceRegistered,
+              detailMessage:
+                  'Device registered, push alerts paused by your preference.',
+              clientConfigured: true,
+              backendConfigured: true,
+              hasPermission: true,
+              deviceRegistered: true,
+              pushEnabled: false,
+            );
+      statusNotifier.value = snap;
+      return snap;
+    } catch (_) {
+      final snap = PushNotificationSnapshot(
+        status: PushNotificationStatus.temporarilyUnavailable,
+        detailMessage:
+            'Temporarily unavailable: could not sync device push registration right now.',
+        clientConfigured: true,
+        backendConfigured: true,
+        hasPermission: true,
+        deviceRegistered: _registeredToken != null,
+        pushEnabled: pushEnabled,
+      );
+      statusNotifier.value = snap;
+      return snap;
+    }
+  }
+
+  /// Resolves real client Firebase, OS permission, backend FCM config, and registration
+  /// state, ensuring Settings switches never misrepresent actual push availability.
+  static Future<PushNotificationSnapshot> evaluateAndSync({
+    required bool backendPushConfigured,
+    required bool pushEnabled,
+    bool requestPermissionIfNeeded = false,
+  }) async {
+    if (_testOverride != null) {
+      return _testOverride!;
+    }
+
+    final clientReady = await initializeClient();
+    return resolveFromProbe(
+      clientConfigured: clientReady,
+      backendPushConfigured: backendPushConfigured,
+      pushEnabled: pushEnabled,
+      requestPermissionIfNeeded: requestPermissionIfNeeded,
+      checkPermission: _checkPermissionState,
+      requestPermission: _requestPermissionState,
+      fetchToken: () async {
+        if (Platform.isIOS) {
+          await FirebaseMessaging.instance
+              .getAPNSToken()
+              .timeout(const Duration(seconds: 3))
+              .catchError((_) => null);
+        }
+        return await FirebaseMessaging.instance
+            .getToken()
+            .timeout(const Duration(seconds: 6));
+      },
+      registerToken: _registerTokenWithBackend,
+    );
+  }
+
+  /// Deactivates the device token on the backend before local credentials are cleared.
+  static Future<void> unregisterOnLogout() async {
+    final token = _registeredToken;
+    _registeredToken = null;
+    if (token != null && token.isNotEmpty) {
+      try {
+        await Injection.notificationRepository
+            .unregisterPushDevice(token: token)
+            .timeout(const Duration(seconds: 3));
+      } catch (_) {}
+      try {
+        if (_clientConfigured) {
+          await FirebaseMessaging.instance
+              .deleteToken()
+              .timeout(const Duration(seconds: 2));
+        }
+      } catch (_) {}
+    }
+    statusNotifier.value = PushNotificationSnapshot(
+      status: _clientConfigured
+          ? PushNotificationStatus.permissionRequired
+          : PushNotificationStatus.notConfigured,
+      detailMessage: _clientConfigured
+          ? 'Signed out cleanly.'
+          : PushNotificationSnapshot.initial.detailMessage,
+      clientConfigured: _clientConfigured,
+      backendConfigured: statusNotifier.value.backendConfigured,
+    );
+  }
+
+  static Future<void> openSystemNotificationSettings() async {
+    try {
+      await openAppSettings();
+    } catch (_) {}
+  }
+
+  @visibleForTesting
+  static void resetForTesting() {
+    _testOverride = null;
+    _initAttempted = false;
+    _clientConfigured = false;
+    _registeredToken = null;
+    statusNotifier.value = PushNotificationSnapshot.initial;
+  }
+}

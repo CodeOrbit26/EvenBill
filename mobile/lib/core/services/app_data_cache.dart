@@ -55,6 +55,11 @@ class AppDataCache {
   List<FriendModel>? _friends;
   DateTime? _friendsFetchedAt;
 
+  final Map<String, List<FriendModel>> _settlementPartnersByScope =
+      <String, List<FriendModel>>{};
+  final Map<String, DateTime> _settlementPartnersFetchedAt =
+      <String, DateTime>{};
+
   List<GroupInvitationModel>? _pendingInvitations;
   DateTime? _pendingInvitationsFetchedAt;
 
@@ -213,6 +218,26 @@ class AppDataCache {
     _friendsFetchedAt = DateTime.now();
   }
 
+  List<FriendModel>? cachedSettlementPartners({String? groupId}) {
+    final key = (groupId == null || groupId.trim().isEmpty) ? 'all' : groupId.trim();
+    return _settlementPartnersByScope[key];
+  }
+
+  bool isSettlementPartnersFresh({String? groupId}) {
+    final key = (groupId == null || groupId.trim().isEmpty) ? 'all' : groupId.trim();
+    final fetched = _settlementPartnersFetchedAt[key];
+    if (!_settlementPartnersByScope.containsKey(key) || fetched == null) {
+      return false;
+    }
+    return DateTime.now().difference(fetched) <= const Duration(seconds: 15);
+  }
+
+  void setSettlementPartners(List<FriendModel> partners, {String? groupId}) {
+    final key = (groupId == null || groupId.trim().isEmpty) ? 'all' : groupId.trim();
+    _settlementPartnersByScope[key] = List.unmodifiable(partners);
+    _settlementPartnersFetchedAt[key] = DateTime.now();
+  }
+
   void setPendingInvitations(List<GroupInvitationModel> invitations) {
     _pendingInvitations = List.unmodifiable(invitations);
     _pendingInvitationsFetchedAt = DateTime.now();
@@ -343,6 +368,7 @@ class AppDataCache {
     }
     _groupsFetchedAt = null;
     _friendsFetchedAt = null;
+    _settlementPartnersFetchedAt.clear();
     _pendingInvitationsFetchedAt = null;
     notificationsVersion.value++;
     if (notifyOverview) {
@@ -384,6 +410,8 @@ class AppDataCache {
     _profileFetchedAt = null;
     _friends = null;
     _friendsFetchedAt = null;
+    _settlementPartnersByScope.clear();
+    _settlementPartnersFetchedAt.clear();
     _pendingInvitations = null;
     _pendingInvitationsFetchedAt = null;
     _notificationPreferences = null;

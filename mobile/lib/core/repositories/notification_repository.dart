@@ -68,4 +68,48 @@ class NotificationRepository {
     final res = await apiClient.put(ApiConstants.notificationPreferences, data: data);
     return NotificationPreferenceModel.fromJson(Map<String, dynamic>.from(res as Map));
   }
+
+  Future<Map<String, dynamic>> registerPushDevice({
+    required String token,
+    required String platform,
+    String? deviceId,
+    String? appVersion,
+  }) async {
+    final res = await apiClient.post(
+      ApiConstants.notificationDevices,
+      data: {
+        'token': token,
+        'platform': platform,
+        if (deviceId != null && deviceId.trim().isNotEmpty)
+          'device_id': deviceId.trim(),
+        if (appVersion != null && appVersion.trim().isNotEmpty)
+          'app_version': appVersion.trim(),
+      },
+    );
+    return res is Map<String, dynamic>
+        ? res
+        : Map<String, dynamic>.from(res as Map? ?? const {});
+  }
+
+  Future<int> unregisterPushDevice({String? token, String? deviceId}) async {
+    final res = await apiClient.delete(
+      ApiConstants.notificationDevices,
+      queryParameters: {
+        if (token != null && token.trim().isNotEmpty) 'token': token.trim(),
+        if (deviceId != null && deviceId.trim().isNotEmpty)
+          'device_id': deviceId.trim(),
+      },
+    );
+    if (res is Map<String, dynamic>) {
+      return (res['deactivated'] as num?)?.toInt() ?? 0;
+    }
+    return 0;
+  }
+
+  Future<Map<String, dynamic>> getPushStatus() async {
+    final res = await apiClient.get(ApiConstants.notificationPushStatus);
+    return res is Map<String, dynamic>
+        ? res
+        : Map<String, dynamic>.from(res as Map? ?? const {});
+  }
 }

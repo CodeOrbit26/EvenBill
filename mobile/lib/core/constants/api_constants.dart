@@ -27,6 +27,8 @@ class ApiConstants {
   static String markNotificationRead(String id) => '/notifications/$id/read';
   static const String markAllNotificationsRead = '/notifications/read-all';
   static const String notificationPreferences = '/notifications/preferences';
+  static const String notificationDevices = '/notifications/devices';
+  static const String notificationPushStatus = '/notifications/push-status';
   static const String subscriptionsMe = '/subscriptions/me';
   static const String mockUpgrade = '/subscriptions/mock-upgrade';
   static const String verifyReceipt = '/subscriptions/verify-receipt';

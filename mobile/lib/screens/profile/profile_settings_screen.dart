@@ -1,8 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/constants/currency_constants.dart';
@@ -10,6 +9,7 @@ import '../../core/di/injection.dart';
 import '../../core/models/entitlement_model.dart';
 import '../../core/models/notification_model.dart';
 import '../../core/models/user_model.dart';
+import '../../core/services/push_notification_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -21,6 +21,13 @@ import '../../core/widgets/feedback/loading_skeleton.dart';
 import '../../core/widgets/inputs/currency_picker_sheet.dart';
 import '../auth/complete_setup_modal.dart';
 import '../bank/bank_import_sheet.dart';
+import '../settings/about_evenbill_screen.dart';
+import '../settings/account_security_screen.dart';
+import '../settings/data_export_sheet.dart';
+import '../settings/help_faq_screen.dart';
+import '../settings/legal_document_screen.dart';
+import '../settings/privacy_data_protection_screen.dart';
+import '../settings/settings_section_widgets.dart';
 import 'edit_profile_screen.dart';
 
 class ProfileSettingsScreen extends StatefulWidget {
@@ -48,7 +55,7 @@ class ProfileSettingsScreen extends StatefulWidget {
 }
 
 class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
-  static const String _appVersion = '1.0.0+1';
+  String _appVersion = '1.0.0+1';
 
   UserModel? _user;
   EntitlementModel? _entitlement;
@@ -63,10 +70,12 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   bool _groupInviteNotifications = true;
   bool _emailDigests = true;
   bool _pushConfigured = false;
+  PushNotificationSnapshot _pushSnapshot = PushNotificationService.currentSnapshot;
 
   @override
   void initState() {
     super.initState();
+    _loadPackageVersion();
     _isLoading = widget.isTabActive;
     final cachedProfile = Injection.dataCache.cachedProfile;
     final cachedEnt = Injection.dataCache.cachedEntitlement;
@@ -81,6 +90,67 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     }
     if (widget.isTabActive) {
       _loadProfile(forceRefresh: false);
+    }
+  }
+
+  Future<void> _loadPackageVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (!mounted || info.version.isEmpty) return;
+      final build = info.buildNumber.isNotEmpty ? info.buildNumber : '1';
+      setState(() => _appVersion = '${info.version}+$build');
+    } catch (_) {}
+  }
+
+  Future<void> _syncPushStatus(
+    NotificationPreferenceModel prefs, {
+    bool requestPermissionIfNeeded = false,
+  }) async {
+    final snap = await PushNotificationService.evaluateAndSync(
+      backendPushConfigured: prefs.pushConfigured,
+      pushEnabled: prefs.pushEnabled,
+      requestPermissionIfNeeded: requestPermissionIfNeeded,
+    );
+    if (!mounted) return;
+    setState(() {
+      _pushSnapshot = snap;
+      _pushConfigured = snap.clientConfigured && snap.backendConfigured;
+      _pushNotifications = snap.pushEnabled;
+    });
+  }
+
+  Future<void> _handleEnablePushWithPermission() async {
+    final currentPrefs = Injection.dataCache.cachedNotificationPreferences;
+    final prefs = currentPrefs ??
+        NotificationPreferenceModel(
+          userId: _user?.id ?? '',
+          pushConfigured: _pushConfigured,
+          pushEnabled: true,
+        );
+    final snap = await PushNotificationService.evaluateAndSync(
+      backendPushConfigured: prefs.pushConfigured,
+      pushEnabled: true,
+      requestPermissionIfNeeded: true,
+    );
+    if (!mounted) return;
+    setState(() => _pushSnapshot = snap);
+    if (snap.status == PushNotificationStatus.pushDeliveryActive ||
+        snap.status == PushNotificationStatus.deviceRegistered) {
+      await _updateNotificationPref(
+        applyOptimistic: () => _pushNotifications = true,
+        rollback: () => _pushNotifications = false,
+        request: () => Injection.notificationRepository.updatePreferences(
+          pushEnabled: true,
+        ),
+        successMessage: 'Push notifications enabled',
+      );
+    } else if (snap.status == PushNotificationStatus.permissionDenied) {
+      AppSnackbar.showError(
+        context,
+        'Notification permission denied. Enable notifications in device settings.',
+      );
+    } else {
+      AppSnackbar.showInfo(context, snap.detailMessage);
     }
   }
 
@@ -110,6 +180,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     _settlementNotifications = prefs.settlementRecorded;
     _groupInviteNotifications = prefs.groupInvitations;
     _emailDigests = prefs.weeklyDigest;
+    unawaited(_syncPushStatus(prefs));
   }
 
   Future<void> _loadProfile({bool forceRefresh = true}) async {
@@ -224,7 +295,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     }
   }
 
-  Future<void> _openEditProfileScreen(BuildContext context) async {
+  void _openEditProfileScreen(BuildContext context) async {
     if (_user == null) return;
     final updated = await Navigator.of(context).push<UserModel>(
       MaterialPageRoute(
@@ -242,127 +313,6 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     if (updated != null && mounted) {
       setState(() => _user = updated);
     }
-  }
-
-  void _showChangePasswordDialog(BuildContext context) {
-    final pwdController = TextEditingController();
-    final confirmController = TextEditingController();
-    bool obscure = true;
-    bool saving = false;
-    String? errorMsg;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (dCtx, setDState) => AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-          ),
-          title: const Text('Change Password'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Use at least 8 characters including letters and numbers.',
-                style: TextStyle(fontSize: 12),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: pwdController,
-                obscureText: obscure,
-                decoration: InputDecoration(
-                  labelText: 'New Password',
-                  prefixIcon: const Icon(Icons.lock_outline_rounded),
-                  suffixIcon: IconButton(
-                    icon: Icon(
-                      obscure
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined,
-                    ),
-                    onPressed: () => setDState(() => obscure = !obscure),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: confirmController,
-                obscureText: obscure,
-                decoration: const InputDecoration(
-                  labelText: 'Confirm Password',
-                  prefixIcon: Icon(Icons.lock_reset_rounded),
-                ),
-              ),
-              if (errorMsg != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  errorMsg!,
-                  style: const TextStyle(
-                    color: AppColors.negativeRed,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: saving
-                  ? null
-                  : () async {
-                      final pwd = pwdController.text;
-                      final confirm = confirmController.text;
-                      final hasAlpha = RegExp(r'[A-Za-z]').hasMatch(pwd);
-                      final hasNum = RegExp(r'[0-9]').hasMatch(pwd);
-                      if (pwd.length < 8 || !hasAlpha || !hasNum) {
-                        setDState(
-                          () => errorMsg = 'Password must be 8+ chars with letters and numbers.',
-                        );
-                        return;
-                      }
-                      if (pwd != confirm) {
-                        setDState(() => errorMsg = 'Passwords do not match.');
-                        return;
-                      }
-                      setDState(() {
-                        saving = true;
-                        errorMsg = null;
-                      });
-                      try {
-                        final updated = await Injection.authRepository
-                            .setPassword(password: pwd)
-                            .timeout(const Duration(seconds: 20));
-                        Injection.dataCache.setProfile(
-                          updated,
-                          entitlement: _entitlement,
-                        );
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        if (mounted) {
-                          setState(() => _user = updated);
-                        }
-                        if (context.mounted) {
-                          AppSnackbar.showSuccess(
-                            context,
-                            'Password updated cleanly!',
-                          );
-                        }
-                      } catch (e) {
-                        setDState(() {
-                          saving = false;
-                          errorMsg = e.toString();
-                        });
-                      }
-                    },
-              child: Text(saving ? 'Updating...' : 'Update Password'),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 
   void _showCurrencyPicker(BuildContext context) {
@@ -403,107 +353,6 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     );
   }
 
-  void _showInfoDialog({required String title, required String body}) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: Text(title),
-        content: SingleChildScrollView(
-          child: Text(
-            body,
-            style: const TextStyle(fontSize: 13.5, height: 1.45),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _exportDataAndPreview() async {
-    try {
-      AppSnackbar.showInfo(context, 'Exporting audit ledger...');
-      final data = await Injection.authRepository.exportUserData().timeout(
-        const Duration(seconds: 20),
-      );
-      if (!mounted) return;
-      final groupCount = (data['groups'] as List?)?.length ?? 0;
-      final expenseCount = (data['expenses'] as List?)?.length ?? 0;
-      final prettyJson = const JsonEncoder.withIndent('  ').convert(data);
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-          ),
-          title: const Text('GDPR Data Export Ready'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Archived $groupCount groups and $expenseCount expenses into structured JSON.',
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Container(
-                constraints: const BoxConstraints(maxHeight: 180),
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.grey.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: SingleChildScrollView(
-                  child: Text(
-                    prettyJson.length > 1200
-                        ? '${prettyJson.substring(0, 1200)}\n...'
-                        : prettyJson,
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 11,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Close'),
-            ),
-            ElevatedButton.icon(
-              icon: const Icon(Icons.copy_rounded, size: 16),
-              label: const Text('Copy JSON'),
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: prettyJson));
-                if (ctx.mounted) Navigator.pop(ctx);
-                if (mounted) {
-                  AppSnackbar.showSuccess(
-                    context,
-                    'Export JSON copied to clipboard!',
-                  );
-                }
-              },
-            ),
-          ],
-        ),
-      );
-    } catch (e) {
-      if (mounted) {
-        AppSnackbar.showError(context, 'Export failed: $e');
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -533,11 +382,6 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                 onPressed: widget.onActivityTap,
               ),
             ),
-          IconButton(
-            icon: const Icon(Icons.edit_outlined),
-            tooltip: 'Edit Profile',
-            onPressed: () => _openEditProfileScreen(context),
-          ),
         ],
       ),
       body: _isLoading
@@ -864,20 +708,6 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                         ),
                         const Divider(height: 1),
                         ListTile(
-                          leading: const Icon(Icons.badge_outlined),
-                          title: const Text(
-                            'Profile Details',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(
-                            'Name: $userName${(_user?.phoneNumber ?? '').isNotEmpty ? ' • ${_user!.phoneNumber}' : ''}',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => _openEditProfileScreen(context),
-                        ),
-                        const Divider(height: 1),
-                        ListTile(
                           leading: Icon(
                             isPro
                                 ? Icons.workspace_premium_rounded
@@ -902,10 +732,24 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                                 )
                               : const Icon(Icons.chevron_right_rounded),
                           onTap: isPro
-                              ? () => _showInfoDialog(
-                                    title: 'EvenBill Pro Active',
-                                    body:
+                              ? () => showDialog<void>(
+                                    context: context,
+                                    builder: (ctx) => AlertDialog(
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(18),
+                                      ),
+                                      title: const Text('EvenBill Pro Active'),
+                                      content: const Text(
                                         'Your Pro membership unlocks OCR receipt scanning, recurring split presets, spending insights, and sandbox bank import previews.',
+                                        style: TextStyle(fontSize: 13.5, height: 1.45),
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () => Navigator.pop(ctx),
+                                          child: const Text('Close'),
+                                        ),
+                                      ],
+                                    ),
                                   )
                               : widget.onOpenPaywall,
                         ),
@@ -966,38 +810,52 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                               SizedBox(
                                 width: double.infinity,
                                 child: SegmentedButton<ThemeMode>(
+                                  showSelectedIcon: false,
+                                  style: const ButtonStyle(
+                                    visualDensity: VisualDensity.compact,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    padding: WidgetStatePropertyAll(
+                                      EdgeInsets.symmetric(horizontal: 2),
+                                    ),
+                                  ),
                                   segments: const [
                                     ButtonSegment(
                                       value: ThemeMode.light,
                                       icon: Icon(
                                         Icons.light_mode_outlined,
-                                        size: 16,
+                                        size: 15,
                                       ),
                                       label: Text(
                                         'Light',
-                                        style: TextStyle(fontSize: 12),
+                                        style: TextStyle(fontSize: 11.5),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
                                     ButtonSegment(
                                       value: ThemeMode.dark,
                                       icon: Icon(
                                         Icons.dark_mode_outlined,
-                                        size: 16,
+                                        size: 15,
                                       ),
                                       label: Text(
                                         'Dark',
-                                        style: TextStyle(fontSize: 12),
+                                        style: TextStyle(fontSize: 11.5),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
                                     ButtonSegment(
                                       value: ThemeMode.system,
                                       icon: Icon(
                                         Icons.brightness_auto_outlined,
-                                        size: 16,
+                                        size: 15,
                                       ),
                                       label: Text(
                                         'System',
-                                        style: TextStyle(fontSize: 12),
+                                        style: TextStyle(fontSize: 11.5),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
                                   ],
@@ -1066,59 +924,108 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                           secondary: const Icon(
                             Icons.notifications_active_outlined,
                           ),
-                          title: Row(
+                          title: Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
-                              const Expanded(
-                                child: Text(
-                                  'Push Notifications',
-                                  style: TextStyle(fontWeight: FontWeight.w600),
-                                ),
+                              const Text(
+                                'Push Notifications',
+                                style: TextStyle(fontWeight: FontWeight.w600),
                               ),
-                              if (!_pushConfigured)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.grey.withValues(alpha: 0.18),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: const Text(
-                                    'Not Configured',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
+                              SettingsStatusPill(
+                                label: _pushSnapshot.status.label,
+                                color: _pushSnapshot.status ==
+                                        PushNotificationStatus.pushDeliveryActive
+                                    ? AppColors.positiveGreen
+                                    : (_pushSnapshot.status ==
+                                                PushNotificationStatus.deviceRegistered
+                                            ? accent
+                                            : (_pushSnapshot.status ==
+                                                        PushNotificationStatus.permissionDenied ||
+                                                    _pushSnapshot.status ==
+                                                        PushNotificationStatus.temporarilyUnavailable
+                                                ? AppColors.warningAmber
+                                                : Colors.grey)),
+                              ),
                             ],
                           ),
                           subtitle: Text(
-                            _pushConfigured
-                                ? 'Receive mobile push notifications on this device'
-                                : 'In-app feed is active. Device push (FCM/APNs) is unavailable in this environment.',
+                            _pushSnapshot.detailMessage,
                             style: const TextStyle(fontSize: 12),
                           ),
-                          value: _pushConfigured ? _pushNotifications : false,
+                          value: _pushSnapshot.status ==
+                                  PushNotificationStatus.pushDeliveryActive
+                              ? _pushNotifications
+                              : false,
                           activeThumbColor: accent,
-                          onChanged: _pushConfigured
+                          onChanged: _pushSnapshot.status ==
+                                  PushNotificationStatus.permissionRequired
                               ? (val) {
-                                  final prev = _pushNotifications;
-                                  _updateNotificationPref(
-                                    applyOptimistic: () =>
-                                        _pushNotifications = val,
-                                    rollback: () => _pushNotifications = prev,
-                                    request: () => Injection
-                                        .notificationRepository
-                                        .updatePreferences(pushEnabled: val),
-                                    successMessage: val
-                                        ? 'Push notifications enabled'
-                                        : 'Push notifications paused',
-                                  );
+                                  if (val) {
+                                    _handleEnablePushWithPermission();
+                                  }
                                 }
-                              : null,
+                              : (_pushSnapshot.status.canTogglePreference
+                                  ? (val) {
+                                      final prev = _pushNotifications;
+                                      _updateNotificationPref(
+                                        applyOptimistic: () =>
+                                            _pushNotifications = val,
+                                        rollback: () => _pushNotifications = prev,
+                                        request: () => Injection
+                                            .notificationRepository
+                                            .updatePreferences(pushEnabled: val),
+                                        successMessage: val
+                                            ? 'Push notifications enabled'
+                                            : 'Push notifications paused',
+                                      );
+                                    }
+                                  : null),
                         ),
+                        if (_pushSnapshot.status ==
+                                PushNotificationStatus.permissionDenied ||
+                            _pushSnapshot.status ==
+                                PushNotificationStatus.temporarilyUnavailable)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton.icon(
+                                icon: Icon(
+                                  _pushSnapshot.status ==
+                                          PushNotificationStatus.permissionDenied
+                                      ? Icons.settings_outlined
+                                      : Icons.refresh_rounded,
+                                  size: 16,
+                                ),
+                                label: Text(
+                                  _pushSnapshot.status ==
+                                          PushNotificationStatus.permissionDenied
+                                      ? 'Open Device Settings'
+                                      : 'Retry Push Registration',
+                                ),
+                                onPressed: () {
+                                  if (_pushSnapshot.status ==
+                                      PushNotificationStatus.permissionDenied) {
+                                    PushNotificationService
+                                        .openSystemNotificationSettings();
+                                  } else {
+                                    final prefs = Injection.dataCache
+                                        .cachedNotificationPreferences;
+                                    if (prefs != null) {
+                                      _syncPushStatus(
+                                        prefs,
+                                        requestPermissionIfNeeded: true,
+                                      );
+                                    } else {
+                                      _loadProfile(forceRefresh: true);
+                                    }
+                                  }
+                                },
+                              ),
+                            ),
+                          ),
                         const Divider(height: 1),
                         SwitchListTile(
                           secondary: const Icon(Icons.receipt_long_outlined),
@@ -1264,7 +1171,15 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                             trailing: const Icon(Icons.chevron_right_rounded),
                             onTap: () {
                               if (_user!.hasPassword) {
-                                _showChangePasswordDialog(context);
+                                showChangePasswordDialog(
+                                  context,
+                                  entitlement: _entitlement,
+                                  onPasswordUpdated: (updated) {
+                                    if (mounted) {
+                                      setState(() => _user = updated);
+                                    }
+                                  },
+                                );
                               } else {
                                 showCompleteSetupModal(
                                   context,
@@ -1282,11 +1197,11 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                             style: TextStyle(fontWeight: FontWeight.w600),
                           ),
                           subtitle: const Text(
-                            'Download and inspect your full audit ledger as JSON',
+                            'Download or inspect your ledger data in JSON & CSV',
                             style: TextStyle(fontSize: 12),
                           ),
                           trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: _exportDataAndPreview,
+                          onTap: () => showDataExportSheet(context),
                         ),
                         const Divider(height: 1),
                         ListTile(
@@ -1296,17 +1211,15 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                             style: TextStyle(fontWeight: FontWeight.w600),
                           ),
                           subtitle: const Text(
-                            'Row-Level Security, voice ephemerality & identity isolation',
+                            'Data scope, security, voice privacy & controls',
                             style: TextStyle(fontSize: 12),
                           ),
                           trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => _showInfoDialog(
-                            title: 'Privacy & Data Protection',
-                            body:
-                                '• Row-Level Security isolates your groups, expenses, settlements, and notifications.\n'
-                                '• Your login email and membership permissions are verified by Supabase JWT tokens.\n'
-                                '• EvenBill Voice streams audio ephemerally without storing raw voice recordings or transcripts.\n'
-                                '• You can export your full JSON ledger at any time.',
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  const PrivacyDataProtectionScreen(),
+                            ),
                           ),
                         ),
                         const Divider(height: 1),
@@ -1318,10 +1231,31 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                           ),
                           subtitle: Text(
                             _user?.hasPassword == true
-                                ? 'Verified Supabase session • Password & JWT auth active'
-                                : 'Verified Supabase OAuth session • Set direct password anytime',
+                                ? 'Supabase Auth active • Password & session details'
+                                : 'Supabase Auth active • View sign-in methods & controls',
                             style: const TextStyle(fontSize: 12),
                           ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () {
+                            if (_user == null) return;
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => AccountSecurityScreen(
+                                  user: _user!,
+                                  entitlement: _entitlement,
+                                  onUserUpdated: (updated) {
+                                    if (mounted) {
+                                      setState(() => _user = updated);
+                                    }
+                                  },
+                                  onSignOutRequested: () async {
+                                    await Injection.authRepository.signOut();
+                                    widget.onSignOut();
+                                  },
+                                ),
+                              ),
+                            );
+                          },
                         ),
                         const Divider(height: 1),
                         ListTile(
@@ -1459,29 +1393,54 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                             style: TextStyle(fontWeight: FontWeight.w600),
                           ),
                           subtitle: const Text(
-                            'Groups, email invitations, splits & EvenBill Voice',
+                            'Groups, expenses, settlements, voice & notifications',
                             style: TextStyle(fontSize: 12),
                           ),
                           trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => _showInfoDialog(
-                            title: 'EvenBill Help & FAQ',
-                            body:
-                                '1. Adding Members: Enter an email address to resolve verified account holders or send a pending invite.\n'
-                                '2. Voice Drafts: Speak an expense cleanly, then tap "Review & Save Expense" to verify and confirm in the form.\n'
-                                '3. Default Currency: Changing your preference affects display summaries and new entries without rewriting settled records.',
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const HelpFaqScreen(),
+                            ),
                           ),
                         ),
                         const Divider(height: 1),
                         ListTile(
                           leading: const Icon(Icons.description_outlined),
                           title: const Text(
-                            'Terms & Privacy Policy',
+                            'Terms of Service',
                             style: TextStyle(fontWeight: FontWeight.w600),
                           ),
+                          subtitle: const Text(
+                            'Product scope, settlements & acceptable use',
+                            style: TextStyle(fontSize: 12),
+                          ),
                           trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => _showInfoDialog(
-                            title: 'Terms & Privacy Policy',
-                            body: 'EvenBill processes shared expense data strictly under authorized group membership policies. Account identity is authenticated via Supabase Auth and all balance calculations remain immutable audit records.',
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const LegalDocumentScreen(
+                                documentType: LegalDocumentType.termsOfService,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.privacy_tip_outlined),
+                          title: const Text(
+                            'Privacy Policy',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: const Text(
+                            'Data storage, voice handling & export rights',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const LegalDocumentScreen(
+                                documentType: LegalDocumentType.privacyPolicy,
+                              ),
+                            ),
                           ),
                         ),
                         const Divider(height: 1),
@@ -1495,11 +1454,28 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                             'Version $_appVersion • ${AppConfig.environmentName.toUpperCase()}',
                             style: const TextStyle(fontSize: 12),
                           ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => AboutEvenBillScreen(
+                                fallbackVersion: _appVersion,
+                              ),
+                            ),
+                          ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 36),
+                  const SizedBox(height: 20),
+                  Center(
+                    child: Text(
+                      'EvenBill v$_appVersion • Made with care by Abhay',
+                      style: AppTypography.bodySmall(isDark).copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 28),
                 ],
               ),
             ),

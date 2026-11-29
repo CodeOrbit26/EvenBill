@@ -6,8 +6,9 @@ import '../network/token_storage.dart';
 import '../models/user_model.dart';
 import '../constants/api_constants.dart';
 import '../constants/currency_constants.dart';
-import '../services/supabase_service.dart';
 import '../services/google_auth_service.dart';
+import '../services/push_notification_service.dart';
+import '../services/supabase_service.dart';
 
 /// Thrown during registration when Supabase Auth requires the user to verify
 /// their email address before an active session is issued.
@@ -498,7 +499,20 @@ class AuthRepository {
     return res is Map<String, dynamic> ? res : <String, dynamic>{};
   }
 
+  Future<String> downloadUserExport({String format = 'json'}) async {
+    final normalized = format.toLowerCase().trim() == 'csv' ? 'csv' : 'json';
+    return await apiClient.getRawText(
+      '${ApiConstants.userExport}/download',
+      queryParameters: {'format': normalized},
+      accept: normalized == 'csv' ? 'text/csv' : 'application/json',
+    );
+  }
+
   Future<void> signOut() async {
+    try {
+      await PushNotificationService.unregisterOnLogout();
+    } catch (_) {}
+
     try {
       await GoogleAuthService.signOut();
     } catch (_) {}
