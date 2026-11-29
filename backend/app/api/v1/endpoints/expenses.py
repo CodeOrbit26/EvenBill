@@ -120,9 +120,80 @@ async def create_expense(
     return APIResponse(data=serialize_expense(loaded_expense))
 
 
+def _apply_expense_filters_and_sort(
+    stmt,
+    *,
+    q: Optional[str] = None,
+    category: Optional[str] = None,
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
+    min_amount: Optional[Decimal] = None,
+    max_amount: Optional[Decimal] = None,
+    participant_id: Optional[str] = None,
+    has_receipt: Optional[bool] = None,
+    sort_by: str = "date_desc",
+):
+    """Applies search filters and deterministic sort order to an Expense SQLAlchemy query."""
+    if q and q.strip():
+        query_pattern = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Expense.description.ilike(query_pattern),
+                Expense.notes.ilike(query_pattern),
+            )
+        )
+
+    if category and category.strip():
+        stmt = stmt.where(Expense.category.ilike(category.strip()))
+
+    if start_date:
+        stmt = stmt.where(Expense.expense_date >= start_date)
+
+    if end_date:
+        stmt = stmt.where(Expense.expense_date <= end_date)
+
+    if min_amount is not None:
+        stmt = stmt.where(Expense.total_amount >= min_amount)
+
+    if max_amount is not None:
+        stmt = stmt.where(Expense.total_amount <= max_amount)
+
+    if participant_id and participant_id.strip():
+        pid = participant_id.strip()
+        stmt = stmt.where(
+            or_(
+                Expense.payers.any(ExpensePayer.user_id == pid),
+                Expense.splits.any(ExpenseSplit.user_id == pid),
+            )
+        )
+
+    if has_receipt is not None:
+        if has_receipt:
+            stmt = stmt.where(Expense.receipts.any(Receipt.is_deleted == False))
+        else:
+            stmt = stmt.where(~Expense.receipts.any(Receipt.is_deleted == False))
+
+    normalized_sort = (sort_by or "date_desc").strip().lower()
+    if normalized_sort == "date_asc":
+        stmt = stmt.order_by(Expense.expense_date.asc(), Expense.created_at.asc())
+    elif normalized_sort == "amount_desc":
+        stmt = stmt.order_by(Expense.base_currency_amount.desc(), Expense.expense_date.desc(), Expense.created_at.desc())
+    elif normalized_sort == "amount_asc":
+        stmt = stmt.order_by(Expense.base_currency_amount.asc(), Expense.expense_date.desc(), Expense.created_at.desc())
+    else:
+        stmt = stmt.order_by(Expense.expense_date.desc(), Expense.created_at.desc())
+    return stmt
+
+
 @router.get("/group/{group_id}", response_model=APIResponse[List[ExpenseResponse]])
 async def list_group_expenses(
     group_id: str,
+    q: Optional[str] = Query(None, description="Search term in description or notes"),
+    category: Optional[str] = Query(None, description="Category filter"),
+    start_date: Optional[date] = Query(None, description="Start date filter"),
+    end_date: Optional[date] = Query(None, description="End date filter"),
+    participant_id: Optional[str] = Query(None, description="Filter by participant user ID"),
+    sort_by: str = Query("date_desc", description="date_desc | date_asc | amount_desc | amount_asc"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     current_user: User = Depends(get_current_user),
@@ -147,11 +218,17 @@ async def list_group_expenses(
             selectinload(Expense.creator),
             selectinload(Expense.receipts)
         )
-        .order_by(Expense.expense_date.desc(), Expense.created_at.desc())
-        .offset(offset)
-        .limit(limit)
     )
-    res = await db.execute(stmt)
+    stmt = _apply_expense_filters_and_sort(
+        stmt,
+        q=q,
+        category=category,
+        start_date=start_date,
+        end_date=end_date,
+        participant_id=participant_id,
+        sort_by=sort_by,
+    )
+    res = await db.execute(stmt.offset(offset).limit(limit))
     expenses = res.scalars().all()
     return APIResponse(data=[serialize_expense(exp) for exp in expenses])
 
@@ -248,6 +325,7 @@ async def search_expenses(
     group_id: Optional[str] = Query(None, description="Group ID filter"),
     has_receipt: Optional[bool] = Query(None, description="Filter by presence of receipts"),
     participant_id: Optional[str] = Query(None, description="Filter by participant user ID"),
+    sort_by: str = Query("date_desc", description="date_desc | date_asc | amount_desc | amount_asc"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     current_user: User = Depends(get_current_user),
@@ -266,7 +344,6 @@ async def search_expenses(
             selectinload(Expense.creator),
             selectinload(Expense.receipts)
         )
-        .order_by(Expense.expense_date.desc(), Expense.created_at.desc())
     )
 
     if group_id:
@@ -288,43 +365,18 @@ async def search_expenses(
             )
         )
 
-    if q:
-        query_pattern = f"%{q.strip()}%"
-        stmt = stmt.where(
-            or_(
-                Expense.description.ilike(query_pattern),
-                Expense.notes.ilike(query_pattern)
-            )
-        )
-
-    if category:
-        stmt = stmt.where(Expense.category.ilike(category.strip()))
-
-    if start_date:
-        stmt = stmt.where(Expense.expense_date >= start_date)
-
-    if end_date:
-        stmt = stmt.where(Expense.expense_date <= end_date)
-
-    if min_amount is not None:
-        stmt = stmt.where(Expense.total_amount >= min_amount)
-
-    if max_amount is not None:
-        stmt = stmt.where(Expense.total_amount <= max_amount)
-
-    if participant_id:
-        stmt = stmt.where(
-            or_(
-                Expense.payers.any(ExpensePayer.user_id == participant_id),
-                Expense.splits.any(ExpenseSplit.user_id == participant_id)
-            )
-        )
-
-    if has_receipt is not None:
-        if has_receipt:
-            stmt = stmt.where(Expense.receipts.any(Receipt.is_deleted == False))
-        else:
-            stmt = stmt.where(~Expense.receipts.any(Receipt.is_deleted == False))
+    stmt = _apply_expense_filters_and_sort(
+        stmt,
+        q=q,
+        category=category,
+        start_date=start_date,
+        end_date=end_date,
+        min_amount=min_amount,
+        max_amount=max_amount,
+        participant_id=participant_id,
+        has_receipt=has_receipt,
+        sort_by=sort_by,
+    )
 
     res = await db.execute(stmt.offset(offset).limit(limit))
     expenses = res.scalars().all()

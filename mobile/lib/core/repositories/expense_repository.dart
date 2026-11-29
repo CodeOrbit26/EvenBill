@@ -226,9 +226,43 @@ class ExpenseRepository {
     int limit = 50,
     int offset = 0,
   }) async {
+    return queryGroupExpenses(groupId, limit: limit, offset: offset);
+  }
+
+  /// Queries a group's expense ledger with optional server-side search, filters, and sort order.
+  Future<List<ExpenseModel>> queryGroupExpenses(
+    String groupId, {
+    int limit = 30,
+    int offset = 0,
+    String? q,
+    String? category,
+    DateTime? startDate,
+    DateTime? endDate,
+    String? participantId,
+    String sortBy = 'date_desc',
+  }) async {
+    final params = <String, dynamic>{
+      'limit': limit,
+      'offset': offset,
+      'sort_by': sortBy,
+    };
+    if (q != null && q.trim().isNotEmpty) params['q'] = q.trim();
+    if (category != null && category.trim().isNotEmpty) {
+      params['category'] = category.trim().toUpperCase();
+    }
+    if (startDate != null) {
+      params['start_date'] = startDate.toIso8601String().substring(0, 10);
+    }
+    if (endDate != null) {
+      params['end_date'] = endDate.toIso8601String().substring(0, 10);
+    }
+    if (participantId != null && participantId.trim().isNotEmpty) {
+      params['participant_id'] = participantId.trim();
+    }
+
     final res = await apiClient.get(
       '${ApiConstants.expenses}group/$groupId',
-      queryParameters: {'limit': limit, 'offset': offset},
+      queryParameters: params,
     );
     final list = res as List<dynamic>? ?? [];
     return list.map((e) => ExpenseModel.fromJson(e as Map<String, dynamic>)).toList();

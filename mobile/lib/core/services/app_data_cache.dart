@@ -3,12 +3,27 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../models/activity_model.dart';
 import '../models/entitlement_model.dart';
+import '../models/expense_model.dart';
 import '../models/friend_model.dart';
 import '../models/group_invitation_model.dart';
 import '../models/group_model.dart';
 import '../models/notification_model.dart';
 import '../models/user_model.dart';
 import '../network/token_storage.dart';
+
+class GroupDashboardSnapshot {
+  final GroupDetailModel detail;
+  final List<ExpenseModel> firstPageExpenses;
+  final List<GroupInvitationModel> pendingInvitations;
+  final DateTime fetchedAt;
+
+  const GroupDashboardSnapshot({
+    required this.detail,
+    required this.firstPageExpenses,
+    required this.pendingInvitations,
+    required this.fetchedAt,
+  });
+}
 
 /// Lifecycle states for loading group availability without confusing loading/errors with 0 groups.
 enum GroupLoadStatus {
@@ -66,6 +81,9 @@ class AppDataCache {
   NotificationPreferenceModel? _notificationPreferences;
   DateTime? _notificationPreferencesFetchedAt;
   NotificationFeedPage? _notificationsFeed;
+
+  final Map<String, GroupDashboardSnapshot> _groupDashboards =
+      <String, GroupDashboardSnapshot>{};
 
   final ValueNotifier<GroupLoadStatus> groupStatusNotifier =
       ValueNotifier<GroupLoadStatus>(GroupLoadStatus.loading);
@@ -341,10 +359,32 @@ class AppDataCache {
   }
 
   void onGroupDeleted(String groupId) {
+    _groupDashboards.remove(groupId);
     if (_groups == null) return;
     final updated = _groups!.where((g) => g.id != groupId).toList();
     setGroups(updated);
     invalidateAfterMutation();
+  }
+
+  GroupDashboardSnapshot? cachedGroupDashboard(String groupId) =>
+      _groupDashboards[groupId];
+
+  bool isGroupDashboardFresh(String groupId) {
+    final snap = _groupDashboards[groupId];
+    if (snap == null) return false;
+    return DateTime.now().difference(snap.fetchedAt) <= defaultStaleDuration;
+  }
+
+  void setGroupDashboard(String groupId, GroupDashboardSnapshot snapshot) {
+    _groupDashboards[groupId] = snapshot;
+    if (_groups != null) {
+      final idx = _groups!.indexWhere((g) => g.id == groupId);
+      if (idx >= 0) {
+        final next = List<GroupModel>.from(_groups!);
+        next[idx] = snapshot.detail.group;
+        _groups = List.unmodifiable(next);
+      }
+    }
   }
 
   void setProfile(UserModel user, {EntitlementModel? entitlement}) {
@@ -370,6 +410,14 @@ class AppDataCache {
     _friendsFetchedAt = null;
     _settlementPartnersFetchedAt.clear();
     _pendingInvitationsFetchedAt = null;
+    _groupDashboards.updateAll(
+      (_, snap) => GroupDashboardSnapshot(
+        detail: snap.detail,
+        firstPageExpenses: snap.firstPageExpenses,
+        pendingInvitations: snap.pendingInvitations,
+        fetchedAt: DateTime.fromMillisecondsSinceEpoch(0),
+      ),
+    );
     notificationsVersion.value++;
     if (notifyOverview) {
       overviewVersion.value++;
@@ -417,6 +465,7 @@ class AppDataCache {
     _notificationPreferences = null;
     _notificationPreferencesFetchedAt = null;
     _notificationsFeed = null;
+    _groupDashboards.clear();
     _inFlight.clear();
     groupStatusNotifier.value = GroupLoadStatus.loading;
     unreadNotificationsNotifier.value = 0;

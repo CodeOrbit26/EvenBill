@@ -287,8 +287,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Balances tab
-    await tester.tap(find.text('Balances'));
+    // Simplified debts section rendered directly on Group Dashboard
+    await tester.scrollUntilVisible(
+      find.text('Debt Simplification Active'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('Debt Simplification Active'), findsOneWidget);
@@ -573,7 +577,7 @@ void main() {
     expect(mockGroup.extraMembers.first.fullName, 'Verified Friend');
     expect(mockGroup.extraMembers.first.email, 'friend@evenbill.app');
 
-    // Dismiss sheet and verify member in Members tab
+    // Dismiss sheet and verify member in full Members modal
     await tester.tap(
       find.descendant(
         of: find.byType(BottomSheet),
@@ -581,10 +585,27 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Members'));
+    await tester.scrollUntilVisible(
+      find.text('View all members'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('View all members'));
     await tester.pumpAndSettle();
-    expect(find.text('Verified Friend'), findsOneWidget);
-    expect(find.text('MEMBER • friend@evenbill.app'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Verified Friend'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('MEMBER • friend@evenbill.app'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('Journey 14: Start a new group directly from OverviewScreen', (

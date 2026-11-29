@@ -291,6 +291,8 @@ class GroupDetailModel {
   final List<NetBalanceModel> netBalances;
   final List<SimplifiedDebtModel> simplifiedDebts;
   final List<BilateralDebtModel> bilateralDebts;
+  final double? totalExpensesAmount;
+  final int? expenseCount;
 
   const GroupDetailModel({
     required this.group,
@@ -298,6 +300,8 @@ class GroupDetailModel {
     required this.netBalances,
     required this.simplifiedDebts,
     required this.bilateralDebts,
+    this.totalExpensesAmount,
+    this.expenseCount,
   });
 
   factory GroupDetailModel.fromJson(Map<String, dynamic> json) {
@@ -315,6 +319,12 @@ class GroupDetailModel {
       bilateralDebts: (json['bilateral_debts'] as List<dynamic>? ?? [])
           .map((b) => BilateralDebtModel.fromJson(b as Map<String, dynamic>))
           .toList(),
+      totalExpensesAmount: json['total_expenses_amount'] != null
+          ? double.tryParse(json['total_expenses_amount'].toString())
+          : null,
+      expenseCount: json['expense_count'] is int
+          ? json['expense_count'] as int
+          : int.tryParse(json['expense_count']?.toString() ?? ''),
     );
   }
 }

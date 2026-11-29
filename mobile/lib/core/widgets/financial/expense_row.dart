@@ -17,6 +17,8 @@ class ExpenseRow extends StatelessWidget {
   final double? userPaidAmount;
   final double? userOwedAmount;
   final bool? isUserInvolved;
+  final bool paidByCurrentUser;
+  final bool isSettled;
   final VoidCallback onTap;
 
   const ExpenseRow({
@@ -32,6 +34,8 @@ class ExpenseRow extends StatelessWidget {
     this.userPaidAmount,
     this.userOwedAmount,
     this.isUserInvolved,
+    this.paidByCurrentUser = false,
+    this.isSettled = false,
     required this.onTap,
   });
 
@@ -127,13 +131,39 @@ class ExpenseRow extends StatelessWidget {
                       style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 12),
                     ),
                     const SizedBox(height: 1),
-                    Text(
-                      payerText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTypography.labelSmall(isDark).copyWith(
-                        color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-                      ),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (paidByCurrentUser)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: (isDark ? AppColors.mintAccent : AppColors.forestGreen)
+                                  .withValues(alpha: isDark ? 0.18 : 0.11),
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Text(
+                              'Paid by you',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                              ),
+                            ),
+                          ),
+                        Text(
+                          payerText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.labelSmall(isDark).copyWith(
+                            color: paidByCurrentUser
+                                ? (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary)
+                                : (isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -143,20 +173,44 @@ class ExpenseRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: shareColor.withOpacity(isDark ? 0.18 : 0.1),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      shareLabel,
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        color: shareColor,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isSettled) ...[
+                        Container(
+                          margin: const EdgeInsets.only(right: 4),
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: (isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen)
+                                .withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            'settled',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen,
+                            ),
+                          ),
+                        ),
+                      ],
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: shareColor.withValues(alpha: isDark ? 0.18 : 0.1),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          shareLabel,
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: shareColor,
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                   const SizedBox(height: 4),
                   if (isNotInvolved)

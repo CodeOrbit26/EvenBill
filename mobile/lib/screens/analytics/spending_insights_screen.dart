@@ -214,9 +214,13 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
                 ),
               ),
               const SizedBox(width: AppSpacing.sm),
-              Text(
-                'Unlock Complete Insights',
-                style: AppTypography.titleSmall().copyWith(color: Colors.white, fontWeight: FontWeight.bold),
+              Expanded(
+                child: Text(
+                  'Unlock Complete Insights',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleSmall().copyWith(color: Colors.white, fontWeight: FontWeight.bold),
+                ),
               ),
             ],
           ),
@@ -316,7 +320,15 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Spending by Category', style: AppTypography.titleMedium().copyWith(fontWeight: FontWeight.bold)),
+              Expanded(
+                child: Text(
+                  'Spending by Category',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleMedium().copyWith(fontWeight: FontWeight.bold),
+                ),
+              ),
+              const SizedBox(width: 8),
               Icon(Icons.pie_chart_rounded, color: AppColors.secondaryEvergreen),
             ],
           ),
@@ -344,21 +356,30 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 10,
-                    height: 10,
-                    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  Text(cat.category, style: AppTypography.bodyMedium().copyWith(fontWeight: FontWeight.w600)),
-                  const SizedBox(width: AppSpacing.xs),
-                  Text('(${cat.expenseCount})', style: AppTypography.bodySmall()),
-                ],
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Flexible(
+                      child: Text(
+                        cat.category,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.bodyMedium().copyWith(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    Text('(${cat.expenseCount})', style: AppTypography.bodySmall()),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Text(
                 '$_selectedCurrency ${cat.totalAmount.toStringAsFixed(2)} (${cat.percentage.toStringAsFixed(1)}%)',
                 style: AppTypography.bodyMedium().copyWith(fontWeight: FontWeight.bold),
@@ -396,7 +417,15 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Monthly Spending Timeline', style: AppTypography.titleMedium().copyWith(fontWeight: FontWeight.bold)),
+              Expanded(
+                child: Text(
+                  'Monthly Spending Timeline',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleMedium().copyWith(fontWeight: FontWeight.bold),
+                ),
+              ),
+              const SizedBox(width: 8),
               Icon(Icons.bar_chart_rounded, color: AppColors.primaryForest),
             ],
           ),
@@ -447,7 +476,15 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(g.groupName, style: AppTypography.bodyMedium()),
+                    Expanded(
+                      child: Text(
+                        g.groupName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.bodyMedium(),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
                     Text(
                       '$_selectedCurrency ${g.totalAmount.toStringAsFixed(2)} (${g.percentage.toStringAsFixed(1)}%)',
                       style: AppTypography.bodySmall().copyWith(fontWeight: FontWeight.w600),

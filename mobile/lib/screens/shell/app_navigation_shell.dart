@@ -507,16 +507,47 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
         group: _selectedGroup!,
         onAddExpense: () => _requestAddExpense(forGroup: _selectedGroup),
         onExpenseTap: (exp) => setState(() => _selectedExpense = exp),
+        onSettleUp: () => _openSettlement(
+          currency: _selectedGroup!.currency,
+          groupId: _selectedGroup!.id,
+        ),
         onSettleDebt:
             (debtorId, debtorName, creditorId, creditorName, amount, currency) {
-              _openSettlement(
-                recipientId: creditorId,
-                recipientName: creditorName,
-                amount: amount,
-                currency: currency,
-                groupId: _selectedGroup!.id,
-              );
+              final currentUid = Injection.dataCache.cachedProfile?.id;
+              if (currentUid != null && creditorId == currentUid) {
+                _openSettlement(
+                  friend: FriendModel(
+                    id: debtorId,
+                    name: debtorName,
+                    email: '',
+                    netBalance: amount,
+                    currency: currency,
+                  ),
+                  currency: currency,
+                  groupId: _selectedGroup!.id,
+                );
+              } else {
+                _openSettlement(
+                  friend: FriendModel(
+                    id: creditorId,
+                    name: creditorName,
+                    email: '',
+                    netBalance: -amount,
+                    currency: currency,
+                  ),
+                  recipientId: creditorId,
+                  recipientName: creditorName,
+                  amount: amount,
+                  currency: currency,
+                  groupId: _selectedGroup!.id,
+                );
+              }
             },
+        onGroupUpdated: (updatedGroup) {
+          if (mounted) {
+            setState(() => _selectedGroup = updatedGroup);
+          }
+        },
         onBack: () {
           Injection.dataCache.invalidateAfterMutation();
           setState(() {

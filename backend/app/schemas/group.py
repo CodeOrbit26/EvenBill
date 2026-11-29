@@ -193,6 +193,8 @@ class GroupDetailResponse(BaseModel):
     net_balances: List[NetBalanceItem]
     simplified_debts: List[SimplifiedDebtItem]
     bilateral_debts: List[BilateralDebtItem] = []
+    total_expenses_amount: Decimal = Decimal("0")
+    expense_count: int = 0
 
 
 class GroupInvitationCreate(BaseModel):

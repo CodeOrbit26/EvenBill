@@ -270,7 +270,14 @@ async def get_group_details(
             detail="Access denied: Not an active member of this group",
         )
 
-    net_balances, simplified_debts, bilateral_debts, currency = await LedgerService.get_group_balances(
+    (
+        net_balances,
+        simplified_debts,
+        bilateral_debts,
+        currency,
+        total_expenses_amount,
+        expense_count,
+    ) = await LedgerService.get_group_dashboard_summary(
         db,
         group_id,
         preloaded_group=group,
@@ -340,6 +347,8 @@ async def get_group_details(
             net_balances=net_balance_items,
             simplified_debts=simplified_items,
             bilateral_debts=bilateral_items,
+            total_expenses_amount=total_expenses_amount,
+            expense_count=expense_count,
         )
     )
 
@@ -736,14 +745,12 @@ async def update_group(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    mem_stmt = select(GroupMember).where(
-        GroupMember.group_id == group_id,
-        GroupMember.user_id == current_user.id,
-        GroupMember.is_active == True,
+    await _require_group_admin(
+        db,
+        group_id=group_id,
+        current_user=current_user,
+        action_label="update group settings",
     )
-    mem_res = await db.execute(mem_stmt)
-    if not mem_res.scalar_one_or_none():
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
     group_stmt = select(Group).where(Group.id == group_id, Group.is_archived == False).options(selectinload(Group.members))
     group_res = await db.execute(group_stmt)

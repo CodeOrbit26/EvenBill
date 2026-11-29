@@ -744,6 +744,64 @@ class MockExpenseRepository extends ExpenseRepository {
   }
 
   @override
+  Future<List<ExpenseModel>> queryGroupExpenses(
+    String groupId, {
+    int limit = 30,
+    int offset = 0,
+    String? q,
+    String? category,
+    DateTime? startDate,
+    DateTime? endDate,
+    String? participantId,
+    String sortBy = 'date_desc',
+  }) async {
+    Iterable<ExpenseModel> items = expenses.where((e) => e.groupId == groupId);
+    if (q != null && q.trim().isNotEmpty) {
+      final needle = q.trim().toLowerCase();
+      items = items.where(
+        (e) =>
+            e.description.toLowerCase().contains(needle) ||
+            (e.notes?.toLowerCase().contains(needle) ?? false) ||
+            e.category.toLowerCase().contains(needle),
+      );
+    }
+    if (category != null && category.trim().isNotEmpty) {
+      final cat = category.trim().toUpperCase();
+      items = items.where((e) => e.category.toUpperCase() == cat);
+    }
+    if (participantId != null && participantId.trim().isNotEmpty) {
+      final pid = participantId.trim();
+      items = items.where(
+        (e) =>
+            e.payers.any((p) => p.userId == pid) ||
+            e.splits.any((s) => s.userId == pid),
+      );
+    }
+    if (startDate != null) {
+      items = items.where((e) => !e.expenseDate.isBefore(startDate));
+    }
+    if (endDate != null) {
+      items = items.where((e) => !e.expenseDate.isAfter(endDate));
+    }
+    final list = items.toList();
+    switch (sortBy) {
+      case 'date_asc':
+        list.sort((a, b) => a.expenseDate.compareTo(b.expenseDate));
+        break;
+      case 'amount_desc':
+        list.sort((a, b) => b.baseCurrencyAmount.compareTo(a.baseCurrencyAmount));
+        break;
+      case 'amount_asc':
+        list.sort((a, b) => a.baseCurrencyAmount.compareTo(b.baseCurrencyAmount));
+        break;
+      default:
+        list.sort((a, b) => b.expenseDate.compareTo(a.expenseDate));
+        break;
+    }
+    return list.skip(offset).take(limit).toList();
+  }
+
+  @override
   Future<List<ExpenseModel>> listPersonalExpenses({
     int limit = 50,
     int offset = 0,

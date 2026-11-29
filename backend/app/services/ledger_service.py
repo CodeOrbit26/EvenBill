@@ -1082,6 +1082,20 @@ class LedgerService:
         return settlement
 
     @staticmethod
+    def _resolve_expense_group_rate(exp: Expense, group_currency: str) -> Decimal:
+        """Resolves the verified FX rate converting [exp] into [group_currency]."""
+        exp_currency = exp.currency.upper().strip()
+        if exp_currency == group_currency:
+            return Decimal("1.0")
+        if exp.exchange_rate != Decimal("1.0") or exp.exchange_rate_source not in (
+            "DEFAULT",
+            "SNAPSHOT_FALLBACK",
+            "UNAVAILABLE_FALLBACK",
+        ):
+            return exp.exchange_rate
+        return LedgerService._get_verified_rate(exp_currency, group_currency)
+
+    @staticmethod
     def _compute_group_ledger_from_records(
         group: Group,
         expenses: List[Expense],
@@ -1095,18 +1109,7 @@ class LedgerService:
         expense_records: List[Dict[str, Any]] = []
 
         for exp in expenses:
-            exp_currency = exp.currency.upper().strip()
-            if exp_currency == currency:
-                rate = Decimal("1.0")
-            elif exp.exchange_rate != Decimal("1.0") or exp.exchange_rate_source not in (
-                "DEFAULT",
-                "SNAPSHOT_FALLBACK",
-                "UNAVAILABLE_FALLBACK",
-            ):
-                rate = exp.exchange_rate
-            else:
-                rate = LedgerService._get_verified_rate(exp_currency, currency)
-
+            rate = LedgerService._resolve_expense_group_rate(exp, currency)
             converted_total = quantize_currency(exp.total_amount * rate, currency)
             exp_payers = LedgerService._convert_allocations_preserving_total(
                 [(p.user_id, p.amount_paid) for p in exp.payers],
@@ -1174,12 +1177,13 @@ class LedgerService:
         return net_balances, simplified_debts, bilateral_debts, currency
 
     @staticmethod
-    async def get_group_balances(
+    async def _load_group_ledger_records(
         db: AsyncSession,
         group_id: str,
         *,
         preloaded_group: Optional[Group] = None,
-    ) -> Tuple[Dict[str, Decimal], List[SimplifiedDebt], List[BilateralDebt], str]:
+    ) -> Tuple[Group, List[Expense], List[Settlement]]:
+        """Fetches the group, non-deleted expenses, and non-deleted settlements."""
         group = preloaded_group
         if group is None:
             group_stmt = select(Group).where(Group.id == group_id).options(selectinload(Group.members))
@@ -1202,12 +1206,67 @@ class LedgerService:
         )
         settle_res = await db.execute(settle_stmt)
         settlements = list(settle_res.scalars().all())
+        return group, expenses, settlements
 
+    @staticmethod
+    async def get_group_balances(
+        db: AsyncSession,
+        group_id: str,
+        *,
+        preloaded_group: Optional[Group] = None,
+    ) -> Tuple[Dict[str, Decimal], List[SimplifiedDebt], List[BilateralDebt], str]:
+        group, expenses, settlements = await LedgerService._load_group_ledger_records(
+            db,
+            group_id,
+            preloaded_group=preloaded_group,
+        )
         return LedgerService._compute_group_ledger_from_records(
             group=group,
             expenses=expenses,
             settlements=settlements,
             include_debts=True,
+        )
+
+    @staticmethod
+    async def get_group_dashboard_summary(
+        db: AsyncSession,
+        group_id: str,
+        *,
+        preloaded_group: Optional[Group] = None,
+    ) -> Tuple[Dict[str, Decimal], List[SimplifiedDebt], List[BilateralDebt], str, Decimal, int]:
+        """
+        Computes authoritative group balances plus base-currency total expense volume
+        and non-deleted expense count in a single ledger load.
+        """
+        group, expenses, settlements = await LedgerService._load_group_ledger_records(
+            db,
+            group_id,
+            preloaded_group=preloaded_group,
+        )
+        net_balances, simplified_debts, bilateral_debts, currency = LedgerService._compute_group_ledger_from_records(
+            group=group,
+            expenses=expenses,
+            settlements=settlements,
+            include_debts=True,
+        )
+
+        total_expenses_amount = Decimal("0")
+        expense_count = 0
+        for exp in expenses:
+            tx_type = (exp.transaction_type or "EXPENSE").upper().strip()
+            if tx_type != "EXPENSE":
+                continue
+            rate = LedgerService._resolve_expense_group_rate(exp, currency)
+            total_expenses_amount += quantize_currency(exp.total_amount * rate, currency)
+            expense_count += 1
+
+        return (
+            net_balances,
+            simplified_debts,
+            bilateral_debts,
+            currency,
+            quantize_currency(total_expenses_amount, currency),
+            expense_count,
         )
 
     @staticmethod
