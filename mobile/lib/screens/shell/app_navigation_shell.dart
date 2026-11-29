@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/di/injection.dart';
 import '../../core/services/app_data_cache.dart';
@@ -20,19 +21,23 @@ import '../analytics/spending_insights_screen.dart';
 import '../expenses/search_expenses_sheet.dart';
 import '../payments/scan_and_pay_screen.dart';
 import '../notifications/notifications_screen.dart';
-import '../../features/voice/evenbill_voice_screen.dart';
+import '../../features/voice/hold_to_talk_voice_fab.dart';
+import '../../features/voice/hold_to_talk_voice_overlay.dart';
 import '../../features/voice/voice_models.dart';
+import '../../features/voice/voice_session_controller.dart';
 
 class AppNavigationShell extends StatefulWidget {
   final ThemeMode currentThemeMode;
   final ValueChanged<ThemeMode> onThemeChanged;
   final VoidCallback onSignOut;
+  final VoiceSessionController? voiceController;
 
   const AppNavigationShell({
     super.key,
     required this.currentThemeMode,
     required this.onThemeChanged,
     required this.onSignOut,
+    this.voiceController,
   });
 
   @override
@@ -53,7 +58,10 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
   bool _isOpenInsights = false;
   bool _isOpenSearch = false;
   bool _isOpenNotifications = false;
-  bool _isOpenVoice = false;
+  bool _isVoiceOverlayOpen = false;
+  bool _isHoldingVoiceFab = false;
+  VoiceSessionController? _ownedVoiceController;
+  Timer? _unreadInitTimer;
   bool _isScanningAndPaying = false;
   late String _activeCurrency;
   late GroupLoadStatus _groupLoadStatus;
@@ -78,16 +86,85 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     Injection.dataCache.unreadNotificationsNotifier.addListener(_onUnreadChanged);
     Injection.dataCache.notificationsVersion.addListener(_refreshUnreadCount);
     _loadUserCurrency();
-    _refreshUnreadCount();
+    // Defer low-priority unread count fetch so critical Overview balances request lands first
+    _unreadInitTimer = Timer(const Duration(milliseconds: 350), () {
+      if (mounted) _refreshUnreadCount();
+    });
   }
 
   @override
   void dispose() {
+    _unreadInitTimer?.cancel();
+    _unreadInitTimer = null;
     Injection.currencyPreference.notifier.removeListener(_onCurrencyPrefChanged);
     Injection.dataCache.groupStatusNotifier.removeListener(_onGroupStatusChanged);
     Injection.dataCache.unreadNotificationsNotifier.removeListener(_onUnreadChanged);
     Injection.dataCache.notificationsVersion.removeListener(_refreshUnreadCount);
+    _ownedVoiceController?.dispose();
+    _ownedVoiceController = null;
     super.dispose();
+  }
+
+  VoiceSessionController _ensureVoiceController() {
+    final existing = widget.voiceController ?? _ownedVoiceController;
+    if (existing != null) return existing;
+    final created = HoldToTalkVoiceOverlay.createDefaultController();
+    _ownedVoiceController = created;
+    return created;
+  }
+
+  void _handleVoiceQuickTap() {
+    _ensureVoiceController();
+    setState(() => _isVoiceOverlayOpen = true);
+  }
+
+  void _handleVoiceHoldStart() {
+    final controller = _ensureVoiceController();
+    setState(() {
+      _isVoiceOverlayOpen = true;
+      _isHoldingVoiceFab = true;
+    });
+    unawaited(controller.beginHoldToTalk());
+  }
+
+  void _handleVoiceHoldEnd() {
+    if (_isHoldingVoiceFab && mounted) {
+      setState(() => _isHoldingVoiceFab = false);
+    }
+    final controller = widget.voiceController ?? _ownedVoiceController;
+    if (controller != null) {
+      unawaited(controller.endHoldToTalk());
+    }
+  }
+
+  void _handleVoiceHoldCancel() {
+    if (_isHoldingVoiceFab && mounted) {
+      setState(() => _isHoldingVoiceFab = false);
+    }
+    final controller = widget.voiceController ?? _ownedVoiceController;
+    if (controller != null) {
+      unawaited(controller.cancelHoldToTalk());
+    }
+  }
+
+  void _handleVoiceSuggestedRoute(String route) {
+    final controller = widget.voiceController ?? _ownedVoiceController;
+    if (controller != null) {
+      unawaited(controller.disconnect(clearTranscriptBuffers: false));
+    }
+    if (route == 'SETTLE_UP') {
+      setState(() {
+        _isVoiceOverlayOpen = false;
+        _isHoldingVoiceFab = false;
+      });
+      _openSettlement();
+      return;
+    }
+    setState(() {
+      _isVoiceOverlayOpen = false;
+      _isHoldingVoiceFab = false;
+      _currentIndex = route == 'GROUPS' ? 1 : 0;
+    });
   }
 
   void _onUnreadChanged() {
@@ -172,7 +249,8 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
 
   Future<void> _loadUserCurrency() async {
     try {
-      final user = await Injection.authRepository.getCachedUser();
+      final user = Injection.dataCache.cachedProfile ??
+          await Injection.authRepository.getCachedUser();
       Injection.dataCache.bindOwner(user?.id);
       final resolved = await Injection.currencyPreference.load(user: user);
       if (mounted && resolved != _activeCurrency) {
@@ -248,20 +326,6 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
         },
         onOpenGroup: _openGroupFromDeepLink,
         onOpenExpense: _openExpenseFromDeepLink,
-      );
-    }
-
-    if (_isOpenVoice) {
-      return EvenBillVoiceScreen(
-        onBack: () => setState(() => _isOpenVoice = false),
-        onReviewDraft: (draft) {
-          setState(() {
-            _isOpenVoice = false;
-            _selectedExpense = null;
-            _pendingVoiceDraft = draft;
-            _isAddingExpense = true;
-          });
-        },
       );
     }
 
@@ -382,6 +446,11 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     if (_selectedFriend != null) {
       return FriendDetailsScreen(
         friend: _selectedFriend!,
+        availableGroups: Injection.dataCache.cachedGroups,
+        onGroupTap: (grp) => setState(() {
+          _selectedFriend = null;
+          _selectedGroup = grp;
+        }),
         onSettleUp: () => _openSettlement(friend: _selectedFriend),
         onExpenseTap: (exp) => setState(() => _selectedExpense = exp),
         onBack: () {
@@ -393,7 +462,8 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
       );
     }
 
-    final showVoiceFab = _currentIndex != 2;
+    final showVoiceFab =
+        _currentIndex != 2 && (!_isVoiceOverlayOpen || _isHoldingVoiceFab);
     final showAddExpenseFab = _currentIndex != 2 &&
         _groupLoadStatus == GroupLoadStatus.loadedHasGroups &&
         _hasValidActiveGroup;
@@ -424,41 +494,105 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
               ],
             )
           : null,
-      body: _buildTabContent(),
+      body: Stack(
+        children: [
+          _buildTabContent(),
+          if (_isVoiceOverlayOpen) ...[
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: _isHoldingVoiceFab
+                    ? null
+                    : () {
+                        final ctrl =
+                            widget.voiceController ?? _ownedVoiceController;
+                        if (ctrl != null) {
+                          unawaited(ctrl.disconnect(clearTranscriptBuffers: true));
+                        }
+                        setState(() => _isVoiceOverlayOpen = false);
+                      },
+                child: Container(
+                  color: Colors.black.withValues(alpha: 0.22),
+                ),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: _isHoldingVoiceFab ? 78 : 0,
+              child: HoldToTalkVoiceOverlay(
+                controller: _ensureVoiceController(),
+                onClose: () => setState(() {
+                  _isVoiceOverlayOpen = false;
+                  _isHoldingVoiceFab = false;
+                }),
+                onReviewExpenseDraft: (draft) {
+                  setState(() {
+                    _isVoiceOverlayOpen = false;
+                    _isHoldingVoiceFab = false;
+                    _selectedExpense = null;
+                    _pendingVoiceDraft = draft;
+                    _isAddingExpense = true;
+                  });
+                },
+                onReviewSettlement: (proposal) {
+                  setState(() {
+                    _isVoiceOverlayOpen = false;
+                    _isHoldingVoiceFab = false;
+                  });
+                  _openSettlement(
+                    recipientId: proposal.recipientId,
+                    recipientName: proposal.recipientName,
+                    amount: proposal.amount,
+                    currency: proposal.currency,
+                    groupId: proposal.group?.groupId,
+                  );
+                },
+                onSuggestedRoute: _handleVoiceSuggestedRoute,
+              ),
+            ),
+          ],
+        ],
+      ),
       floatingActionButton: showVoiceFab
           ? Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                FloatingActionButton(
-                  key: const Key('voice_fab'),
-                  heroTag: 'voice_assistant_fab',
-                  tooltip: 'EvenBill Voice',
-                  elevation: 3,
-                  backgroundColor: isDark ? AppColors.darkCard : Colors.white,
-                  foregroundColor: isDark ? AppColors.mintAccent : AppColors.forestGreen,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    side: BorderSide(
-                      color: (isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                          .withValues(alpha: 0.35),
+                HoldToTalkVoiceFab(
+                  isHolding: _isHoldingVoiceFab,
+                  onQuickTap: _handleVoiceQuickTap,
+                  onHoldStart: _handleVoiceHoldStart,
+                  onHoldEnd: _handleVoiceHoldEnd,
+                  onHoldCancel: _handleVoiceHoldCancel,
+                ),
+                if (showAddExpenseFab)
+                  Visibility(
+                    visible: !_isVoiceOverlayOpen,
+                    maintainSize: true,
+                    maintainAnimation: true,
+                    maintainState: true,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(height: 12),
+                        FloatingActionButton.extended(
+                          key: const Key('add_expense_fab'),
+                          heroTag: 'add_expense_fab',
+                          backgroundColor:
+                              isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                          foregroundColor:
+                              isDark ? AppColors.darkBackground : Colors.white,
+                          icon: const Icon(Icons.add_rounded, size: 22),
+                          label: const Text(
+                            'Add Expense',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          onPressed: () => _requestAddExpense(),
+                        ),
+                      ],
                     ),
                   ),
-                  onPressed: () => setState(() => _isOpenVoice = true),
-                  child: const Icon(Icons.graphic_eq_rounded, size: 26),
-                ),
-                if (showAddExpenseFab) ...[
-                  const SizedBox(height: 12),
-                  FloatingActionButton.extended(
-                    key: const Key('add_expense_fab'),
-                    heroTag: 'add_expense_fab',
-                    backgroundColor: isDark ? AppColors.mintAccent : AppColors.forestGreen,
-                    foregroundColor: isDark ? AppColors.darkBackground : Colors.white,
-                    icon: const Icon(Icons.add_rounded, size: 22),
-                    label: const Text('Add Expense', style: TextStyle(fontWeight: FontWeight.w700)),
-                    onPressed: () => _requestAddExpense(),
-                  ),
-                ],
               ],
             )
           : null,
@@ -491,38 +625,50 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     return IndexedStack(
       index: _currentIndex,
       children: [
-        OverviewScreen(
-          onExpenseTap: (exp) => setState(() => _selectedExpense = exp),
-          onGroupTap: (grp) => setState(() => _selectedGroup = grp),
-          onSettleUpTap: () => _openSettlement(),
-          onScanReceiptTap: () => setState(() => _isScanningAndPaying = true),
-          onAddExpenseTap: () => _requestAddExpense(),
-          onSessionExpired: widget.onSignOut,
-          onCurrencyChanged: (curr) {
-            Injection.currencyPreference.setCurrency(curr);
-            if (mounted && _activeCurrency != curr) {
-              setState(() => _activeCurrency = curr);
-            }
-          },
-          onActivityTap: null,
+        TickerMode(
+          enabled: _currentIndex == 0,
+          child: OverviewScreen(
+            onExpenseTap: (exp) => setState(() => _selectedExpense = exp),
+            onGroupTap: (grp) => setState(() => _selectedGroup = grp),
+            onSettleUpTap: () => _openSettlement(),
+            onScanReceiptTap: () => setState(() => _isScanningAndPaying = true),
+            onAddExpenseTap: () => _requestAddExpense(),
+            onSessionExpired: widget.onSignOut,
+            onCurrencyChanged: (curr) {
+              Injection.currencyPreference.setCurrency(curr);
+              if (mounted && _activeCurrency != curr) {
+                setState(() => _activeCurrency = curr);
+              }
+            },
+            onActivityTap: null,
+          ),
         ),
-        GroupsListScreen(
-          defaultCurrency: _activeCurrency,
-          onGroupTap: (grp) => setState(() => _selectedGroup = grp),
-          onActivityTap: () => setState(() => _isOpenNotifications = true),
+        TickerMode(
+          enabled: _currentIndex == 1,
+          child: GroupsListScreen(
+            defaultCurrency: _activeCurrency,
+            isTabActive: _currentIndex == 1,
+            onGroupTap: (grp) => setState(() => _selectedGroup = grp),
+            onFriendTap: (friend) => setState(() => _selectedFriend = friend),
+            onActivityTap: () => setState(() => _isOpenNotifications = true),
+          ),
         ),
-        ProfileSettingsScreen(
-          currentThemeMode: widget.currentThemeMode,
-          onThemeChanged: widget.onThemeChanged,
-          onCurrencyChanged: (curr) {
-            Injection.currencyPreference.setCurrency(curr);
-            if (mounted && _activeCurrency != curr) {
-              setState(() => _activeCurrency = curr);
-            }
-          },
-          onOpenPaywall: () => setState(() => _isOpenPaywall = true),
-          onSignOut: widget.onSignOut,
-          onActivityTap: () => setState(() => _isOpenNotifications = true),
+        TickerMode(
+          enabled: _currentIndex == 2,
+          child: ProfileSettingsScreen(
+            currentThemeMode: widget.currentThemeMode,
+            isTabActive: _currentIndex == 2,
+            onThemeChanged: widget.onThemeChanged,
+            onCurrencyChanged: (curr) {
+              Injection.currencyPreference.setCurrency(curr);
+              if (mounted && _activeCurrency != curr) {
+                setState(() => _activeCurrency = curr);
+              }
+            },
+            onOpenPaywall: () => setState(() => _isOpenPaywall = true),
+            onSignOut: widget.onSignOut,
+            onActivityTap: () => setState(() => _isOpenNotifications = true),
+          ),
         ),
       ],
     );

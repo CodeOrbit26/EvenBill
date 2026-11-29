@@ -7,9 +7,13 @@ import '../config/app_config.dart';
 class SupabaseService {
   static bool _initialized = false;
   static SupabaseClient? _testClientOverride;
+  static Future<bool>? _pendingInit;
 
   /// Whether Supabase SDK has been successfully initialized
   static bool get isInitialized => _initialized || _testClientOverride != null;
+
+  /// Shared in-flight initialization future started at app launch, if any.
+  static Future<bool>? get pendingInitialization => _pendingInit;
 
   /// Safe accessor for the SupabaseClient instance (null if uninitialized)
   static SupabaseClient? get client {
@@ -22,11 +26,24 @@ class SupabaseService {
     }
   }
 
-  /// Initialize Supabase using environment-specific AppConfig
+  /// Initialize Supabase using environment-specific AppConfig (singleflight/idempotent).
   static Future<bool> initialize({
     String? url,
     String? publishableKey,
   }) async {
+    if (_initialized && url == null && publishableKey == null) {
+      return true;
+    }
+    if (_pendingInit != null && url == null && publishableKey == null) {
+      return _pendingInit!;
+    }
+    try {
+      // Handle Android Activity recreation when native/SDK instance already exists in-process.
+      final _ = Supabase.instance.client;
+      _initialized = true;
+      return true;
+    } catch (_) {}
+
     final targetUrl = url ?? AppConfig.supabaseUrl;
     final targetKey = publishableKey ?? AppConfig.supabasePublishableKey;
 
@@ -35,19 +52,25 @@ class SupabaseService {
       return false;
     }
 
-    try {
-      await Supabase.initialize(
-        url: targetUrl,
-        publishableKey: targetKey,
-        debug: kDebugMode,
-      );
-      _initialized = true;
-      debugPrint('[SupabaseService] Successfully initialized connected to $targetUrl');
-      return true;
-    } catch (e) {
-      debugPrint('[SupabaseService] Initialization error: $e');
-      return false;
-    }
+    final future = () async {
+      try {
+        await Supabase.initialize(
+          url: targetUrl,
+          publishableKey: targetKey,
+          debug: kDebugMode,
+        );
+        _initialized = true;
+        debugPrint('[SupabaseService] Successfully initialized connected to $targetUrl');
+        return true;
+      } catch (e) {
+        debugPrint('[SupabaseService] Initialization error: $e');
+        return false;
+      } finally {
+        _pendingInit = null;
+      }
+    }();
+    _pendingInit = future;
+    return future;
   }
 
   /// Tests connectivity and responsiveness to the Supabase endpoint

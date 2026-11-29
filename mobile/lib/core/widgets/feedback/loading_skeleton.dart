@@ -273,7 +273,7 @@ class InlineRefreshErrorBanner extends StatelessWidget {
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             child: const Text(
-              'Retry',
+              'Try Again',
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
             ),
           ),

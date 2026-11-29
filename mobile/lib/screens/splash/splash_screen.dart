@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/services/startup_perf.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/logo/evenbill_logo.dart';
 
@@ -19,23 +20,24 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
   @override
   void initState() {
     super.initState();
+    StartupPerf.mark('splash_init');
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1400),
+      duration: const Duration(milliseconds: 450),
     );
 
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: const Interval(0.0, 0.65, curve: Curves.easeOut)),
+      CurvedAnimation(parent: _controller, curve: const Interval(0.0, 0.75, curve: Curves.easeOut)),
     );
 
-    _scaleAnimation = Tween<double>(begin: 0.85, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: const Interval(0.0, 0.65, curve: Curves.easeOutBack)),
+    _scaleAnimation = Tween<double>(begin: 0.92, end: 1.0).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.0, 0.75, curve: Curves.easeOutBack)),
     );
 
     _controller.forward();
 
-    // Auto-proceed to onboarding after splash duration
-    Future.delayed(const Duration(milliseconds: 2200), () {
+    // Non-blocking quick transition callback once animation reveals brand mark
+    Future.delayed(const Duration(milliseconds: 350), () {
       if (mounted) {
         widget.onFinish();
       }

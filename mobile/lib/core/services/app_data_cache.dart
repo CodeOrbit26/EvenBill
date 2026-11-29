@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../models/activity_model.dart';
 import '../models/entitlement_model.dart';
@@ -7,6 +8,7 @@ import '../models/group_invitation_model.dart';
 import '../models/group_model.dart';
 import '../models/notification_model.dart';
 import '../models/user_model.dart';
+import '../network/token_storage.dart';
 
 /// Lifecycle states for loading group availability without confusing loading/errors with 0 groups.
 enum GroupLoadStatus {
@@ -22,6 +24,7 @@ class OverviewCacheSnapshot {
   final List<GroupModel> groups;
   final DateTime fetchedAt;
   final String currency;
+  final bool isPersistedColdSnapshot;
 
   const OverviewCacheSnapshot({
     required this.summary,
@@ -29,6 +32,7 @@ class OverviewCacheSnapshot {
     required this.groups,
     required this.fetchedAt,
     required this.currency,
+    this.isPersistedColdSnapshot = false,
   });
 }
 
@@ -100,13 +104,83 @@ class AppDataCache {
 
   bool isOverviewFresh({String? currency}) {
     final ov = _overview;
-    if (ov == null) return false;
+    if (ov == null || ov.isPersistedColdSnapshot) return false;
     if (currency != null &&
         currency.trim().isNotEmpty &&
         ov.currency.toUpperCase() != currency.trim().toUpperCase()) {
       return false;
     }
     return DateTime.now().difference(ov.fetchedAt) <= defaultStaleDuration;
+  }
+
+  /// Restores a previously persisted user-scoped Overview snapshot so cold starts
+  /// render balances and groups immediately before background sync finishes.
+  Future<OverviewCacheSnapshot?> restorePersistedOverview(
+    TokenStorage storage,
+    String? userId,
+  ) async {
+    final uid = userId?.trim() ?? '';
+    if (uid.isEmpty) return null;
+    bindOwner(uid);
+    if (_overview != null) return _overview;
+    try {
+      final raw = await storage.getOverviewSnapshotJson(uid);
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      if (decoded['owner_id']?.toString() != uid) return null;
+      final summaryJson = decoded['summary'] as Map<String, dynamic>?;
+      if (summaryJson == null) return null;
+      final groupsJson = decoded['groups'] as List<dynamic>? ?? const [];
+      final activitiesJson = decoded['activities'] as List<dynamic>? ?? const [];
+      final summary = ActivitySummaryModel.fromJson(summaryJson);
+      final groups = groupsJson
+          .whereType<Map<String, dynamic>>()
+          .map(GroupModel.fromJson)
+          .toList();
+      final activities = activitiesJson
+          .whereType<Map<String, dynamic>>()
+          .map(ActivityItemModel.fromJson)
+          .toList();
+      final currency = (decoded['currency']?.toString() ?? summary.currency).toUpperCase();
+      final snap = OverviewCacheSnapshot(
+        summary: summary,
+        activities: List.unmodifiable(activities),
+        groups: List.unmodifiable(groups),
+        fetchedAt: DateTime.tryParse(decoded['fetched_at']?.toString() ?? '') ??
+            DateTime.fromMillisecondsSinceEpoch(0),
+        currency: currency,
+        isPersistedColdSnapshot: true,
+      );
+      _overview = snap;
+      _groups = List.unmodifiable(groups);
+      _groupsResolved = true;
+      _groupsHasError = false;
+      _syncGroupStatus();
+      return snap;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> persistOverviewSnapshot(
+    TokenStorage storage,
+    String? userId,
+    OverviewCacheSnapshot snapshot,
+  ) async {
+    final uid = userId?.trim() ?? '';
+    if (uid.isEmpty || _ownerKey != uid) return;
+    try {
+      final payload = jsonEncode({
+        'owner_id': uid,
+        'currency': snapshot.currency,
+        'fetched_at': snapshot.fetchedAt.toIso8601String(),
+        'summary': snapshot.summary.toJson(),
+        'groups': snapshot.groups.map((g) => g.toJson()).toList(),
+        'activities': snapshot.activities.take(20).map((a) => a.toJson()).toList(),
+      });
+      await storage.saveOverviewSnapshotJson(uid, payload);
+    } catch (_) {}
   }
 
   bool isGroupsFresh() {

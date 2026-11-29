@@ -9,7 +9,9 @@ import '../network/api_client.dart';
 import '../repositories/auth_repository.dart';
 import '../network/token_storage.dart';
 import '../di/injection.dart';
+import '../services/startup_perf.dart';
 import '../services/supabase_service.dart';
+import '../utils/identity_utils.dart';
 
 /// Authentication state machine states
 enum AuthStatus { initializing, unauthenticated, authenticated, expired, error }
@@ -151,19 +153,22 @@ class AuthNotifier extends Notifier<AuthState> {
     if (!ref.mounted) return;
     final epoch = _authEpoch;
     state = const AuthState.initializing();
+    final pendingSb = SupabaseService.pendingInitialization;
+    if (pendingSb != null) {
+      await Future.wait([
+        _tokenStorage.warmUp(),
+        pendingSb.timeout(const Duration(seconds: 4), onTimeout: () => false),
+      ]);
+    } else {
+      await _tokenStorage.warmUp();
+    }
 
     // Synchronize Supabase active session to token storage if present
     final client = SupabaseService.client;
+    String? activeSbId;
     if (client != null) {
       Session? currentSession = client.auth.currentSession;
-      if (currentSession != null && currentSession.isExpired) {
-        try {
-          final refreshRes = await client.auth.refreshSession();
-          currentSession = refreshRes.session ?? currentSession;
-        } catch (_) {
-          // Leave existing session; getMe() / refreshToken() handles offline vs expired uniformly below
-        }
-      }
+      activeSbId = currentSession?.user.id;
       if (currentSession != null) {
         final existingCached = await _tokenStorage.getCachedUser();
         if (existingCached != null && existingCached.id != currentSession.user.id) {
@@ -182,10 +187,50 @@ class AuthNotifier extends Notifier<AuthState> {
     final refreshToken = await _tokenStorage.getRefreshToken();
 
     if (!hasAccess && (refreshToken == null || refreshToken.isEmpty)) {
+      StartupPerf.mark('auth_stage_b_unauthenticated');
       if (ref.mounted && epoch == _authEpoch) {
         state = const AuthState.unauthenticated();
       }
       return;
+    }
+
+    // Stage B (Instant Local Session Restoration):
+    // If a verified non-placeholder cached profile exists AND matches active Supabase user,
+    // render the authenticated shell immediately and revalidate against backend in Stage C.
+    final cachedUser = await _tokenStorage.getCachedUser();
+    final canFastRestoreCached = cachedUser != null &&
+        !isPlaceholderUserId(cachedUser.id) &&
+        !cachedUser.email.endsWith('@member.evenbill.local') &&
+        (activeSbId == null || cachedUser.id == activeSbId);
+
+    if (canFastRestoreCached && hasAccess) {
+      Injection.dataCache.bindOwner(cachedUser.id);
+      Injection.dataCache.setProfile(cachedUser);
+      Injection.currencyPreference.syncFromUser(cachedUser);
+      unawaited(
+        Injection.dataCache.restorePersistedOverview(_tokenStorage, cachedUser.id),
+      );
+      if (ref.mounted && epoch == _authEpoch) {
+        StartupPerf.mark('auth_stage_b_cached', detail: 'uid=${cachedUser.id}');
+        state = AuthState.authenticated(cachedUser);
+      }
+      unawaited(_revalidateSessionInBackground(epoch, client));
+      return;
+    }
+
+    // Cold / uncached login path: refresh if needed and validate authoritative user profile
+    if (client != null) {
+      Session? currentSession = client.auth.currentSession;
+      if (currentSession != null && currentSession.isExpired) {
+        try {
+          final refreshRes = await client.auth.refreshSession();
+          currentSession = refreshRes.session ?? currentSession;
+          await _tokenStorage.saveTokens(
+            accessToken: currentSession.accessToken,
+            refreshToken: currentSession.refreshToken ?? '',
+          );
+        } catch (_) {}
+      }
     }
 
     try {
@@ -194,6 +239,7 @@ class AuthNotifier extends Notifier<AuthState> {
         Injection.currencyPreference.syncFromUser(user);
         Injection.dataCache.bindOwner(user.id);
         if (ref.mounted && epoch == _authEpoch) {
+          StartupPerf.mark('auth_stage_b_verified');
           state = AuthState.authenticated(user);
         }
         return;
@@ -222,10 +268,11 @@ class AuthNotifier extends Notifier<AuthState> {
         } catch (refreshErr) {
           if (!ref.mounted || epoch != _authEpoch) return;
           if (refreshErr is ApiException && refreshErr.isConnectionError) {
-            final cachedUser = await _tokenStorage.getCachedUser();
+            final offlineCached = await _tokenStorage.getCachedUser();
             if (ref.mounted && epoch == _authEpoch) {
-              if (cachedUser != null) {
-                state = AuthState.authenticated(cachedUser);
+              if (offlineCached != null &&
+                  (activeSbId == null || offlineCached.id == activeSbId)) {
+                state = AuthState.authenticated(offlineCached);
               } else {
                 state = AuthState.error(refreshErr.message);
               }
@@ -233,10 +280,10 @@ class AuthNotifier extends Notifier<AuthState> {
             return;
           }
 
-          final cachedUser = await _tokenStorage.getCachedUser();
+          final expiredCached = await _tokenStorage.getCachedUser();
           await _tokenStorage.clearAll();
           if (ref.mounted && epoch == _authEpoch) {
-            state = AuthState.expired(cachedUser: cachedUser);
+            state = AuthState.expired(cachedUser: expiredCached);
           }
           return;
         }
@@ -244,13 +291,13 @@ class AuthNotifier extends Notifier<AuthState> {
 
       if (e is ApiException && e.isConnectionError) {
         // Offline or connection failure: allow cached session ONLY if it matches active Supabase sub (when present)
-        final cachedUser = await _tokenStorage.getCachedUser();
-        final activeSbId = SupabaseService.client?.auth.currentUser?.id;
-        final matchesActiveUser = cachedUser != null &&
-            (activeSbId == null || cachedUser.id == activeSbId);
+        final offlineCached = await _tokenStorage.getCachedUser();
+        final sbId = SupabaseService.client?.auth.currentUser?.id;
+        final matchesActiveUser = offlineCached != null &&
+            (sbId == null || offlineCached.id == sbId);
         if (ref.mounted && epoch == _authEpoch) {
           if (matchesActiveUser) {
-            state = AuthState.authenticated(cachedUser);
+            state = AuthState.authenticated(offlineCached);
           } else {
             state = AuthState.error(e.message);
           }
@@ -259,14 +306,55 @@ class AuthNotifier extends Notifier<AuthState> {
       }
 
       // Any other exception: fallback safely
-      final cachedUser = await _tokenStorage.getCachedUser();
+      final fallbackCached = await _tokenStorage.getCachedUser();
       if (ref.mounted && epoch == _authEpoch) {
-        if (cachedUser != null) {
-          state = AuthState.authenticated(cachedUser);
+        if (fallbackCached != null &&
+            (activeSbId == null || fallbackCached.id == activeSbId)) {
+          state = AuthState.authenticated(fallbackCached);
         } else {
           state = const AuthState.unauthenticated();
         }
       }
+    }
+  }
+
+  /// Stage C background session verification after cached UI renders immediately.
+  Future<void> _revalidateSessionInBackground(int epoch, dynamic sbClient) async {
+    try {
+      if (sbClient != null) {
+        final session = sbClient.auth.currentSession;
+        if (session != null && session.isExpired) {
+          try {
+            final refreshRes = await sbClient.auth.refreshSession();
+            final next = refreshRes.session;
+            if (next != null) {
+              await _tokenStorage.saveTokens(
+                accessToken: next.accessToken,
+                refreshToken: next.refreshToken ?? '',
+              );
+            }
+          } catch (_) {}
+        }
+      }
+      if (!ref.mounted || epoch != _authEpoch) return;
+      final freshUser = await Injection.dataCache.deduplicate(
+        'profile:me',
+        () => _authRepository.getMe().timeout(const Duration(seconds: 22)),
+      );
+      if (!ref.mounted || epoch != _authEpoch) return;
+      StartupPerf.mark('auth_stage_c_revalidated');
+      state = AuthState.authenticated(freshUser, setupSkipped: state.setupSkipped);
+    } on ApiException catch (e) {
+      if (!ref.mounted || epoch != _authEpoch) return;
+      if (e.isAuthError) {
+        final cached = await _tokenStorage.getCachedUser();
+        await _tokenStorage.clearAll();
+        if (ref.mounted && epoch == _authEpoch) {
+          state = AuthState.expired(cachedUser: cached);
+        }
+      }
+    } catch (_) {
+      // Transient timeout / offline keeps Stage B cached authenticated session cleanly
     }
   }
 

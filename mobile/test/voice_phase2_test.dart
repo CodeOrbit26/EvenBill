@@ -79,6 +79,12 @@ class _FakePhase2Transport implements VoiceAudioTransport {
   }
 
   @override
+  Future<void> commitInputAudio() async {}
+
+  @override
+  Future<void> clearInputAudioBuffer() async {}
+
+  @override
   Future<void> disconnect() async {
     _connected = false;
   }

@@ -5,29 +5,36 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/avatars/group_avatar.dart';
+import '../../core/widgets/avatars/user_avatar.dart';
 import '../../core/widgets/financial/debt_indicator_badge.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/widgets/feedback/loading_skeleton.dart';
 import '../../core/widgets/feedback/empty_state_view.dart';
 import '../../core/widgets/feedback/error_state_view.dart';
 import '../../core/di/injection.dart';
+import '../../core/models/friend_model.dart';
 import '../../core/models/group_invitation_model.dart';
 import '../../core/models/group_model.dart';
 import '../../core/network/api_client.dart';
+import '../friends/friend_details_screen.dart';
 import 'create_group_bottom_sheet.dart';
 
 class GroupsListScreen extends StatefulWidget {
   final Function(GroupModel) onGroupTap;
+  final ValueChanged<FriendModel>? onFriendTap;
   final VoidCallback? onCreateGroup;
   final String? defaultCurrency;
   final VoidCallback? onActivityTap;
+  final bool isTabActive;
 
   const GroupsListScreen({
     super.key,
     required this.onGroupTap,
+    this.onFriendTap,
     this.onCreateGroup,
     this.defaultCurrency,
     this.onActivityTap,
+    this.isTabActive = true,
   });
 
   @override
@@ -44,14 +51,67 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
   String? _refreshErrorMessage;
   List<GroupModel> _groups = [];
   List<GroupInvitationModel> _pendingInvitations = [];
+  List<FriendModel> _friends = [];
+  String? _currentUserId;
+  bool _showAllFriends = false;
   final Set<String> _processingInvites = <String>{};
+
+  List<FriendModel> _dedupeFriends(
+    List<FriendModel>? source, {
+    String? currentUserId,
+  }) {
+    if (source == null || source.isEmpty) return const <FriendModel>[];
+    final seenIds = <String>{};
+    final result = <FriendModel>[];
+    for (final f in source) {
+      if (f.id.isEmpty) continue;
+      if (currentUserId != null && f.id == currentUserId) continue;
+      if (seenIds.add(f.id)) {
+        result.add(f);
+      }
+    }
+    return result;
+  }
+
+  void _openFriend(FriendModel friend) {
+    if (widget.onFriendTap != null) {
+      widget.onFriendTap!(friend);
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (navCtx) => FriendDetailsScreen(
+          friend: friend,
+          availableGroups: _groups,
+          onGroupTap: (grp) {
+            Navigator.of(navCtx).pop();
+            widget.onGroupTap(grp);
+          },
+          onSettleUp: () => Navigator.of(navCtx).pop(),
+          onExpenseTap: (_) {},
+          onBack: () => Navigator.of(navCtx).pop(),
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
     super.initState();
+    _isLoading = widget.isTabActive;
     Injection.dataCache.overviewVersion.addListener(_onCacheInvalidated);
     Injection.dataCache.notificationsVersion.addListener(_onCacheInvalidated);
-    _restoreFromCacheAndLoad();
+    if (widget.isTabActive) {
+      _restoreFromCacheAndLoad();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant GroupsListScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isTabActive && !oldWidget.isTabActive) {
+      _restoreFromCacheAndLoad();
+    }
   }
 
   @override
@@ -62,14 +122,16 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
   }
 
   void _onCacheInvalidated() {
-    if (mounted) {
+    if (mounted && widget.isTabActive) {
       _loadGroups(forceRefresh: true);
     }
   }
 
   Future<void> _restoreFromCacheAndLoad() async {
     try {
-      final cachedUser = await Injection.authRepository.getCachedUser();
+      final cachedUser = Injection.dataCache.cachedProfile ??
+          await Injection.authRepository.getCachedUser();
+      _currentUserId = cachedUser?.id;
       Injection.dataCache.bindOwner(cachedUser?.id);
     } catch (_) {}
 
@@ -79,6 +141,10 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
       setState(() {
         _groups = Injection.dataCache.cachedGroups!;
         _pendingInvitations = Injection.dataCache.cachedPendingInvitations ?? const [];
+        _friends = _dedupeFriends(
+          Injection.dataCache.cachedFriends,
+          currentUserId: _currentUserId,
+        );
         _hasCachedContent = true;
         _isLoading = false;
       });
@@ -87,7 +153,8 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
     }
 
     if (!Injection.dataCache.isGroupsFresh() ||
-        !Injection.dataCache.isPendingInvitationsFresh()) {
+        !Injection.dataCache.isPendingInvitationsFresh() ||
+        !Injection.dataCache.isFriendsFresh()) {
       await _loadGroups(forceRefresh: !_hasCachedContent);
     }
   }
@@ -123,16 +190,31 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
           )
           .timeout(_loadTimeout)
           .catchError((_) => <GroupInvitationModel>[]);
+      final friendsFuture = forceRefresh
+          ? Injection.friendRepository
+              .listFriends()
+              .timeout(_loadTimeout)
+              .catchError((_) => _friends)
+          : Injection.dataCache
+              .deduplicate('list_friends', () => Injection.friendRepository.listFriends())
+              .timeout(_loadTimeout)
+              .catchError((_) => _friends);
 
-      final results = await Future.wait([groupsFuture, pendingFuture]);
+      final results = await Future.wait([groupsFuture, pendingFuture, friendsFuture]);
       final groups = results[0] as List<GroupModel>;
       final pending = results[1] as List<GroupInvitationModel>;
+      final friends = _dedupeFriends(
+        results[2] as List<FriendModel>,
+        currentUserId: _currentUserId,
+      );
       Injection.dataCache.setGroups(groups);
       Injection.dataCache.setPendingInvitations(pending);
+      Injection.dataCache.setFriends(friends);
       if (mounted) {
         setState(() {
           _groups = groups;
           _pendingInvitations = pending;
+          _friends = friends;
           _hasCachedContent = true;
           _isLoading = false;
           _isRefreshing = false;
@@ -535,10 +617,20 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
         ),
         const SizedBox(height: AppSpacing.md),
 
+        _buildFriendsSection(isDark),
+        const SizedBox(height: AppSpacing.md),
+
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('Active Groups (${activeGroups.length})', style: AppTypography.labelLarge(isDark)),
+            Expanded(
+              child: Text(
+                'Active Groups (${activeGroups.length})',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.labelLarge(isDark),
+              ),
+            ),
             TextButton.icon(
               icon: const Icon(Icons.add_rounded, size: 18),
               label: const Text('New Group', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
@@ -625,9 +717,13 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
                                         ),
                                       ),
                                       const SizedBox(width: 6),
-                                      Text(
-                                        '• ${grp.memberCount} ${grp.memberCount == 1 ? "member" : "members"}',
-                                        style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 11),
+                                      Expanded(
+                                        child: Text(
+                                          '• ${grp.memberCount} ${grp.memberCount == 1 ? "member" : "members"}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 11),
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -763,6 +859,300 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
           const SizedBox(height: 144),
         ],
       ],
+    );
+  }
+
+  Widget _buildFriendsSection(bool isDark) {
+    final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Text(
+                'Friends (${_friends.length})',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.labelLarge(isDark),
+              ),
+            ),
+            if (_friends.isNotEmpty)
+              TextButton(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => setState(() => _showAllFriends = !_showAllFriends),
+                child: Text(
+                  _showAllFriends ? 'Compact' : 'List View',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: accent,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        if (_friends.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: isDark ? AppColors.darkCard : Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.people_outline_rounded, size: 19, color: accent),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'People who share active groups with you will appear here.',
+                    style: AppTypography.bodySmall(isDark),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else if (_showAllFriends)
+          Container(
+            decoration: BoxDecoration(
+              color: isDark ? AppColors.darkCard : Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+              ),
+            ),
+            child: Column(
+              children: [
+                for (int i = 0; i < _friends.length; i++) ...[
+                  if (i > 0)
+                    Divider(
+                      height: 1,
+                      indent: 66,
+                      color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                    ),
+                  _buildFriendRow(_friends[i], isDark),
+                ],
+              ],
+            ),
+          )
+        else
+          SizedBox(
+            height: 132,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _friends.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 10),
+              itemBuilder: (context, index) => _buildFriendCard(
+                _friends[index],
+                isDark,
+                accent,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildFriendCard(FriendModel friend, bool isDark, Color accent) {
+    final sharedCount = friend.sharedGroupsCount > 0
+        ? friend.sharedGroupsCount
+        : friend.sharedGroups.length;
+    final groupPreview = friend.sharedGroups.take(2).map((g) => g.name).join(', ');
+    final overflowCount =
+        friend.sharedGroups.length > 2 ? friend.sharedGroups.length - 2 : 0;
+    final sharedLabel = sharedCount > 0
+        ? '$sharedCount shared ${sharedCount == 1 ? 'group' : 'groups'}'
+            '${groupPreview.isNotEmpty ? ' • $groupPreview' : ''}'
+            '${overflowCount > 0 ? ' +$overflowCount' : ''}'
+        : 'Shared connection';
+
+    return Material(
+      color: isDark ? AppColors.darkCard : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: Key('friend_row_${friend.id}'),
+        onTap: () => _openFriend(friend),
+        child: Container(
+          width: 188,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  UserAvatar(
+                    name: friend.name,
+                    imageUrl: friend.avatarUrl,
+                    size: 34,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          friend.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.titleSmall(isDark).copyWith(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                          ),
+                        ),
+                        if (friend.safeEmail.isNotEmpty)
+                          Text(
+                            friend.safeEmail,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.bodySmall(isDark).copyWith(
+                              fontSize: 10.5,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                sharedLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: accent,
+                ),
+              ),
+              const Spacer(),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  if (!friend.isSettled)
+                    Flexible(
+                      child: DebtIndicatorBadge(
+                        netAmount: friend.netBalance,
+                        currency: friend.currency,
+                      ),
+                    )
+                  else
+                    Text(
+                      'Settled',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                      ),
+                    ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 16,
+                    color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFriendRow(FriendModel friend, bool isDark) {
+    final sharedCount = friend.sharedGroupsCount > 0
+        ? friend.sharedGroupsCount
+        : friend.sharedGroups.length;
+    final groupPreview = friend.sharedGroups.take(2).map((g) => g.name).join(', ');
+    final overflowCount =
+        friend.sharedGroups.length > 2 ? friend.sharedGroups.length - 2 : 0;
+    final sharedLabel = sharedCount > 0
+        ? '$sharedCount shared ${sharedCount == 1 ? 'group' : 'groups'}'
+            '${groupPreview.isNotEmpty ? ' • $groupPreview' : ''}'
+            '${overflowCount > 0 ? ' +$overflowCount' : ''}'
+        : 'Shared connection';
+
+    return InkWell(
+      key: Key('friend_list_row_${friend.id}'),
+      borderRadius: BorderRadius.circular(16),
+      onTap: () => _openFriend(friend),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        child: Row(
+          children: [
+            UserAvatar(
+              name: friend.name,
+              imageUrl: friend.avatarUrl,
+              size: 40,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    friend.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.titleSmall(isDark).copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (friend.safeEmail.isNotEmpty) ...[
+                    const SizedBox(height: 1),
+                    Text(
+                      friend.safeEmail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.bodySmall(isDark).copyWith(fontSize: 11),
+                    ),
+                  ],
+                  const SizedBox(height: 2),
+                  Text(
+                    sharedLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (!friend.isSettled) ...[
+              const SizedBox(width: 8),
+              DebtIndicatorBadge(
+                netAmount: friend.netBalance,
+                currency: friend.currency,
+              ),
+            ],
+            const SizedBox(width: 4),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 20,
+              color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

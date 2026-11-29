@@ -21,6 +21,7 @@ import '../../core/widgets/feedback/loading_skeleton.dart';
 import '../../core/widgets/inputs/currency_picker_sheet.dart';
 import '../auth/complete_setup_modal.dart';
 import '../bank/bank_import_sheet.dart';
+import 'edit_profile_screen.dart';
 
 class ProfileSettingsScreen extends StatefulWidget {
   final ThemeMode currentThemeMode;
@@ -29,6 +30,7 @@ class ProfileSettingsScreen extends StatefulWidget {
   final VoidCallback onOpenPaywall;
   final VoidCallback onSignOut;
   final VoidCallback? onActivityTap;
+  final bool isTabActive;
 
   const ProfileSettingsScreen({
     super.key,
@@ -38,6 +40,7 @@ class ProfileSettingsScreen extends StatefulWidget {
     required this.onOpenPaywall,
     required this.onSignOut,
     this.onActivityTap,
+    this.isTabActive = true,
   });
 
   @override
@@ -64,6 +67,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   @override
   void initState() {
     super.initState();
+    _isLoading = widget.isTabActive;
     final cachedProfile = Injection.dataCache.cachedProfile;
     final cachedEnt = Injection.dataCache.cachedEntitlement;
     final cachedPrefs = Injection.dataCache.cachedNotificationPreferences;
@@ -75,7 +79,28 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     if (cachedPrefs != null) {
       _applyPreferences(cachedPrefs);
     }
-    _loadProfile(forceRefresh: false);
+    if (widget.isTabActive) {
+      _loadProfile(forceRefresh: false);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ProfileSettingsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isTabActive && !oldWidget.isTabActive) {
+      final cachedProfile = Injection.dataCache.cachedProfile;
+      final cachedEnt = Injection.dataCache.cachedEntitlement;
+      if (cachedProfile != null &&
+          !isPlaceholderUserId(cachedProfile.id) &&
+          _user?.id != cachedProfile.id) {
+        setState(() {
+          _user = cachedProfile;
+          _entitlement = cachedEnt ?? _entitlement;
+          _isLoading = false;
+        });
+      }
+      _loadProfile(forceRefresh: false);
+    }
   }
 
   void _applyPreferences(NotificationPreferenceModel prefs) {
@@ -199,154 +224,24 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     }
   }
 
-  void _showEditProfileDialog(BuildContext context) {
+  Future<void> _openEditProfileScreen(BuildContext context) async {
     if (_user == null) return;
-    final nameController = TextEditingController(text: _user!.fullName);
-    final phoneController = TextEditingController(
-      text: _user!.phoneNumber ?? '',
-    );
-    final avatarController = TextEditingController(
-      text: _user!.avatarUrl ?? '',
-    );
-    final emailReadOnlyController = TextEditingController(text: _user!.email);
-    String? inlineError;
-    bool isSaving = false;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (dialogCtx, setDialogState) => AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-          ),
-          title: const Text('Edit Profile'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  key: const Key('edit_profile_name_field'),
-                  controller: nameController,
-                  decoration: const InputDecoration(
-                    labelText: 'Display Name',
-                    prefixIcon: Icon(Icons.person_outline_rounded),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  key: const Key('edit_profile_phone_field'),
-                  controller: phoneController,
-                  decoration: const InputDecoration(
-                    labelText: 'Phone Number (Optional)',
-                    hintText: '+1 415 555 0100',
-                    prefixIcon: Icon(Icons.phone_outlined),
-                  ),
-                  keyboardType: TextInputType.phone,
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  key: const Key('edit_profile_avatar_field'),
-                  controller: avatarController,
-                  decoration: const InputDecoration(
-                    labelText: 'Avatar Photo URL (Optional)',
-                    hintText: 'https://example.com/photo.png',
-                    prefixIcon: Icon(Icons.image_outlined),
-                  ),
-                  keyboardType: TextInputType.url,
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: emailReadOnlyController,
-                  enabled: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Account Email (Read-only)',
-                    helperText: 'Bound to verified login identity',
-                    prefixIcon: Icon(Icons.lock_outline_rounded),
-                  ),
-                ),
-                if (inlineError != null) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    inlineError!,
-                    style: const TextStyle(
-                      color: AppColors.negativeRed,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: isSaving ? null : () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              key: const Key('save_profile_button'),
-              onPressed: isSaving
-                  ? null
-                  : () async {
-                      final newName = nameController.text.trim();
-                      final newPhone = phoneController.text.trim();
-                      final newAvatar = avatarController.text.trim();
-                      if (newName.isEmpty) {
-                        setDialogState(
-                          () => inlineError = 'Display name cannot be empty.',
-                        );
-                        return;
-                      }
-                      if (newAvatar.isNotEmpty &&
-                          !newAvatar.toLowerCase().startsWith('https://')) {
-                        setDialogState(
-                          () => inlineError =
-                              'Avatar URL must start with https://',
-                        );
-                        return;
-                      }
-
-                      setDialogState(() {
-                        isSaving = true;
-                        inlineError = null;
-                      });
-                      try {
-                        final updated = await Injection.authRepository
-                            .updateMe(
-                              fullName: newName,
-                              phoneNumber: newPhone,
-                              avatarUrl: newAvatar,
-                            )
-                            .timeout(const Duration(seconds: 20));
-
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        Injection.dataCache.setProfile(
-                          updated,
-                          entitlement: _entitlement,
-                        );
-                        if (mounted) {
-                          setState(() => _user = updated);
-                        }
-                        if (context.mounted) {
-                          AppSnackbar.showSuccess(
-                            context,
-                            'Profile updated successfully!',
-                          );
-                        }
-                      } catch (e) {
-                        setDialogState(() {
-                          isSaving = false;
-                          inlineError = e.toString();
-                        });
-                      }
-                    },
-              child: Text(isSaving ? 'Saving...' : 'Save'),
-            ),
-          ],
+    final updated = await Navigator.of(context).push<UserModel>(
+      MaterialPageRoute(
+        builder: (_) => EditProfileScreen(
+          user: _user!,
+          entitlement: _entitlement,
+          onProfileUpdated: (nextUser) {
+            if (mounted) {
+              setState(() => _user = nextUser);
+            }
+          },
         ),
       ),
     );
+    if (updated != null && mounted) {
+      setState(() => _user = updated);
+    }
   }
 
   void _showChangePasswordDialog(BuildContext context) {
@@ -641,7 +536,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           IconButton(
             icon: const Icon(Icons.edit_outlined),
             tooltip: 'Edit Profile',
-            onPressed: () => _showEditProfileDialog(context),
+            onPressed: () => _openEditProfileScreen(context),
           ),
         ],
       ),
@@ -840,7 +735,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                               key: const Key('edit_profile_button'),
                               icon: const Icon(Icons.edit_outlined),
                               tooltip: 'Edit Profile',
-                              onPressed: () => _showEditProfileDialog(context),
+                              onPressed: () => _openEditProfileScreen(context),
                             ),
                           ],
                         ),
@@ -979,7 +874,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                             style: const TextStyle(fontSize: 12),
                           ),
                           trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => _showEditProfileDialog(context),
+                          onTap: () => _openEditProfileScreen(context),
                         ),
                         const Divider(height: 1),
                         ListTile(

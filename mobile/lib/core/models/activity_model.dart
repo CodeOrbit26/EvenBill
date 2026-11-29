@@ -61,6 +61,26 @@ class ActivityItemModel {
     );
   }
 
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'item_type': itemType,
+      'title': title,
+      'description': description,
+      'category': category,
+      'total_amount': totalAmount,
+      'currency': currency,
+      'user_net_share': userNetShare,
+      'user_paid_amount': userPaidAmount,
+      'user_owed_amount': userOwedAmount,
+      'is_user_involved': isUserInvolved,
+      'group_id': groupId,
+      'group_name': groupName,
+      'created_by_name': createdByName,
+      'timestamp': timestamp.toIso8601String(),
+    };
+  }
+
   /// Resolves whether the authenticated user participated as a payer or split
   /// participant, falling back safely for older API payloads without the flag.
   bool resolvedIsUserInvolved({String? currentUserName}) {
@@ -110,6 +130,18 @@ class ActivitySummaryModel {
       activeGroupsCount: json['active_groups_count'] as int? ?? 0,
       activeFriendsCount: json['active_friends_count'] as int? ?? 0,
     );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'total_net_balance': totalNetBalance,
+      'you_are_owed_total': youAreOwedTotal,
+      'you_owe_total': youOweTotal,
+      'monthly_spending': monthlySpending,
+      'currency': currency,
+      'active_groups_count': activeGroupsCount,
+      'active_friends_count': activeFriendsCount,
+    };
   }
 
   factory ActivitySummaryModel.empty() {

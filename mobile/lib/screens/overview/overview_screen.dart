@@ -18,6 +18,8 @@ import '../../core/network/api_client.dart';
 import '../../core/models/activity_model.dart';
 import '../../core/models/expense_model.dart';
 import '../../core/models/group_model.dart';
+import '../../core/repositories/activity_repository.dart';
+import '../../core/services/startup_perf.dart';
 import '../../core/widgets/financial/debt_indicator_badge.dart';
 import '../groups/create_group_bottom_sheet.dart';
 
@@ -50,11 +52,13 @@ class OverviewScreen extends StatefulWidget {
 }
 
 class _OverviewScreenState extends State<OverviewScreen> {
-  static const Duration _loadTimeout = Duration(seconds: 22);
+  static const Duration _loadTimeout = Duration(seconds: 18);
 
   bool _isLoading = true;
   bool _isRefreshing = false;
   bool _hasCachedContent = false;
+  bool _isShowingColdSavedSnapshot = false;
+  int _loadSeq = 0;
   String? _errorMessage;
   String _errorTitle = 'Unable to Load Overview';
   bool _isAuthError = false;
@@ -100,22 +104,38 @@ class _OverviewScreenState extends State<OverviewScreen> {
   }
 
   Future<void> _restoreFromCacheAndLoad() async {
+    var cachedUser = Injection.dataCache.cachedProfile;
     try {
-      final cachedUser = await Injection.authRepository.getCachedUser();
+      cachedUser ??= await Injection.authRepository.getCachedUser();
       Injection.dataCache.bindOwner(cachedUser?.id);
-      await Injection.currencyPreference.load(user: cachedUser);
+      if (cachedUser != null) {
+        Injection.currencyPreference.syncFromUser(cachedUser);
+      } else {
+        await Injection.currencyPreference.load();
+      }
     } catch (_) {}
 
-    final cached = Injection.dataCache.overviewSnapshot;
+    var cached = Injection.dataCache.overviewSnapshot;
+    if (cached == null && cachedUser != null) {
+      cached = await Injection.dataCache.restorePersistedOverview(
+        Injection.tokenStorage,
+        cachedUser.id,
+      );
+    }
+
     if (cached != null && mounted) {
+      StartupPerf.mark('overview_cached_paint', detail: 'cold_persisted=${cached.isPersistedColdSnapshot}');
       setState(() {
-        _summary = cached.summary;
+        _summary = cached!.summary;
         _activities = cached.activities;
         _groups = cached.groups;
+        _hasMoreActivities = cached.activities.length >= _activityPageSize;
         _hasCachedContent = true;
+        _isShowingColdSavedSnapshot = cached.isPersistedColdSnapshot;
         _isLoading = false;
       });
     } else {
+      StartupPerf.mark('overview_skeleton_paint');
       Injection.dataCache.markGroupsLoading();
     }
 
@@ -133,6 +153,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
     bool forceRefresh = false,
   }) async {
     if (!mounted) return;
+    final seq = ++_loadSeq;
 
     final hasData = _hasCachedContent;
     setState(() {
@@ -151,7 +172,8 @@ class _OverviewScreenState extends State<OverviewScreen> {
     }
 
     try {
-      final cachedUser = await Injection.authRepository.getCachedUser();
+      final cachedUser = Injection.dataCache.cachedProfile ??
+          await Injection.authRepository.getCachedUser();
       Injection.dataCache.bindOwner(cachedUser?.id);
 
       String? requestedCurrency = currencyOverride;
@@ -166,34 +188,42 @@ class _OverviewScreenState extends State<OverviewScreen> {
 
       final cacheKey = 'overview_${requestedCurrency ?? 'auto'}';
 
-      Future<List<dynamic>> executeFetch() {
-        final summaryFuture = Injection.activityRepository.getActivitySummary(
-          currency: requestedCurrency,
-        );
-        final activitiesFuture = Injection.activityRepository.listActivity(
-          limit: 20,
-        );
-        final groupsFuture = forceRefresh
-            ? Injection.groupRepository.listGroups()
-            : Injection.dataCache.deduplicate(
-                'list_groups',
-                () => Injection.groupRepository.listGroups(),
-              );
-
-        return Future.wait([
-          summaryFuture,
-          activitiesFuture,
-          groupsFuture,
-        ]).timeout(_loadTimeout);
+      Future<ActivityOverviewBundle> executeFetchAttempt() {
+        return Injection.activityRepository
+            .getActivityOverview(
+              groupRepository: Injection.groupRepository,
+              currency: requestedCurrency,
+              limit: _activityPageSize,
+            )
+            .timeout(_loadTimeout);
       }
 
-      final results = forceRefresh
-          ? await executeFetch()
-          : await Injection.dataCache.deduplicate(cacheKey, executeFetch);
+      Future<ActivityOverviewBundle> executeFetchWithBoundedRetry() async {
+        try {
+          return await executeFetchAttempt();
+        } on TimeoutException {
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          return await executeFetchAttempt();
+        } on ApiException catch (e) {
+          if (e.isConnectionError && !e.isAuthError) {
+            await Future<void>.delayed(const Duration(milliseconds: 500));
+            return await executeFetchAttempt();
+          }
+          rethrow;
+        }
+      }
 
-      final summary = results[0] as ActivitySummaryModel;
-      final activities = results[1] as List<ActivityItemModel>;
-      final groups = results[2] as List<GroupModel>;
+      final bundle = forceRefresh
+          ? await executeFetchWithBoundedRetry()
+          : await Injection.dataCache.deduplicate(
+              cacheKey,
+              executeFetchWithBoundedRetry,
+            );
+      if (!mounted || seq != _loadSeq) return;
+
+      final summary = bundle.summary;
+      final activities = bundle.activities;
+      final groups = bundle.groups;
 
       final effectiveCurrency = (requestedCurrency != null && requestedCurrency.isNotEmpty)
           ? requestedCurrency
@@ -205,6 +235,16 @@ class _OverviewScreenState extends State<OverviewScreen> {
         groups: groups,
         currency: effectiveCurrency,
       );
+      final latestSnap = Injection.dataCache.overviewSnapshot;
+      if (cachedUser != null && latestSnap != null) {
+        unawaited(
+          Injection.dataCache.persistOverviewSnapshot(
+            Injection.tokenStorage,
+            cachedUser.id,
+            latestSnap,
+          ),
+        );
+      }
       if (effectiveCurrency.isNotEmpty) {
         await Injection.currencyPreference.setCurrency(
           effectiveCurrency,
@@ -212,13 +252,15 @@ class _OverviewScreenState extends State<OverviewScreen> {
         );
       }
 
-      if (mounted) {
+      if (mounted && seq == _loadSeq) {
+        StartupPerf.mark('overview_fresh_sync_done', detail: 'groups=${groups.length}');
         setState(() {
           _summary = summary;
           _activities = activities;
           _hasMoreActivities = activities.length >= _activityPageSize;
           _groups = groups;
           _hasCachedContent = true;
+          _isShowingColdSavedSnapshot = false;
           _isLoading = false;
           _isRefreshing = false;
           _errorMessage = null;
@@ -226,6 +268,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
         });
       }
     } on TimeoutException {
+      if (seq != _loadSeq) return;
       _handleLoadFailure(
         title: 'Request Timed Out',
         message:
@@ -233,6 +276,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
         isAuth: false,
       );
     } catch (e) {
+      if (seq != _loadSeq) return;
       if (e is ApiException) {
         String title = 'Unable to Load Overview';
         String msg = e.message;
@@ -509,9 +553,13 @@ class _OverviewScreenState extends State<OverviewScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (_isRefreshing)
-            const Padding(
-              padding: EdgeInsets.only(bottom: AppSpacing.xs),
-              child: SyncingProgressStrip(label: 'Refreshing balances...'),
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+              child: SyncingProgressStrip(
+                label: _isShowingColdSavedSnapshot
+                    ? 'Showing saved balances • Syncing...'
+                    : 'Refreshing balances...',
+              ),
             ),
           if (_refreshErrorMessage != null && !_isRefreshing)
             InlineRefreshErrorBanner(

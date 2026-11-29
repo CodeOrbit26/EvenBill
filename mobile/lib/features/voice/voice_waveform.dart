@@ -7,6 +7,7 @@ class VoiceWaveform extends StatelessWidget {
   final bool isActive;
   final bool isSpeaking;
   final bool isMuted;
+  final double height;
 
   const VoiceWaveform({
     super.key,
@@ -14,6 +15,7 @@ class VoiceWaveform extends StatelessWidget {
     required this.isActive,
     required this.isSpeaking,
     required this.isMuted,
+    this.height = 68.0,
   });
 
   @override
@@ -33,16 +35,20 @@ class VoiceWaveform extends StatelessWidget {
     final Color idleColor =
         isDark ? AppColors.darkBorder : AppColors.lightBorder;
 
+    final minBarHeight = (height * 0.16).clamp(4.0, 10.0);
+    final maxDeltaHeight = (height - minBarHeight - 6.0).clamp(12.0, 52.0);
+
     return SizedBox(
-      height: 68,
+      height: height,
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: List.generate(bars.length, (index) {
           final normalized = bars[index].clamp(0.08, 1.0);
-          final height = isActive && !isMuted
-              ? (10.0 + (normalized * 52.0)).clamp(10.0, 62.0)
-              : 10.0;
+          final barHeight = isActive && !isMuted
+              ? (minBarHeight + (normalized * maxDeltaHeight))
+                  .clamp(minBarHeight, height - 4.0)
+              : minBarHeight;
 
           return AnimatedContainer(
             duration: reduceMotion
@@ -50,7 +56,7 @@ class VoiceWaveform extends StatelessWidget {
                 : const Duration(milliseconds: 110),
             curve: Curves.easeOutCubic,
             width: 5,
-            height: height,
+            height: barHeight,
             decoration: BoxDecoration(
               color: isActive ? activeColor : idleColor,
               borderRadius: BorderRadius.circular(999),

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:dio/dio.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../constants/api_constants.dart';
+import '../services/startup_perf.dart';
 import '../services/supabase_service.dart';
 import 'token_storage.dart';
 
@@ -59,6 +60,7 @@ class ApiClient {
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
+          StartupPerf.recordStartupApiCall(options.path);
           final isPublicAuth = options.path.contains('/auth/login') ||
               options.path.contains('/auth/register') ||
               options.path.contains('/auth/refresh') ||

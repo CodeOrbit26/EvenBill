@@ -29,7 +29,10 @@ class VoiceSessionController extends ChangeNotifier {
   String? _activeCallId;
   VoiceExpenseDraft? _activeDraft;
   String? _draftSessionId;
+  VoiceSettlementProposal? _activeSettlementProposal;
+  VoiceQueryResult? _activeQueryResult;
   bool _isInterpretingTurn = false;
+  bool _isHoldingToTalk = false;
   Future<void> _turnQueue = Future<void>.value();
   String? _statusNote;
   String? _errorMessage;
@@ -61,7 +64,10 @@ class VoiceSessionController extends ChangeNotifier {
       List<VoiceTranscriptEntry>.unmodifiable(_transcripts);
   VoiceSessionCredentials? get activeSession => _activeSession;
   VoiceExpenseDraft? get activeDraft => _activeDraft;
+  VoiceSettlementProposal? get activeSettlementProposal => _activeSettlementProposal;
+  VoiceQueryResult? get activeQueryResult => _activeQueryResult;
   bool get isInterpretingTurn => _isInterpretingTurn;
+  bool get isHoldingToTalk => _isHoldingToTalk;
   String? get statusNote => _statusNote;
   String? get errorMessage => _errorMessage;
 
@@ -166,6 +172,86 @@ class VoiceSessionController extends ChangeNotifier {
     }
   }
 
+  Future<void> beginHoldToTalk() async {
+    if (_isDisposed) return;
+    _isHoldingToTalk = true;
+    _errorMessage = null;
+    _statusNote = null;
+
+    if (!isSessionActive) {
+      _safeNotify();
+      await startSession();
+      if (_isDisposed) return;
+      if (!_isHoldingToTalk && isSessionActive) {
+        // User released before initial WebRTC connect completed: mute safely without processing
+        _isMuted = true;
+        _userSpeaking = false;
+        await _transport.setMuted(true);
+        _updateLevel(0.0);
+        _statusNote = 'Hold the mic button while speaking, then release.';
+        _syncLiveState();
+        _safeNotify();
+      }
+      return;
+    }
+
+    if (_assistantSpeaking) {
+      await interruptAssistant();
+    }
+    await _transport.clearInputAudioBuffer();
+    if (_isMuted) {
+      _isMuted = false;
+      await _transport.setMuted(false);
+    }
+    _syncLiveState();
+    _safeNotify();
+  }
+
+  Future<void> endHoldToTalk() async {
+    if (_isDisposed) return;
+    final wasHolding = _isHoldingToTalk;
+    _isHoldingToTalk = false;
+    if (!wasHolding || !isSessionActive) {
+      _safeNotify();
+      return;
+    }
+
+    // Brief tail to capture final syllable before muting & committing
+    await Future<void>.delayed(const Duration(milliseconds: 160));
+    if (_isDisposed) return;
+
+    if (isSessionActive && !_isMuted) {
+      _isMuted = true;
+      _userSpeaking = false;
+      await _transport.setMuted(true);
+      await _transport.commitInputAudio();
+      _updateLevel(0.0);
+      _syncLiveState();
+    }
+    _safeNotify();
+  }
+
+  Future<void> cancelHoldToTalk() async {
+    if (_isDisposed) return;
+    _isHoldingToTalk = false;
+    if (_state == VoiceConnectionState.checkingPermission ||
+        _state == VoiceConnectionState.creatingSession ||
+        _state == VoiceConnectionState.connecting) {
+      await disconnect(statusMessage: 'Voice capture canceled.');
+      return;
+    }
+    if (isSessionActive) {
+      _isMuted = true;
+      _userSpeaking = false;
+      await _transport.setMuted(true);
+      await _transport.clearInputAudioBuffer();
+      _updateLevel(0.0);
+      _statusNote = 'Voice capture canceled.';
+      _syncLiveState();
+    }
+    _safeNotify();
+  }
+
   Future<void> retry() => startSession();
 
   Future<void> openAppSettings() => _permissionService.openDeviceAppSettings();
@@ -218,6 +304,7 @@ class VoiceSessionController extends ChangeNotifier {
 
     _activeSession = null;
     _activeCallId = null;
+    _isHoldingToTalk = false;
     _isMuted = false;
     _userSpeaking = false;
     _assistantSpeaking = false;
@@ -227,6 +314,8 @@ class VoiceSessionController extends ChangeNotifier {
       _transcripts.clear();
       _activeDraft = null;
       _draftSessionId = null;
+      _activeSettlementProposal = null;
+      _activeQueryResult = null;
     }
     _isInterpretingTurn = false;
     _errorMessage = null;
@@ -257,6 +346,8 @@ class VoiceSessionController extends ChangeNotifier {
     final sid = _activeSession?.sessionId ?? _draftSessionId;
     _activeDraft = null;
     _draftSessionId = null;
+    _activeSettlementProposal = null;
+    _activeQueryResult = null;
     _statusNote = 'Expense draft canceled. Nothing was saved.';
     _safeNotify();
     if (sid != null && sid.isNotEmpty) {
@@ -309,11 +400,25 @@ class VoiceSessionController extends ChangeNotifier {
       );
       if (_isDisposed || _activeSession?.sessionId != sessionId) return;
 
-      if (result.draft.status == VoiceDraftStatus.cancelled) {
+      if (result.intent == 'PREPARE_SETTLEMENT') {
+        _activeDraft = null;
+        _activeQueryResult = null;
+        _activeSettlementProposal = result.settlementProposal;
+        _statusNote = result.clarificationQuestion;
+      } else if (result.intent == 'FINANCIAL_QUERY') {
+        _activeDraft = null;
+        _activeSettlementProposal = null;
+        _activeQueryResult = result.queryResult;
+        _statusNote = null;
+      } else if (result.draft.status == VoiceDraftStatus.cancelled) {
         _activeDraft = null;
         _draftSessionId = null;
+        _activeSettlementProposal = null;
+        _activeQueryResult = null;
         _statusNote = 'Expense draft canceled. Nothing was saved.';
       } else if (result.draft.hasVisibleContent) {
+        _activeSettlementProposal = null;
+        _activeQueryResult = null;
         _activeDraft = result.draft;
         _draftSessionId = sessionId;
         _statusNote = null;
@@ -323,6 +428,8 @@ class VoiceSessionController extends ChangeNotifier {
       final shouldSurfaceSpeech = speech.isNotEmpty &&
           (result.intent != 'CHITCHAT_OR_QUESTION' ||
               result.draft.hasVisibleContent ||
+              result.settlementProposal != null ||
+              result.queryResult != null ||
               appendUserBubble ||
               result.draft.status == VoiceDraftStatus.cancelled);
 
@@ -362,6 +469,8 @@ class VoiceSessionController extends ChangeNotifier {
     _transcripts.clear();
     _activeDraft = null;
     _draftSessionId = null;
+    _activeSettlementProposal = null;
+    _activeQueryResult = null;
     _safeNotify();
   }
 
@@ -371,6 +480,7 @@ class VoiceSessionController extends ChangeNotifier {
     if (lifecycleState == AppLifecycleState.paused ||
         lifecycleState == AppLifecycleState.hidden ||
         lifecycleState == AppLifecycleState.detached) {
+      _isHoldingToTalk = false;
       if (isSessionActive) {
         await disconnect(
           statusMessage:
@@ -409,6 +519,7 @@ class VoiceSessionController extends ChangeNotifier {
   }
 
   Future<void> _cleanupTransportOnly() async {
+    if (!_transport.isConnected) return;
     try {
       await _transport.disconnect();
     } catch (_) {}

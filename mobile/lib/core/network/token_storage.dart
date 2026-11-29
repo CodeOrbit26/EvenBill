@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -12,10 +13,14 @@ class TokenStorage {
   static const _keyRememberEmail = 'evenbill_remember_email_enabled';
   static const _keySetupSkippedPrefix = 'evenbill_setup_skipped_';
   static const _keyThemeMode = 'evenbill_theme_mode';
+  static const _keyOverviewSnapshotPrefix = 'evenbill_overview_snapshot_';
 
   final FlutterSecureStorage _storage;
   final Map<String, String> _fallback = {};
   bool _initializedFreshInstall = false;
+  bool _warmedUp = false;
+  bool _readAllSucceeded = false;
+  Future<void>? _warmUpFuture;
 
   bool get _isTest {
     try {
@@ -49,36 +54,69 @@ class TokenStorage {
     } catch (_) {}
   }
 
+  Future<void> warmUp() {
+    if (_warmedUp || _isTest) {
+      _warmedUp = true;
+      return Future<void>.value();
+    }
+    return _warmUpFuture ??= _performWarmUp();
+  }
+
+  Future<void> _performWarmUp() async {
+    try {
+      await ensureFreshInstallCheck();
+      final all = await _storage.readAll().timeout(
+        const Duration(milliseconds: 3000),
+      );
+      _fallback.addAll(all);
+      _readAllSucceeded = true;
+    } catch (_) {
+      // Leave _readAllSucceeded = false so single-key reads fall back to _storage.read
+      _readAllSucceeded = false;
+    } finally {
+      _warmedUp = true;
+      _warmUpFuture = null;
+    }
+  }
+
+  Future<String?> _readCachedOrStore(String key) async {
+    if (_fallback.containsKey(key)) {
+      return _fallback[key];
+    }
+    if (_isTest || _readAllSucceeded) {
+      return _fallback[key];
+    }
+    await ensureFreshInstallCheck();
+    if (_fallback.containsKey(key)) return _fallback[key];
+    try {
+      final val = await _storage.read(key: key).timeout(
+        const Duration(milliseconds: 1200),
+      );
+      if (val != null) {
+        _fallback[key] = val;
+      }
+      return val ?? _fallback[key];
+    } catch (_) {
+      return _fallback[key];
+    }
+  }
+
   Future<void> saveTokens({required String accessToken, required String refreshToken}) async {
     await ensureFreshInstallCheck();
     _fallback[_keyAccessToken] = accessToken;
     _fallback[_keyRefreshToken] = refreshToken;
     if (_isTest) return;
     try {
-      await _storage.write(key: _keyAccessToken, value: accessToken);
-      await _storage.write(key: _keyRefreshToken, value: refreshToken);
+      await Future.wait([
+        _storage.write(key: _keyAccessToken, value: accessToken),
+        _storage.write(key: _keyRefreshToken, value: refreshToken),
+      ]);
     } catch (_) {}
   }
 
-  Future<String?> getAccessToken() async {
-    await ensureFreshInstallCheck();
-    if (_isTest) return _fallback[_keyAccessToken];
-    try {
-      return await _storage.read(key: _keyAccessToken) ?? _fallback[_keyAccessToken];
-    } catch (_) {
-      return _fallback[_keyAccessToken];
-    }
-  }
+  Future<String?> getAccessToken() => _readCachedOrStore(_keyAccessToken);
 
-  Future<String?> getRefreshToken() async {
-    await ensureFreshInstallCheck();
-    if (_isTest) return _fallback[_keyRefreshToken];
-    try {
-      return await _storage.read(key: _keyRefreshToken) ?? _fallback[_keyRefreshToken];
-    } catch (_) {
-      return _fallback[_keyRefreshToken];
-    }
-  }
+  Future<String?> getRefreshToken() => _readCachedOrStore(_keyRefreshToken);
 
   Future<void> saveUser(UserModel user) async {
     await ensureFreshInstallCheck();
@@ -118,16 +156,8 @@ class TokenStorage {
     } catch (_) {}
   }
 
-  Future<String?> getDefaultCurrency({String? userId}) async {
-    await ensureFreshInstallCheck();
-    final key = _currencyKeyForUser(userId);
-    if (_isTest) return _fallback[key];
-    try {
-      return await _storage.read(key: key) ?? _fallback[key];
-    } catch (_) {
-      return _fallback[key];
-    }
-  }
+  Future<String?> getDefaultCurrency({String? userId}) =>
+      _readCachedOrStore(_currencyKeyForUser(userId));
 
   Future<void> saveLastEmail(String email) async {
     await ensureFreshInstallCheck();
@@ -147,26 +177,10 @@ class TokenStorage {
     } catch (_) {}
   }
 
-  Future<String?> getLastEmail() async {
-    await ensureFreshInstallCheck();
-    if (_isTest) return _fallback[_keyLastEmail];
-    try {
-      return await _storage.read(key: _keyLastEmail) ?? _fallback[_keyLastEmail];
-    } catch (_) {
-      return _fallback[_keyLastEmail];
-    }
-  }
+  Future<String?> getLastEmail() => _readCachedOrStore(_keyLastEmail);
 
-  Future<bool> isRememberEmailEnabled() async {
-    await ensureFreshInstallCheck();
-    if (_isTest) return _fallback[_keyRememberEmail] == 'true';
-    try {
-      final val = await _storage.read(key: _keyRememberEmail);
-      return val == 'true' || _fallback[_keyRememberEmail] == 'true';
-    } catch (_) {
-      return _fallback[_keyRememberEmail] == 'true';
-    }
-  }
+  Future<bool> isRememberEmailEnabled() async =>
+      (await _readCachedOrStore(_keyRememberEmail)) == 'true';
 
   Future<void> setRememberEmailEnabled(bool enabled) async {
     await ensureFreshInstallCheck();
@@ -178,14 +192,7 @@ class TokenStorage {
   }
 
   Future<UserModel?> getCachedUser() async {
-    await ensureFreshInstallCheck();
-    String? str;
-    if (!_isTest) {
-      try {
-        str = await _storage.read(key: _keyUser);
-      } catch (_) {}
-    }
-    str ??= _fallback[_keyUser];
+    final str = await _readCachedOrStore(_keyUser);
     if (str == null) return null;
     try {
       final map = jsonDecode(str) as Map<String, dynamic>;
@@ -195,11 +202,35 @@ class TokenStorage {
     }
   }
 
+  Future<void> saveOverviewSnapshotJson(String userId, String jsonStr) async {
+    final cleanUid = userId.trim();
+    if (cleanUid.isEmpty) return;
+    await ensureFreshInstallCheck();
+    final key = '$_keyOverviewSnapshotPrefix$cleanUid';
+    _fallback[key] = jsonStr;
+    if (_isTest) return;
+    try {
+      await _storage.write(key: key, value: jsonStr);
+    } catch (_) {}
+  }
+
+  Future<String?> getOverviewSnapshotJson(String userId) async {
+    final cleanUid = userId.trim();
+    if (cleanUid.isEmpty) return null;
+    return _readCachedOrStore('$_keyOverviewSnapshotPrefix$cleanUid');
+  }
+
   Future<void> clearAll({bool clearRememberedEmail = false}) async {
+    final overviewKeys = _fallback.keys
+        .where((k) => k.startsWith(_keyOverviewSnapshotPrefix))
+        .toList();
     _fallback.remove(_keyAccessToken);
     _fallback.remove(_keyRefreshToken);
     _fallback.remove(_keyUser);
     _fallback.remove(_keyDefaultCurrency);
+    for (final ok in overviewKeys) {
+      _fallback.remove(ok);
+    }
     if (clearRememberedEmail) {
       _fallback.remove(_keyLastEmail);
       _fallback.remove(_keyRememberEmail);
@@ -210,6 +241,9 @@ class TokenStorage {
       await _storage.delete(key: _keyRefreshToken);
       await _storage.delete(key: _keyUser);
       await _storage.delete(key: _keyDefaultCurrency);
+      for (final ok in overviewKeys) {
+        await _storage.delete(key: ok);
+      }
       if (clearRememberedEmail) {
         await _storage.delete(key: _keyLastEmail);
         await _storage.delete(key: _keyRememberEmail);
@@ -232,17 +266,8 @@ class TokenStorage {
     } catch (_) {}
   }
 
-  Future<bool> isSetupSkipped(String userId) async {
-    await ensureFreshInstallCheck();
-    final key = '$_keySetupSkippedPrefix$userId';
-    if (_isTest) return _fallback[key] == 'true';
-    try {
-      final val = await _storage.read(key: key);
-      return val == 'true' || _fallback[key] == 'true';
-    } catch (_) {
-      return _fallback[key] == 'true';
-    }
-  }
+  Future<bool> isSetupSkipped(String userId) async =>
+      (await _readCachedOrStore('$_keySetupSkippedPrefix$userId')) == 'true';
 
   Future<void> saveThemeMode(String modeName) async {
     await ensureFreshInstallCheck();
@@ -254,21 +279,16 @@ class TokenStorage {
     } catch (_) {}
   }
 
-  Future<String?> getThemeMode() async {
-    await ensureFreshInstallCheck();
-    if (_isTest) return _fallback[_keyThemeMode];
-    try {
-      return await _storage.read(key: _keyThemeMode) ?? _fallback[_keyThemeMode];
-    } catch (_) {
-      return _fallback[_keyThemeMode];
-    }
-  }
+  Future<String?> getThemeMode() => _readCachedOrStore(_keyThemeMode);
 }
 
 class InMemoryTokenStorage extends TokenStorage {
   final Map<String, String> _memory = {};
 
   InMemoryTokenStorage() : super();
+
+  @override
+  Future<void> warmUp() async {}
 
   @override
   Future<void> ensureFreshInstallCheck() async {}
@@ -333,11 +353,21 @@ class InMemoryTokenStorage extends TokenStorage {
   }
 
   @override
+  Future<void> saveOverviewSnapshotJson(String userId, String jsonStr) async {
+    _memory['overview_snapshot_${userId.trim()}'] = jsonStr;
+  }
+
+  @override
+  Future<String?> getOverviewSnapshotJson(String userId) async =>
+      _memory['overview_snapshot_${userId.trim()}'];
+
+  @override
   Future<void> clearAll({bool clearRememberedEmail = false}) async {
     _memory.remove('access_token');
     _memory.remove('refresh_token');
     _memory.remove('user');
     _memory.remove('default_currency');
+    _memory.removeWhere((k, _) => k.startsWith('overview_snapshot_'));
     if (clearRememberedEmail) {
       _memory.remove('last_email');
       _memory.remove('remember_email');

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/config/app_config.dart';
@@ -10,16 +11,27 @@ import 'screens/auth/sign_in_screen.dart';
 import 'screens/auth/registration_screen.dart';
 import 'screens/shell/app_navigation_shell.dart';
 import 'core/di/injection.dart';
+import 'core/services/startup_perf.dart';
 import 'core/services/supabase_service.dart';
 
 Future<void> main() async {
+  StartupPerf.resetForMeasurement();
   WidgetsFlutterBinding.ensureInitialized();
   debugPrint(
     '[AppConfig] env=${AppConfig.environmentName} api=${AppConfig.apiBaseUrl}',
   );
-  await SupabaseService.initialize();
-  final savedThemeRaw = await Injection.tokenStorage.getThemeMode();
+  // Stage A: kick off Supabase SDK hydration concurrently without blocking first paint,
+  // and wait briefly for local token/theme warm-up before rendering the app shell.
+  unawaited(SupabaseService.initialize());
+  await Future.any<void>([
+    Injection.tokenStorage.warmUp(),
+    Future<void>.delayed(const Duration(milliseconds: 550)),
+  ]);
+  final savedThemeRaw = await Injection.tokenStorage
+      .getThemeMode()
+      .timeout(const Duration(milliseconds: 250), onTimeout: () => null);
   final initialThemeMode = parseThemeModeName(savedThemeRaw);
+  StartupPerf.mark('main_init_done');
   runApp(EvenBillApp(useRouter: true, initialThemeMode: initialThemeMode));
 }
 

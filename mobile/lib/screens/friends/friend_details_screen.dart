@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/widgets/avatars/group_avatar.dart';
 import '../../core/widgets/avatars/user_avatar.dart';
 import '../../core/widgets/financial/amount_display.dart';
 import '../../core/widgets/financial/expense_row.dart';
 import '../../core/widgets/buttons/primary_button.dart';
 import '../../core/di/injection.dart';
 import '../../core/models/friend_model.dart';
+import '../../core/models/group_model.dart';
 import '../../core/models/expense_model.dart';
 import '../../core/utils/identity_utils.dart';
 
@@ -15,6 +17,8 @@ class FriendDetailsScreen extends StatefulWidget {
   final FriendModel friend;
   final VoidCallback onSettleUp;
   final Function(ExpenseModel) onExpenseTap;
+  final ValueChanged<GroupModel>? onGroupTap;
+  final List<GroupModel>? availableGroups;
   final VoidCallback onBack;
 
   const FriendDetailsScreen({
@@ -22,6 +26,8 @@ class FriendDetailsScreen extends StatefulWidget {
     required this.friend,
     required this.onSettleUp,
     required this.onExpenseTap,
+    this.onGroupTap,
+    this.availableGroups,
     required this.onBack,
   });
 
@@ -31,9 +37,46 @@ class FriendDetailsScreen extends StatefulWidget {
 
 class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
   bool _isLoading = true;
+  bool _isOpeningGroup = false;
   double _currentNetBalance = 0.0;
   String? _currentUserId;
   List<ExpenseModel> _sharedExpenses = [];
+
+  List<({FriendSharedGroup summary, GroupModel? fullGroup})> _resolveSharedGroups() {
+    final cached = widget.availableGroups ??
+        Injection.dataCache.cachedGroups ??
+        const <GroupModel>[];
+    final byId = <String, GroupModel>{
+      for (final g in cached.where((g) => !g.isArchived)) g.id: g,
+    };
+    return widget.friend.sharedGroups
+        .map((sg) => (summary: sg, fullGroup: byId[sg.id]))
+        .toList();
+  }
+
+  Future<void> _openSharedGroup(
+    FriendSharedGroup summary,
+    GroupModel? resolvedGroup,
+  ) async {
+    if (widget.onGroupTap == null || _isOpeningGroup) return;
+    if (resolvedGroup != null) {
+      widget.onGroupTap!(resolvedGroup);
+      return;
+    }
+    setState(() => _isOpeningGroup = true);
+    try {
+      final fetched = await Injection.groupRepository.getGroupDetails(summary.id);
+      if (mounted) {
+        widget.onGroupTap!(fetched.group);
+      }
+    } catch (_) {
+      // Fallback: ignore silently if group cannot be resolved right now
+    } finally {
+      if (mounted) {
+        setState(() => _isOpeningGroup = false);
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -110,19 +153,25 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
               padding: const EdgeInsets.all(22),
               child: Column(
                 children: [
-                  UserAvatar(name: widget.friend.name, size: 68),
+                  UserAvatar(
+                    name: widget.friend.name,
+                    imageUrl: widget.friend.avatarUrl,
+                    size: 68,
+                  ),
                   const SizedBox(height: AppSpacing.sm + 2),
                   Text(
                     widget.friend.name,
                     style: AppTypography.titleLarge(isDark).copyWith(fontWeight: FontWeight.w800, fontSize: 20),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    widget.friend.email,
-                    style: AppTypography.bodyMedium(isDark).copyWith(
-                      color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                  if (widget.friend.safeEmail.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.friend.safeEmail,
+                      style: AppTypography.bodyMedium(isDark).copyWith(
+                        color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                      ),
                     ),
-                  ),
+                  ],
                   const SizedBox(height: AppSpacing.md),
                   const Divider(height: 1),
                   const SizedBox(height: AppSpacing.md),
@@ -174,6 +223,99 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
               ),
             ),
             const SizedBox(height: AppSpacing.lg),
+
+            Builder(
+              builder: (context) {
+                final sharedGroups = _resolveSharedGroups();
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Shared Groups (${sharedGroups.length})',
+                          style: AppTypography.labelLarge(isDark),
+                        ),
+                        if (_isOpeningGroup)
+                          const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    if (sharedGroups.isEmpty)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: isDark ? AppColors.darkCard : Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                          ),
+                        ),
+                        child: Text(
+                          'No active shared groups yet.',
+                          style: AppTypography.bodySmall(isDark),
+                        ),
+                      )
+                    else
+                      ...sharedGroups.map((entry) {
+                        final sg = entry.summary;
+                        final canOpen = widget.onGroupTap != null;
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Material(
+                            color: isDark ? AppColors.darkCard : Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              side: BorderSide(
+                                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                              ),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: ListTile(
+                              onTap: canOpen
+                                  ? () => _openSharedGroup(sg, entry.fullGroup)
+                                  : null,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 4,
+                              ),
+                              leading: GroupAvatar(
+                                groupId: sg.id,
+                                groupType: sg.groupType,
+                                iconKey: sg.iconKey,
+                                accentColor: sg.accentColor,
+                                size: 40,
+                              ),
+                              title: Text(
+                                sg.name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              subtitle: Text(
+                                sg.groupType[0].toUpperCase() +
+                                    sg.groupType.substring(1).toLowerCase(),
+                                style: AppTypography.bodySmall(isDark),
+                              ),
+                              trailing: canOpen
+                                  ? const Icon(Icons.chevron_right_rounded, size: 20)
+                                  : null,
+                            ),
+                          ),
+                        );
+                      }),
+                    const SizedBox(height: AppSpacing.lg),
+                  ],
+                );
+              },
+            ),
 
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,

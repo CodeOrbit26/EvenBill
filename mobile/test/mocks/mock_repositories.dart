@@ -24,6 +24,7 @@ import 'package:evenbill/core/models/fx_model.dart';
 import 'package:evenbill/core/models/bank_model.dart';
 import 'package:evenbill/core/models/notification_model.dart';
 import 'package:evenbill/core/repositories/notification_repository.dart';
+import 'package:evenbill/core/di/injection.dart';
 
 class MockAuthRepository extends AuthRepository {
   UserModel currentUser = const UserModel(
@@ -905,6 +906,24 @@ class MockActivityRepository extends ActivityRepository {
   @override
   Future<ActivitySummaryModel> getActivitySummary({String? currency}) async =>
       summary;
+
+  @override
+  Future<ActivityOverviewBundle> getActivityOverview({
+    required GroupRepository groupRepository,
+    String? currency,
+    int limit = 20,
+  }) async {
+    final results = await Future.wait([
+      getActivitySummary(currency: currency),
+      listActivity(limit: limit),
+      groupRepository.listGroups(),
+    ]);
+    return ActivityOverviewBundle(
+      summary: results[0] as ActivitySummaryModel,
+      activities: results[1] as List<ActivityItemModel>,
+      groups: results[2] as List<GroupModel>,
+    );
+  }
 }
 
 class MockSubscriptionRepository extends SubscriptionRepository {

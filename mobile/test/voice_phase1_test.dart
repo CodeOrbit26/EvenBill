@@ -183,6 +183,12 @@ class _FakeVoiceTransport implements VoiceAudioTransport {
   Future<void> speakText(String text) async {}
 
   @override
+  Future<void> commitInputAudio() async {}
+
+  @override
+  Future<void> clearInputAudioBuffer() async {}
+
+  @override
   Future<void> disconnect() async {
     _connected = false;
     disconnectCalls++;

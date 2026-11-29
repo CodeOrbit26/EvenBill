@@ -465,6 +465,81 @@ class VoiceExpenseDraft {
 }
 
 @immutable
+class VoiceSettlementProposal {
+  final String recipientId;
+  final String recipientName;
+  final double amount;
+  final String currency;
+  final double? verifiedOwedAmount;
+  final VoiceDraftGroup? group;
+  final String paymentMethod;
+  final bool draftOnly;
+  final bool readyForConfirmation;
+  final String? note;
+
+  const VoiceSettlementProposal({
+    required this.recipientId,
+    required this.recipientName,
+    required this.amount,
+    required this.currency,
+    this.verifiedOwedAmount,
+    this.group,
+    this.paymentMethod = 'UPI',
+    this.draftOnly = true,
+    this.readyForConfirmation = true,
+    this.note,
+  });
+
+  factory VoiceSettlementProposal.fromJson(Map<String, dynamic> json) {
+    return VoiceSettlementProposal(
+      recipientId: (json['recipient_id'] ?? '').toString(),
+      recipientName: (json['recipient_name'] ?? 'Member').toString(),
+      amount: double.tryParse(json['amount']?.toString() ?? '0') ?? 0.0,
+      currency: (json['currency'] ?? 'INR').toString().toUpperCase(),
+      verifiedOwedAmount: json['verified_owed_amount'] != null
+          ? double.tryParse(json['verified_owed_amount'].toString())
+          : null,
+      group: json['group'] is Map<String, dynamic>
+          ? VoiceDraftGroup.fromJson(json['group'] as Map<String, dynamic>)
+          : null,
+      paymentMethod: (json['payment_method'] ?? 'UPI').toString(),
+      draftOnly: json['draft_only'] as bool? ?? true,
+      readyForConfirmation: json['ready_for_confirmation'] as bool? ?? true,
+      note: json['note']?.toString(),
+    );
+  }
+}
+
+@immutable
+class VoiceQueryResult {
+  final String topic;
+  final String headline;
+  final String summary;
+  final String? suggestedRoute;
+  final List<String> highlights;
+
+  const VoiceQueryResult({
+    required this.topic,
+    required this.headline,
+    required this.summary,
+    this.suggestedRoute,
+    this.highlights = const [],
+  });
+
+  factory VoiceQueryResult.fromJson(Map<String, dynamic> json) {
+    return VoiceQueryResult(
+      topic: (json['topic'] ?? 'APP_HELP').toString(),
+      headline: (json['headline'] ?? 'EvenBill Assistant').toString(),
+      summary: (json['summary'] ?? '').toString(),
+      suggestedRoute: json['suggested_route']?.toString(),
+      highlights: (json['highlights'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+    );
+  }
+}
+
+@immutable
 class VoiceTurnResult {
   final String sessionId;
   final String intent;
@@ -473,6 +548,8 @@ class VoiceTurnResult {
   final String? clarificationQuestion;
   final String assistantSpeech;
   final VoiceExpenseDraft draft;
+  final VoiceSettlementProposal? settlementProposal;
+  final VoiceQueryResult? queryResult;
 
   const VoiceTurnResult({
     required this.sessionId,
@@ -482,6 +559,8 @@ class VoiceTurnResult {
     this.clarificationQuestion,
     required this.assistantSpeech,
     required this.draft,
+    this.settlementProposal,
+    this.queryResult,
   });
 
   factory VoiceTurnResult.fromJson(Map<String, dynamic> json) {
@@ -496,6 +575,16 @@ class VoiceTurnResult {
       clarificationQuestion: json['clarification_question']?.toString(),
       assistantSpeech: (json['assistant_speech'] ?? '').toString(),
       draft: VoiceExpenseDraft.fromJson(draftMap),
+      settlementProposal: json['settlement_proposal'] is Map<String, dynamic>
+          ? VoiceSettlementProposal.fromJson(
+              json['settlement_proposal'] as Map<String, dynamic>,
+            )
+          : null,
+      queryResult: json['query_result'] is Map<String, dynamic>
+          ? VoiceQueryResult.fromJson(
+              json['query_result'] as Map<String, dynamic>,
+            )
+          : null,
     );
   }
 }
