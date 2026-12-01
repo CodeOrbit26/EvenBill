@@ -88,10 +88,20 @@ class AppDataCache {
   final ValueNotifier<GroupLoadStatus> groupStatusNotifier =
       ValueNotifier<GroupLoadStatus>(GroupLoadStatus.loading);
   final ValueNotifier<int> overviewVersion = ValueNotifier<int>(0);
+  final ValueNotifier<bool> initialOverviewSettledNotifier =
+      ValueNotifier<bool>(false);
   final ValueNotifier<int> unreadNotificationsNotifier = ValueNotifier<int>(0);
   final ValueNotifier<int> notificationsVersion = ValueNotifier<int>(0);
 
   final Map<String, Future<dynamic>> _inFlight = <String, Future<dynamic>>{};
+
+  bool get hasInitialOverviewSettled => initialOverviewSettledNotifier.value;
+
+  void markInitialOverviewSettled() {
+    if (!initialOverviewSettledNotifier.value) {
+      initialOverviewSettledNotifier.value = true;
+    }
+  }
 
   /// Ensures cache state is strictly isolated to the active user session.
   void bindOwner(String? userId) {
@@ -468,6 +478,7 @@ class AppDataCache {
     _groupDashboards.clear();
     _inFlight.clear();
     groupStatusNotifier.value = GroupLoadStatus.loading;
+    initialOverviewSettledNotifier.value = false;
     unreadNotificationsNotifier.value = 0;
     overviewVersion.value = 0;
     notificationsVersion.value = 0;

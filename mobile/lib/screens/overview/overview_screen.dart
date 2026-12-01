@@ -52,7 +52,8 @@ class OverviewScreen extends StatefulWidget {
 }
 
 class _OverviewScreenState extends State<OverviewScreen> {
-  static const Duration _loadTimeout = Duration(seconds: 18);
+  static const Duration _loadTimeout = Duration(seconds: 22);
+  static const Duration _coldStartLoadTimeout = Duration(seconds: 38);
 
   bool _isLoading = true;
   bool _isRefreshing = false;
@@ -105,15 +106,20 @@ class _OverviewScreenState extends State<OverviewScreen> {
 
   Future<void> _restoreFromCacheAndLoad() async {
     var cachedUser = Injection.dataCache.cachedProfile;
-    try {
-      cachedUser ??= await Injection.authRepository.getCachedUser();
-      Injection.dataCache.bindOwner(cachedUser?.id);
-      if (cachedUser != null) {
-        Injection.currencyPreference.syncFromUser(cachedUser);
-      } else {
-        await Injection.currencyPreference.load();
-      }
-    } catch (_) {}
+    if (cachedUser == null) {
+      try {
+        cachedUser = await Injection.authRepository.getCachedUser();
+        Injection.dataCache.bindOwner(cachedUser?.id);
+        if (cachedUser != null) {
+          Injection.currencyPreference.syncFromUser(cachedUser);
+        } else {
+          await Injection.currencyPreference.load();
+        }
+      } catch (_) {}
+    } else {
+      Injection.dataCache.bindOwner(cachedUser.id);
+      Injection.currencyPreference.syncFromUser(cachedUser);
+    }
 
     var cached = Injection.dataCache.overviewSnapshot;
     if (cached == null && cachedUser != null) {
@@ -143,7 +149,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
     final skipAutoRefetch = cached != null &&
         Injection.dataCache.isOverviewFresh(currency: preferredCurrency);
 
-    if (!skipAutoRefetch) {
+    if (skipAutoRefetch) {
+      Injection.dataCache.markInitialOverviewSettled();
+    } else {
       await _loadOverviewData(forceRefresh: cached == null);
     }
   }
@@ -187,6 +195,11 @@ class _OverviewScreenState extends State<OverviewScreen> {
       }
 
       final cacheKey = 'overview_${requestedCurrency ?? 'auto'}';
+      final isColdSyncAttempt =
+          _isShowingColdSavedSnapshot ||
+          !Injection.dataCache.hasInitialOverviewSettled;
+      final attemptTimeout =
+          isColdSyncAttempt ? _coldStartLoadTimeout : _loadTimeout;
 
       Future<ActivityOverviewBundle> executeFetchAttempt() {
         return Injection.activityRepository
@@ -195,18 +208,20 @@ class _OverviewScreenState extends State<OverviewScreen> {
               currency: requestedCurrency,
               limit: _activityPageSize,
             )
-            .timeout(_loadTimeout);
+            .timeout(attemptTimeout);
       }
 
       Future<ActivityOverviewBundle> executeFetchWithBoundedRetry() async {
         try {
           return await executeFetchAttempt();
         } on TimeoutException {
-          await Future<void>.delayed(const Duration(milliseconds: 500));
+          unawaited(Injection.apiClient.warmUpBackend());
+          await Future<void>.delayed(const Duration(milliseconds: 800));
           return await executeFetchAttempt();
         } on ApiException catch (e) {
           if (e.isConnectionError && !e.isAuthError) {
-            await Future<void>.delayed(const Duration(milliseconds: 500));
+            unawaited(Injection.apiClient.warmUpBackend());
+            await Future<void>.delayed(const Duration(milliseconds: 800));
             return await executeFetchAttempt();
           }
           rethrow;
@@ -301,6 +316,10 @@ class _OverviewScreenState extends State<OverviewScreen> {
           message: e.toString(),
           isAuth: false,
         );
+      }
+    } finally {
+      if (seq == _loadSeq) {
+        Injection.dataCache.markInitialOverviewSettled();
       }
     }
   }
@@ -557,7 +576,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
               padding: const EdgeInsets.only(bottom: AppSpacing.xs),
               child: SyncingProgressStrip(
                 label: _isShowingColdSavedSnapshot
-                    ? 'Showing saved balances • Syncing...'
+                    ? 'Showing saved view • Waking server & syncing...'
                     : 'Refreshing balances...',
               ),
             ),

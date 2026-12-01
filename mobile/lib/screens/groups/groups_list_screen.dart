@@ -42,7 +42,7 @@ class GroupsListScreen extends StatefulWidget {
 }
 
 class _GroupsListScreenState extends State<GroupsListScreen> {
-  static const Duration _loadTimeout = Duration(seconds: 22);
+  static const Duration _loadTimeout = Duration(seconds: 32);
 
   bool _isLoading = true;
   bool _isRefreshing = false;

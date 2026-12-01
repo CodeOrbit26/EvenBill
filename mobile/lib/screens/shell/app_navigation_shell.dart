@@ -66,6 +66,7 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
   bool _isHoldingVoiceFab = false;
   VoiceSessionController? _ownedVoiceController;
   Timer? _unreadInitTimer;
+  bool _backgroundStartupSynced = false;
   bool _isScanningAndPaying = false;
   late String _activeCurrency;
   late GroupLoadStatus _groupLoadStatus;
@@ -91,15 +92,47 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
       _onUnreadChanged,
     );
     Injection.dataCache.notificationsVersion.addListener(_refreshUnreadCount);
+    Injection.dataCache.initialOverviewSettledNotifier.addListener(
+      _onInitialOverviewSettled,
+    );
     PushNotificationService.setOnNotificationTap(_handlePushNotificationTap);
     _loadUserCurrency();
-    // Defer low-priority unread count and push client init so critical Overview balances request lands first
-    _unreadInitTimer = Timer(const Duration(milliseconds: 350), () {
+    // Defer low-priority unread count and push sync until Overview settles (or 6s fallback)
+    // so critical balance sync lands first without competing on Render cold starts.
+    if (Injection.dataCache.hasInitialOverviewSettled) {
+      _unreadInitTimer = Timer(const Duration(milliseconds: 250), () {
+        if (mounted) {
+          _triggerBackgroundNotificationSync();
+        }
+      });
+    } else {
+      _unreadInitTimer = Timer(const Duration(seconds: 6), () {
+        if (mounted) {
+          _triggerBackgroundNotificationSync();
+        }
+      });
+    }
+  }
+
+  void _onInitialOverviewSettled() {
+    if (!mounted ||
+        _backgroundStartupSynced ||
+        !Injection.dataCache.hasInitialOverviewSettled) {
+      return;
+    }
+    _unreadInitTimer?.cancel();
+    _unreadInitTimer = Timer(const Duration(milliseconds: 150), () {
       if (mounted) {
-        _refreshUnreadCount();
-        unawaited(_syncPushRegistrationInBackground());
+        _triggerBackgroundNotificationSync();
       }
     });
+  }
+
+  void _triggerBackgroundNotificationSync() {
+    if (_backgroundStartupSynced || !mounted) return;
+    _backgroundStartupSynced = true;
+    _refreshUnreadCount();
+    unawaited(_syncPushRegistrationInBackground());
   }
 
   @override
@@ -118,6 +151,9 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     );
     Injection.dataCache.notificationsVersion.removeListener(
       _refreshUnreadCount,
+    );
+    Injection.dataCache.initialOverviewSettledNotifier.removeListener(
+      _onInitialOverviewSettled,
     );
     _ownedVoiceController?.dispose();
     _ownedVoiceController = null;

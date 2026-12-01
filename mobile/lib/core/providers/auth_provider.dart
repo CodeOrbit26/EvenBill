@@ -174,10 +174,12 @@ class AuthNotifier extends Notifier<AuthState> {
         if (existingCached != null && existingCached.id != currentSession.user.id) {
           await _tokenStorage.clearAll();
         }
-        await _tokenStorage.saveTokens(
-          accessToken: currentSession.accessToken,
-          refreshToken: currentSession.refreshToken ?? '',
-        );
+        if (!currentSession.isExpired) {
+          await _tokenStorage.saveTokens(
+            accessToken: currentSession.accessToken,
+            refreshToken: currentSession.refreshToken ?? '',
+          );
+        }
       }
     }
 
@@ -207,9 +209,9 @@ class AuthNotifier extends Notifier<AuthState> {
       Injection.dataCache.bindOwner(cachedUser.id);
       Injection.dataCache.setProfile(cachedUser);
       Injection.currencyPreference.syncFromUser(cachedUser);
-      unawaited(
-        Injection.dataCache.restorePersistedOverview(_tokenStorage, cachedUser.id),
-      );
+      await Injection.dataCache
+          .restorePersistedOverview(_tokenStorage, cachedUser.id)
+          .timeout(const Duration(milliseconds: 120), onTimeout: () => null);
       if (ref.mounted && epoch == _authEpoch) {
         StartupPerf.mark('auth_stage_b_cached', detail: 'uid=${cachedUser.id}');
         state = AuthState.authenticated(cachedUser);
@@ -339,7 +341,7 @@ class AuthNotifier extends Notifier<AuthState> {
       if (!ref.mounted || epoch != _authEpoch) return;
       final freshUser = await Injection.dataCache.deduplicate(
         'profile:me',
-        () => _authRepository.getMe().timeout(const Duration(seconds: 22)),
+        () => _authRepository.getMe().timeout(const Duration(seconds: 60)),
       );
       if (!ref.mounted || epoch != _authEpoch) return;
       StartupPerf.mark('auth_stage_c_revalidated');

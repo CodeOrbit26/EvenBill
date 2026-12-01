@@ -1,6 +1,8 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'core/config/app_config.dart';
 import 'core/theme/app_theme.dart';
 import 'core/providers/theme_provider.dart';
@@ -21,17 +23,19 @@ Future<void> main() async {
   debugPrint(
     '[AppConfig] env=${AppConfig.environmentName} api=${AppConfig.apiBaseUrl}',
   );
-  // Stage A: kick off Supabase & Firebase SDK initialization concurrently without blocking
-  // first paint, while waiting briefly for local token/theme warm-up.
+  // Stage A: kick off backend wakeup, Supabase, and Firebase SDK initialization
+  // concurrently without blocking first paint, while waiting briefly for local token/theme warm-up.
+  unawaited(Injection.apiClient.warmUpBackend());
   unawaited(SupabaseService.initialize());
   unawaited(PushNotificationService.initializeClient());
   await Future.any<void>([
     Injection.tokenStorage.warmUp(),
     Future<void>.delayed(const Duration(milliseconds: 550)),
   ]);
-  final savedThemeRaw = await Injection.tokenStorage
-      .getThemeMode()
-      .timeout(const Duration(milliseconds: 250), onTimeout: () => null);
+  final savedThemeRaw = await Injection.tokenStorage.getThemeMode().timeout(
+    const Duration(milliseconds: 250),
+    onTimeout: () => null,
+  );
   final initialThemeMode = parseThemeModeName(savedThemeRaw);
   StartupPerf.mark('main_init_done');
   runApp(EvenBillApp(useRouter: true, initialThemeMode: initialThemeMode));
@@ -89,7 +93,8 @@ class _EvenBillAppState extends State<EvenBillApp> {
             final router = widget.initialLocation != null
                 ? createAppRouter(
                     getThemeMode: () => ref.watch(themeModeProvider),
-                    onThemeChanged: (mode) => ref.read(themeModeProvider.notifier).setThemeMode(mode),
+                    onThemeChanged: (mode) =>
+                        ref.read(themeModeProvider.notifier).setThemeMode(mode),
                     initialLocation: widget.initialLocation!,
                   )
                 : ref.watch(appRouterProvider);
@@ -139,22 +144,28 @@ class _EvenBillAppState extends State<EvenBillApp> {
 
       case AppFlowState.onboarding:
         return OnboardingScreen(
-          onGetStarted: () => setState(() => _flowState = AppFlowState.registration),
+          onGetStarted: () =>
+              setState(() => _flowState = AppFlowState.registration),
           onSignIn: () => setState(() => _flowState = AppFlowState.signIn),
-          onSkipToApp: () => setState(() => _flowState = AppFlowState.authenticatedShell),
+          onSkipToApp: () =>
+              setState(() => _flowState = AppFlowState.authenticatedShell),
         );
 
       case AppFlowState.signIn:
         return SignInScreen(
-          onSignInSuccess: () => setState(() => _flowState = AppFlowState.authenticatedShell),
-          onNavigateToRegister: () => setState(() => _flowState = AppFlowState.registration),
+          onSignInSuccess: () =>
+              setState(() => _flowState = AppFlowState.authenticatedShell),
+          onNavigateToRegister: () =>
+              setState(() => _flowState = AppFlowState.registration),
           onBack: () => setState(() => _flowState = AppFlowState.onboarding),
         );
 
       case AppFlowState.registration:
         return RegistrationScreen(
-          onRegisterSuccess: () => setState(() => _flowState = AppFlowState.authenticatedShell),
-          onNavigateToLogin: () => setState(() => _flowState = AppFlowState.signIn),
+          onRegisterSuccess: () =>
+              setState(() => _flowState = AppFlowState.authenticatedShell),
+          onNavigateToLogin: () =>
+              setState(() => _flowState = AppFlowState.signIn),
           onBack: () => setState(() => _flowState = AppFlowState.onboarding),
         );
 

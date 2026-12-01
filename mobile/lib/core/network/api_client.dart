@@ -33,7 +33,16 @@ class ApiClient {
   final Dio dio;
   final TokenStorage tokenStorage;
   Completer<String?>? _refreshCompleter;
+  Future<void>? _warmUpFuture;
   void Function(String reason)? onSessionExpired;
+
+  static bool get _isFlutterTest {
+    try {
+      return Platform.environment.containsKey('FLUTTER_TEST');
+    } catch (_) {
+      return false;
+    }
+  }
 
   ApiClient({
     Dio? customDio,
@@ -44,9 +53,9 @@ class ApiClient {
             Dio(
               BaseOptions(
                 baseUrl: ApiConstants.baseUrl,
-                connectTimeout: const Duration(seconds: 20),
-                sendTimeout: const Duration(seconds: 20),
-                receiveTimeout: const Duration(seconds: 45),
+                connectTimeout: const Duration(seconds: 30),
+                sendTimeout: const Duration(seconds: 30),
+                receiveTimeout: const Duration(seconds: 65),
                 headers: {
                   'Content-Type': 'application/json',
                   'Accept': 'application/json',
@@ -54,6 +63,146 @@ class ApiClient {
               ),
             ) {
     _setupInterceptors();
+  }
+
+  /// Sends a single-flight unauthenticated lightweight health probe on app cold start
+  /// so sleeping Render instances start booting before authenticated Overview sync fires.
+  Future<void> warmUpBackend() {
+    if (_isFlutterTest) return Future<void>.value();
+    final existing = _warmUpFuture;
+    if (existing != null) return existing;
+    final future = dio
+        .get(
+          '/health/live',
+          options: Options(
+            sendTimeout: const Duration(seconds: 65),
+            receiveTimeout: const Duration(seconds: 65),
+          ),
+        )
+        .then<void>((_) {}, onError: (_) {})
+        .whenComplete(() {
+          if (identical(_warmUpFuture, null) == false) {
+            _warmUpFuture = null;
+          }
+        });
+    _warmUpFuture = future;
+    return future;
+  }
+
+  Future<String?> _refreshTokenSingleFlight({
+    bool clearSessionOnRejection = true,
+  }) async {
+    if (_refreshCompleter != null) {
+      return _refreshCompleter!.future;
+    }
+
+    final hadAccess = await tokenStorage.hasAccessToken();
+    final storedRefresh = await tokenStorage.getRefreshToken();
+    final client = SupabaseService.client;
+    final hasSupabaseSession = client?.auth.currentSession != null;
+
+    if (!hasSupabaseSession && (storedRefresh == null || storedRefresh.isEmpty)) {
+      if (clearSessionOnRejection && hadAccess) {
+        await tokenStorage.clearAll();
+        onSessionExpired?.call('Your session has expired. Please sign in again.');
+      }
+      return null;
+    }
+
+    final completer = Completer<String?>();
+    _refreshCompleter = completer;
+    try {
+      String? newAccess;
+      bool isNetworkFailure = false;
+
+      // 1. Prioritize Supabase session refresh when Supabase session is active
+      if (hasSupabaseSession) {
+        try {
+          final refreshRes = await client!.auth.refreshSession();
+          final session = refreshRes.session;
+          if (session != null) {
+            newAccess = session.accessToken;
+            await tokenStorage.saveTokens(
+              accessToken: newAccess,
+              refreshToken: session.refreshToken ?? '',
+            );
+          }
+        } on AuthRetryableFetchException catch (e) {
+          isNetworkFailure = true;
+          debugPrint('[ApiClient] Supabase refresh network error: $e');
+        } on SocketException catch (e) {
+          isNetworkFailure = true;
+          debugPrint('[ApiClient] Supabase refresh socket error: $e');
+        } on TimeoutException catch (e) {
+          isNetworkFailure = true;
+          debugPrint('[ApiClient] Supabase refresh timeout: $e');
+        } catch (e) {
+          debugPrint('[ApiClient] Supabase refresh exception: $e');
+        }
+      }
+
+      // 2. Fall back to backend refresh for legacy JWT sessions or uninitialized Supabase tests
+      final shouldTryBackendRefresh = (newAccess == null || newAccess.isEmpty) &&
+          !isNetworkFailure &&
+          storedRefresh != null &&
+          storedRefresh.isNotEmpty &&
+          (client == null || storedRefresh.split('.').length == 3);
+
+      if (shouldTryBackendRefresh) {
+        try {
+          final refreshDio = Dio(
+            BaseOptions(
+              baseUrl: ApiConstants.baseUrl,
+              connectTimeout: const Duration(seconds: 30),
+              sendTimeout: const Duration(seconds: 30),
+              receiveTimeout: const Duration(seconds: 65),
+            ),
+          );
+          refreshDio.httpClientAdapter = dio.httpClientAdapter;
+          final res = await refreshDio.post(
+            ApiConstants.refresh,
+            data: {'refresh_token': storedRefresh},
+          );
+
+          if (res.statusCode == 200 && res.data != null) {
+            final data = res.data is Map<String, dynamic> && res.data.containsKey('data')
+                ? res.data['data']
+                : res.data;
+            newAccess = data['access_token'] as String;
+            final newRefresh = data['refresh_token'] as String;
+            await tokenStorage.saveTokens(accessToken: newAccess, refreshToken: newRefresh);
+          }
+        } on DioException catch (e) {
+          if (e.type == DioExceptionType.connectionTimeout ||
+              e.type == DioExceptionType.receiveTimeout ||
+              e.type == DioExceptionType.sendTimeout ||
+              e.type == DioExceptionType.connectionError) {
+            isNetworkFailure = true;
+          }
+        }
+      }
+
+      if (newAccess != null && newAccess.isNotEmpty) {
+        completer.complete(newAccess);
+        return newAccess;
+      }
+
+      completer.complete(null);
+      if (!isNetworkFailure && clearSessionOnRejection && hadAccess) {
+        await tokenStorage.clearAll();
+        onSessionExpired?.call('Your session has expired. Please sign in again.');
+      }
+      return null;
+    } catch (_) {
+      completer.complete(null);
+      if (clearSessionOnRejection && hadAccess) {
+        await tokenStorage.clearAll();
+        onSessionExpired?.call('Your session has expired. Please sign in again.');
+      }
+      return null;
+    } finally {
+      _refreshCompleter = null;
+    }
   }
 
   void _setupInterceptors() {
@@ -68,7 +217,20 @@ class ApiClient {
               options.path.contains('/health');
 
           if (!isPublicAuth) {
-            final token = await tokenStorage.getAccessToken();
+            String? token = await tokenStorage.getAccessToken();
+            final session = SupabaseService.client?.auth.currentSession;
+            if (session != null) {
+              if (!session.isExpired && session.accessToken.isNotEmpty) {
+                token = session.accessToken;
+              } else if (session.isExpired) {
+                final refreshed = await _refreshTokenSingleFlight(
+                  clearSessionOnRejection: false,
+                );
+                if (refreshed != null && refreshed.isNotEmpty) {
+                  token = refreshed;
+                }
+              }
+            }
             if (token != null && token.isNotEmpty) {
               options.headers['Authorization'] = 'Bearer $token';
             }
@@ -85,135 +247,18 @@ class ApiClient {
 
           // Automatic token refresh on 401 for protected endpoints (at most once per request)
           if (error.response?.statusCode == 401 && !isAuthEndpoint && !alreadyRetried) {
-            if (_refreshCompleter != null) {
-              // Refresh already in progress: wait for it and retry
-              try {
-                final newAccess = await _refreshCompleter!.future;
-                if (newAccess != null && newAccess.isNotEmpty) {
-                  final retryOptions = error.requestOptions;
-                  retryOptions.extra['_authRetried'] = true;
-                  retryOptions.headers['Authorization'] = 'Bearer $newAccess';
-                  final retryRes = await dio.fetch(retryOptions);
-                  return handler.resolve(retryRes);
-                }
-              } catch (_) {}
-              return handler.next(error);
-            }
-
-            final hadAccess = await tokenStorage.hasAccessToken();
-            final storedRefresh = await tokenStorage.getRefreshToken();
-            final client = SupabaseService.client;
-            final hasSupabaseSession = client?.auth.currentSession != null;
-
-            if (!hasSupabaseSession && (storedRefresh == null || storedRefresh.isEmpty)) {
-              if (hadAccess) {
-                await tokenStorage.clearAll();
-                onSessionExpired?.call('Your session has expired. Please sign in again.');
-              }
-              return handler.next(error);
-            }
-
-            final completer = Completer<String?>();
-            _refreshCompleter = completer;
             try {
-              String? newAccess;
-              bool isNetworkFailure = false;
-
-              // 1. Prioritize Supabase session refresh when Supabase session is active
-              if (hasSupabaseSession) {
-                try {
-                  final refreshRes = await client!.auth.refreshSession();
-                  final session = refreshRes.session;
-                  if (session != null) {
-                    newAccess = session.accessToken;
-                    await tokenStorage.saveTokens(
-                      accessToken: newAccess,
-                      refreshToken: session.refreshToken ?? '',
-                    );
-                  }
-                } on AuthRetryableFetchException catch (e) {
-                  isNetworkFailure = true;
-                  debugPrint('[ApiClient] Supabase refresh network error: $e');
-                } on SocketException catch (e) {
-                  isNetworkFailure = true;
-                  debugPrint('[ApiClient] Supabase refresh socket error: $e');
-                } on TimeoutException catch (e) {
-                  isNetworkFailure = true;
-                  debugPrint('[ApiClient] Supabase refresh timeout: $e');
-                } catch (e) {
-                  debugPrint('[ApiClient] Supabase refresh exception: $e');
-                }
-              }
-
-              // 2. Fall back to backend refresh for legacy JWT sessions or uninitialized Supabase tests
-              final shouldTryBackendRefresh = (newAccess == null || newAccess.isEmpty) &&
-                  !isNetworkFailure &&
-                  storedRefresh != null &&
-                  storedRefresh.isNotEmpty &&
-                  (client == null || storedRefresh.split('.').length == 3);
-
-              if (shouldTryBackendRefresh) {
-                try {
-                  final refreshDio = Dio(
-                    BaseOptions(
-                      baseUrl: ApiConstants.baseUrl,
-                      connectTimeout: const Duration(seconds: 20),
-                      sendTimeout: const Duration(seconds: 20),
-                      receiveTimeout: const Duration(seconds: 45),
-                    ),
-                  );
-                  refreshDio.httpClientAdapter = dio.httpClientAdapter;
-                  final res = await refreshDio.post(
-                    ApiConstants.refresh,
-                    data: {'refresh_token': storedRefresh},
-                  );
-
-                  if (res.statusCode == 200 && res.data != null) {
-                    final data = res.data is Map<String, dynamic> && res.data.containsKey('data')
-                        ? res.data['data']
-                        : res.data;
-                    newAccess = data['access_token'] as String;
-                    final newRefresh = data['refresh_token'] as String;
-                    await tokenStorage.saveTokens(accessToken: newAccess, refreshToken: newRefresh);
-                  }
-                } on DioException catch (e) {
-                  if (e.type == DioExceptionType.connectionTimeout ||
-                      e.type == DioExceptionType.receiveTimeout ||
-                      e.type == DioExceptionType.sendTimeout ||
-                      e.type == DioExceptionType.connectionError) {
-                    isNetworkFailure = true;
-                  }
-                }
-              }
-
+              final newAccess = await _refreshTokenSingleFlight(
+                clearSessionOnRejection: true,
+              );
               if (newAccess != null && newAccess.isNotEmpty) {
-                completer.complete(newAccess);
-
-                // Retry the original request once with refreshed Bearer token
                 final retryOptions = error.requestOptions;
                 retryOptions.extra['_authRetried'] = true;
                 retryOptions.headers['Authorization'] = 'Bearer $newAccess';
                 final retryRes = await dio.fetch(retryOptions);
                 return handler.resolve(retryRes);
-              } else if (isNetworkFailure) {
-                // Preserve local offline session instead of wiping cache on transient network loss
-                completer.complete(null);
-              } else {
-                completer.complete(null);
-                if (hadAccess) {
-                  await tokenStorage.clearAll();
-                  onSessionExpired?.call('Your session has expired. Please sign in again.');
-                }
               }
-            } catch (_) {
-              completer.complete(null);
-              if (hadAccess) {
-                await tokenStorage.clearAll();
-                onSessionExpired?.call('Your session has expired. Please sign in again.');
-              }
-            } finally {
-              _refreshCompleter = null;
-            }
+            } catch (_) {}
           }
           return handler.next(error);
         },
