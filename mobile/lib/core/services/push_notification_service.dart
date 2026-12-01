@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:firebase_core/firebase_core.dart';
@@ -47,7 +48,8 @@ extension PushNotificationStatusDisplay on PushNotificationStatus {
     }
   }
 
-  bool get isDeliveryActive => this == PushNotificationStatus.pushDeliveryActive;
+  bool get isDeliveryActive =>
+      this == PushNotificationStatus.pushDeliveryActive;
 
   bool get canTogglePreference =>
       this == PushNotificationStatus.deviceRegistered ||
@@ -84,8 +86,10 @@ class PushNotificationSnapshot {
   );
 }
 
-typedef PushNotificationTapCallback =
-    void Function(String? deepLink, Map<String, dynamic> data);
+typedef PushNotificationTapCallback = void Function(
+  String? deepLink,
+  Map<String, dynamic> data,
+);
 
 /// Manages Firebase/APNs push lifecycle, permission checks, local foreground alerts,
 /// backend token registration, logout revocation, and honest UI status reporting.
@@ -106,7 +110,10 @@ class PushNotificationService {
   static bool _localPluginReady = false;
   static bool _listenersBound = false;
   static String? _registeredToken;
+  static Future<bool>? _registeringTokenFuture;
+  static String? _registeringTokenValue;
   static PushNotificationTapCallback? _onNotificationTap;
+  static (String? deepLink, Map<String, dynamic> data)? _pendingNotificationTap;
   static StreamSubscription<String>? _tokenRefreshSub;
   static StreamSubscription<RemoteMessage>? _foregroundSub;
   static StreamSubscription<RemoteMessage>? _openedAppSub;
@@ -120,6 +127,40 @@ class PushNotificationService {
 
   static void setOnNotificationTap(PushNotificationTapCallback? callback) {
     _onNotificationTap = callback;
+    final pending = _pendingNotificationTap;
+    if (callback != null && pending != null) {
+      _pendingNotificationTap = null;
+      Future.microtask(() {
+        _onNotificationTap?.call(pending.$1, pending.$2);
+      });
+    }
+  }
+
+  @visibleForTesting
+  static void dispatchNotificationTap(
+    String? deepLink,
+    Map<String, dynamic> data,
+  ) {
+    final cb = _onNotificationTap;
+    final copiedData = Map<String, dynamic>.from(data);
+    if (cb == null) {
+      _pendingNotificationTap = (deepLink, copiedData);
+      return;
+    }
+    cb(deepLink, copiedData);
+  }
+
+  @visibleForTesting
+  static (String? deepLink, Map<String, dynamic> data)
+  decodeLocalNotificationPayload(String rawPayload) {
+    try {
+      final decoded = jsonDecode(rawPayload);
+      if (decoded is Map) {
+        final map = Map<String, dynamic>.from(decoded);
+        return (map['deep_link']?.toString(), map);
+      }
+    } catch (_) {}
+    return (rawPayload, <String, dynamic>{'deep_link': rawPayload});
   }
 
   @visibleForTesting
@@ -155,7 +196,9 @@ class PushNotificationService {
 
       if (_clientConfigured && !_listenersBound) {
         _listenersBound = true;
-        FirebaseMessaging.onBackgroundMessage(evenbillFirebaseBackgroundHandler);
+        FirebaseMessaging.onBackgroundMessage(
+          evenbillFirebaseBackgroundHandler,
+        );
         await _ensureLocalNotificationsReady();
 
         _foregroundSub ??= FirebaseMessaging.onMessage.listen(
@@ -167,11 +210,12 @@ class PushNotificationService {
         _tokenRefreshSub ??= FirebaseMessaging.instance.onTokenRefresh.listen((
           freshToken,
         ) {
-          unawaited(_registerTokenWithBackend(freshToken));
+          unawaited(_handleTokenRefresh(freshToken));
         });
 
         try {
-          final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
+          final initialMessage = await FirebaseMessaging.instance
+              .getInitialMessage();
           if (initialMessage != null) {
             _handleOpenedMessage(initialMessage);
           }
@@ -199,16 +243,12 @@ class PushNotificationService {
         requestSoundPermission: false,
       );
       await _localNotifications.initialize(
-        const InitializationSettings(
-          android: androidInit,
-          iOS: iosInit,
-        ),
+        const InitializationSettings(android: androidInit, iOS: iosInit),
         onDidReceiveNotificationResponse: (details) {
           final payload = details.payload;
           if (payload != null && payload.isNotEmpty) {
-            _onNotificationTap?.call(payload, <String, dynamic>{
-              'deep_link': payload,
-            });
+            final decoded = decodeLocalNotificationPayload(payload);
+            dispatchNotificationTap(decoded.$1, decoded.$2);
           }
         },
       );
@@ -227,21 +267,30 @@ class PushNotificationService {
       );
       _localPluginReady = true;
     } catch (e) {
-      debugPrint('[PushNotificationService] Local notification init skipped: $e');
+      debugPrint(
+        '[PushNotificationService] Local notification init skipped: $e',
+      );
     }
   }
 
   static void _handleForegroundMessage(RemoteMessage message) {
     Injection.dataCache.invalidateNotifications();
-    final title =
-        message.notification?.title ??
-        message.data['title']?.toString() ??
-        'EvenBill';
-    final body =
+    final rawTitle =
+        message.notification?.title ?? message.data['title']?.toString() ?? '';
+    final rawBody =
         message.notification?.body ?? message.data['body']?.toString() ?? '';
-    final deepLink = message.data['deep_link']?.toString();
+    final hasContent = rawTitle.trim().isNotEmpty || rawBody.trim().isNotEmpty;
+    if (!_localPluginReady || !hasContent) return;
 
-    if (!_localPluginReady || body.isEmpty) return;
+    final title = rawTitle.trim().isNotEmpty ? rawTitle : 'EvenBill';
+    final body = rawBody;
+    final deepLink = message.data['deep_link']?.toString();
+    final payloadMap = Map<String, dynamic>.from(message.data);
+    if (deepLink != null && deepLink.isNotEmpty) {
+      payloadMap['deep_link'] = deepLink;
+    }
+    final encodedPayload = payloadMap.isEmpty ? null : jsonEncode(payloadMap);
+
     _localNotifications.show(
       message.hashCode,
       title,
@@ -260,13 +309,13 @@ class PushNotificationService {
           presentSound: true,
         ),
       ),
-      payload: deepLink,
+      payload: encodedPayload,
     );
   }
 
   static void _handleOpenedMessage(RemoteMessage message) {
     final deepLink = message.data['deep_link']?.toString();
-    _onNotificationTap?.call(deepLink, Map<String, dynamic>.from(message.data));
+    dispatchNotificationTap(deepLink, message.data);
   }
 
   static String _currentPlatformName() {
@@ -325,32 +374,63 @@ class PushNotificationService {
     }
   }
 
+  static Future<void> _handleTokenRefresh(String freshToken) async {
+    try {
+      final hasSession = await Injection.tokenStorage.hasAccessToken();
+      if (!hasSession) return;
+      final backendConfigured =
+          Injection.dataCache.cachedNotificationPreferences?.pushConfigured ??
+          statusNotifier.value.backendConfigured;
+      if (!backendConfigured) return;
+      await _registerTokenWithBackend(freshToken);
+    } catch (e) {
+      debugPrint('[PushNotificationService] Token refresh sync deferred: $e');
+    }
+  }
+
   static Future<bool> _registerTokenWithBackend(String token) async {
     final clean = token.trim();
     if (clean.length < 16) return false;
-    String? appVersion;
-    try {
-      final info = await PackageInfo.fromPlatform();
-      appVersion = '${info.version}+${info.buildNumber}';
-    } catch (_) {}
+    if (_registeringTokenFuture != null && _registeringTokenValue == clean) {
+      return await _registeringTokenFuture!;
+    }
+    _registeringTokenValue = clean;
+    final future = () async {
+      String? appVersion;
+      try {
+        final info = await PackageInfo.fromPlatform();
+        appVersion = '${info.version}+${info.buildNumber}';
+      } catch (_) {}
 
-    await Injection.notificationRepository
-        .registerPushDevice(
-          token: clean,
-          platform: _currentPlatformName(),
-          appVersion: appVersion,
-        )
-        .timeout(const Duration(seconds: 8));
-    _registeredToken = clean;
-    return true;
+      await Injection.notificationRepository
+          .registerPushDevice(
+            token: clean,
+            platform: _currentPlatformName(),
+            appVersion: appVersion,
+          )
+          .timeout(const Duration(seconds: 8));
+      _registeredToken = clean;
+      return true;
+    }();
+    _registeringTokenFuture = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_registeringTokenFuture, future)) {
+        _registeringTokenFuture = null;
+        _registeringTokenValue = null;
+      }
+    }
   }
 
   static Future<PushNotificationSnapshot> resolveFromProbe({
     required bool clientConfigured,
     required bool backendPushConfigured,
     required bool pushEnabled,
-    required Future<(bool granted, bool permanentlyDenied)> Function() checkPermission,
-    required Future<(bool granted, bool permanentlyDenied)> Function() requestPermission,
+    required Future<(bool granted, bool permanentlyDenied)> Function()
+    checkPermission,
+    required Future<(bool granted, bool permanentlyDenied)> Function()
+    requestPermission,
     required Future<String?> Function() fetchToken,
     required Future<bool> Function(String token) registerToken,
     bool requestPermissionIfNeeded = false,
@@ -383,8 +463,7 @@ class PushNotificationService {
       final snap = permanentlyDenied
           ? const PushNotificationSnapshot(
               status: PushNotificationStatus.permissionDenied,
-              detailMessage:
-                  'Permission denied. Enable EvenBill notifications in device settings.',
+              detailMessage: 'Permission denied. Enable EvenBill notifications in device settings.',
               clientConfigured: true,
               backendConfigured: true,
               hasPermission: false,
@@ -392,8 +471,7 @@ class PushNotificationService {
             )
           : const PushNotificationSnapshot(
               status: PushNotificationStatus.permissionRequired,
-              detailMessage:
-                  'Permission required to register this device for push alerts.',
+              detailMessage: 'Permission required to register this device for push alerts.',
               clientConfigured: true,
               backendConfigured: true,
               hasPermission: false,
@@ -408,8 +486,7 @@ class PushNotificationService {
       if (token == null || token.trim().isEmpty) {
         final snap = PushNotificationSnapshot(
           status: PushNotificationStatus.temporarilyUnavailable,
-          detailMessage:
-              'Temporarily unavailable: waiting for device push token from Google/Apple.',
+          detailMessage: 'Temporarily unavailable: waiting for device push token from Google/Apple.',
           clientConfigured: true,
           backendConfigured: true,
           hasPermission: true,
@@ -449,8 +526,7 @@ class PushNotificationService {
     } catch (_) {
       final snap = PushNotificationSnapshot(
         status: PushNotificationStatus.temporarilyUnavailable,
-        detailMessage:
-            'Temporarily unavailable: could not sync device push registration right now.',
+        detailMessage: 'Temporarily unavailable: could not sync device push registration right now.',
         clientConfigured: true,
         backendConfigured: true,
         hasPermission: true,
@@ -488,9 +564,9 @@ class PushNotificationService {
               .timeout(const Duration(seconds: 3))
               .catchError((_) => null);
         }
-        return await FirebaseMessaging.instance
-            .getToken()
-            .timeout(const Duration(seconds: 6));
+        return await FirebaseMessaging.instance.getToken().timeout(
+          const Duration(seconds: 6),
+        );
       },
       registerToken: _registerTokenWithBackend,
     );
@@ -498,8 +574,16 @@ class PushNotificationService {
 
   /// Deactivates the device token on the backend before local credentials are cleared.
   static Future<void> unregisterOnLogout() async {
-    final token = _registeredToken;
+    var token = _registeredToken;
     _registeredToken = null;
+    _pendingNotificationTap = null;
+    if ((token == null || token.isEmpty) && _clientConfigured) {
+      try {
+        token = await FirebaseMessaging.instance.getToken().timeout(
+          const Duration(seconds: 2),
+        );
+      } catch (_) {}
+    }
     if (token != null && token.isNotEmpty) {
       try {
         await Injection.notificationRepository
@@ -508,9 +592,9 @@ class PushNotificationService {
       } catch (_) {}
       try {
         if (_clientConfigured) {
-          await FirebaseMessaging.instance
-              .deleteToken()
-              .timeout(const Duration(seconds: 2));
+          await FirebaseMessaging.instance.deleteToken().timeout(
+            const Duration(seconds: 2),
+          );
         }
       } catch (_) {}
     }
@@ -538,6 +622,10 @@ class PushNotificationService {
     _initAttempted = false;
     _clientConfigured = false;
     _registeredToken = null;
+    _registeringTokenFuture = null;
+    _registeringTokenValue = null;
+    _pendingNotificationTap = null;
+    _onNotificationTap = null;
     statusNotifier.value = PushNotificationSnapshot.initial;
   }
 }

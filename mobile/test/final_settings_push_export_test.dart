@@ -15,6 +15,7 @@ import 'package:evenbill/screens/settings/help_faq_screen.dart';
 import 'package:evenbill/screens/settings/legal_document_screen.dart';
 import 'package:evenbill/screens/settings/privacy_data_protection_screen.dart';
 import 'package:evenbill/screens/settlements/record_settlement_screen.dart';
+import 'package:evenbill/screens/shell/app_navigation_shell.dart';
 
 import 'mocks/mock_repositories.dart';
 
@@ -315,6 +316,96 @@ void main() {
         );
         expect(pushSwitch.value, isTrue);
         expect(pushSwitch.onChanged, isNotNull);
+      },
+    );
+
+    test(
+      'buffers cold-start notification tap until handler attaches and decodes payloads',
+      () async {
+        final decodedJson =
+            PushNotificationService.decodeLocalNotificationPayload(
+              '{"deep_link":"/expenses/exp_9","expense_id":"exp_9","group_id":"grp_4"}',
+            );
+        expect(decodedJson.$1, '/expenses/exp_9');
+        expect(decodedJson.$2['expense_id'], 'exp_9');
+        expect(decodedJson.$2['group_id'], 'grp_4');
+
+        final decodedFallback =
+            PushNotificationService.decodeLocalNotificationPayload(
+              '/notifications',
+            );
+        expect(decodedFallback.$1, '/notifications');
+        expect(decodedFallback.$2['deep_link'], '/notifications');
+
+        PushNotificationService.dispatchNotificationTap('/groups/grp_4', const {
+          'group_id': 'grp_4',
+        });
+
+        String? capturedLink;
+        Map<String, dynamic>? capturedData;
+        PushNotificationService.setOnNotificationTap((link, data) {
+          capturedLink = link;
+          capturedData = data;
+        });
+        await Future<void>.delayed(Duration.zero);
+
+        expect(capturedLink, '/groups/grp_4');
+        expect(capturedData?['group_id'], 'grp_4');
+
+        PushNotificationService.dispatchNotificationTap(
+          '/groups/grp_stale',
+          const {'group_id': 'grp_stale'},
+        );
+        await PushNotificationService.unregisterOnLogout();
+        String? postLogoutLink;
+        PushNotificationService.setOnNotificationTap((link, _) {
+          postLogoutLink = link;
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(postLogoutLink, isNull);
+      },
+    );
+
+    testWidgets(
+      'AppNavigationShell hydrates notification preferences on cold start and tracks one-time permission prompt',
+      (tester) async {
+        setSmallScreen(tester);
+        mockNotification.prefs = const NotificationPreferenceModel(
+          userId: 'user_1',
+          emailEnabled: true,
+          pushEnabled: true,
+          expenseAdded: true,
+          settlementRecorded: true,
+          groupInvitations: true,
+          weeklyDigest: true,
+          pushConfigured: true,
+        );
+        expect(Injection.dataCache.cachedNotificationPreferences, isNull);
+        expect(
+          await Injection.tokenStorage.hasPromptedPushPermission(),
+          isFalse,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: AppNavigationShell(
+              currentThemeMode: ThemeMode.light,
+              onThemeChanged: (_) {},
+              onSignOut: () {},
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 450));
+        await tester.pumpAndSettle();
+
+        expect(
+          Injection.dataCache.cachedNotificationPreferences?.pushConfigured,
+          isTrue,
+        );
+        expect(
+          await Injection.tokenStorage.hasPromptedPushPermission(),
+          isTrue,
+        );
       },
     );
   });

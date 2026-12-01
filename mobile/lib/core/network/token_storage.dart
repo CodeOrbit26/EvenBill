@@ -14,6 +14,7 @@ class TokenStorage {
   static const _keySetupSkippedPrefix = 'evenbill_setup_skipped_';
   static const _keyThemeMode = 'evenbill_theme_mode';
   static const _keyOverviewSnapshotPrefix = 'evenbill_overview_snapshot_';
+  static const _keyPushPermissionPrompted = 'evenbill_push_permission_prompted';
 
   final FlutterSecureStorage _storage;
   final Map<String, String> _fallback = {};
@@ -280,6 +281,18 @@ class TokenStorage {
   }
 
   Future<String?> getThemeMode() => _readCachedOrStore(_keyThemeMode);
+
+  Future<bool> hasPromptedPushPermission() async =>
+      (await _readCachedOrStore(_keyPushPermissionPrompted)) == 'true';
+
+  Future<void> markPushPermissionPrompted() async {
+    await ensureFreshInstallCheck();
+    _fallback[_keyPushPermissionPrompted] = 'true';
+    if (_isTest) return;
+    try {
+      await _storage.write(key: _keyPushPermissionPrompted, value: 'true');
+    } catch (_) {}
+  }
 }
 
 class InMemoryTokenStorage extends TokenStorage {
@@ -396,4 +409,13 @@ class InMemoryTokenStorage extends TokenStorage {
 
   @override
   Future<String?> getThemeMode() async => _memory['theme_mode'];
+
+  @override
+  Future<bool> hasPromptedPushPermission() async =>
+      _memory['push_permission_prompted'] == 'true';
+
+  @override
+  Future<void> markPushPermissionPrompted() async {
+    _memory['push_permission_prompted'] = 'true';
+  }
 }

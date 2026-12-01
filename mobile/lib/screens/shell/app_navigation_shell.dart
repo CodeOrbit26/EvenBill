@@ -11,6 +11,7 @@ import '../../core/widgets/logo/evenbill_logo.dart';
 import '../../core/models/group_model.dart';
 import '../../core/models/friend_model.dart';
 import '../../core/models/expense_model.dart';
+import '../../core/models/notification_model.dart';
 import '../overview/overview_screen.dart';
 import '../groups/groups_list_screen.dart';
 import '../groups/group_details_screen.dart';
@@ -206,13 +207,43 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
 
   Future<void> _syncPushRegistrationInBackground() async {
     try {
-      final prefs = Injection.dataCache.cachedNotificationPreferences;
+      var prefs = Injection.dataCache.cachedNotificationPreferences;
+      if (prefs == null ||
+          !Injection.dataCache.isNotificationPreferencesFresh()) {
+        final fetched = await Injection.dataCache
+            .deduplicate<NotificationPreferenceModel?>(
+              'profile:notification_prefs',
+              () => Injection.notificationRepository
+                  .getPreferences()
+                  .timeout(const Duration(seconds: 12))
+                  .then<NotificationPreferenceModel?>((value) => value)
+                  .catchError((_) => null),
+            );
+        if (fetched != null) {
+          prefs = fetched;
+          Injection.dataCache.setNotificationPreferences(fetched);
+        }
+      }
+
+      if (!mounted) return;
+
       final backendConfigured = prefs?.pushConfigured ?? false;
       final pushEnabled = prefs?.pushEnabled ?? true;
+      var shouldRequestPermission = false;
+      if (backendConfigured && pushEnabled) {
+        final alreadyPrompted = await Injection.tokenStorage
+            .hasPromptedPushPermission();
+        if (!alreadyPrompted) {
+          shouldRequestPermission = true;
+          await Injection.tokenStorage.markPushPermissionPrompted();
+        }
+      }
+
+      if (!mounted) return;
       await PushNotificationService.evaluateAndSync(
         backendPushConfigured: backendConfigured,
         pushEnabled: pushEnabled,
-        requestPermissionIfNeeded: false,
+        requestPermissionIfNeeded: shouldRequestPermission,
       );
     } catch (_) {}
   }

@@ -11,6 +11,7 @@ import 'screens/auth/sign_in_screen.dart';
 import 'screens/auth/registration_screen.dart';
 import 'screens/shell/app_navigation_shell.dart';
 import 'core/di/injection.dart';
+import 'core/services/push_notification_service.dart';
 import 'core/services/startup_perf.dart';
 import 'core/services/supabase_service.dart';
 
@@ -20,9 +21,10 @@ Future<void> main() async {
   debugPrint(
     '[AppConfig] env=${AppConfig.environmentName} api=${AppConfig.apiBaseUrl}',
   );
-  // Stage A: kick off Supabase SDK hydration concurrently without blocking first paint,
-  // and wait briefly for local token/theme warm-up before rendering the app shell.
+  // Stage A: kick off Supabase & Firebase SDK initialization concurrently without blocking
+  // first paint, while waiting briefly for local token/theme warm-up.
   unawaited(SupabaseService.initialize());
+  unawaited(PushNotificationService.initializeClient());
   await Future.any<void>([
     Injection.tokenStorage.warmUp(),
     Future<void>.delayed(const Duration(milliseconds: 550)),
