@@ -17,63 +17,77 @@ depends_on = None
 UID_TYPE = sa.String(length=36).with_variant(postgresql.UUID(as_uuid=False), "postgresql")
 
 
+def _ensure_index(inspector: sa.Inspector, index_name: str, table_name: str, columns: list[str]) -> None:
+    existing = {idx["name"] for idx in inspector.get_indexes(table_name)}
+    if index_name not in existing:
+        op.create_index(index_name, table_name, columns)
+
+
 def upgrade() -> None:
     bind = op.get_bind()
     is_pg = bind.dialect.name == "postgresql"
+    inspector = sa.inspect(bind)
 
-    # 1. Notifications Table for In-App Group & Invitation Notifications
-    op.create_table(
-        "notifications",
-        sa.Column("id", UID_TYPE, primary_key=True),
-        sa.Column("recipient_user_id", UID_TYPE, sa.ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False),
-        sa.Column("actor_user_id", UID_TYPE, sa.ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True),
-        sa.Column("group_id", UID_TYPE, sa.ForeignKey("groups.id", ondelete="CASCADE"), nullable=True),
-        sa.Column("invitation_id", UID_TYPE, sa.ForeignKey("invitations.id", ondelete="CASCADE"), nullable=True),
-        sa.Column("notification_type", sa.String(length=64), nullable=False),
-        sa.Column("title", sa.String(length=160), nullable=False),
-        sa.Column("body", sa.Text(), nullable=False),
-        sa.Column("deep_link", sa.String(length=255), nullable=True),
-        sa.Column("metadata_json", sa.Text(), nullable=True),
-        sa.Column("dedupe_key", sa.String(length=128), nullable=True),
-        sa.Column("is_read", sa.Boolean(), server_default=sa.text("false"), nullable=False),
-        sa.Column("read_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.UniqueConstraint("recipient_user_id", "dedupe_key", name="uq_notification_recipient_dedupe"),
-    )
-    op.create_index("ix_notifications_recipient_user_id", "notifications", ["recipient_user_id"])
-    op.create_index("ix_notifications_group_id", "notifications", ["group_id"])
-    op.create_index("ix_notifications_invitation_id", "notifications", ["invitation_id"])
-    op.create_index("ix_notifications_notification_type", "notifications", ["notification_type"])
-    op.create_index("ix_notifications_is_read", "notifications", ["is_read"])
-    op.create_index("ix_notifications_created_at", "notifications", ["created_at"])
-    op.create_index(
+    # 1. Notifications Table for In-App Group & Invitation Notifications (idempotent)
+    if not inspector.has_table("notifications"):
+        op.create_table(
+            "notifications",
+            sa.Column("id", UID_TYPE, primary_key=True),
+            sa.Column("recipient_user_id", UID_TYPE, sa.ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False),
+            sa.Column("actor_user_id", UID_TYPE, sa.ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True),
+            sa.Column("group_id", UID_TYPE, sa.ForeignKey("groups.id", ondelete="CASCADE"), nullable=True),
+            sa.Column("invitation_id", UID_TYPE, sa.ForeignKey("invitations.id", ondelete="CASCADE"), nullable=True),
+            sa.Column("notification_type", sa.String(length=64), nullable=False),
+            sa.Column("title", sa.String(length=160), nullable=False),
+            sa.Column("body", sa.Text(), nullable=False),
+            sa.Column("deep_link", sa.String(length=255), nullable=True),
+            sa.Column("metadata_json", sa.Text(), nullable=True),
+            sa.Column("dedupe_key", sa.String(length=128), nullable=True),
+            sa.Column("is_read", sa.Boolean(), server_default=sa.text("false"), nullable=False),
+            sa.Column("read_at", sa.DateTime(timezone=True), nullable=True),
+            sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+            sa.UniqueConstraint("recipient_user_id", "dedupe_key", name="uq_notification_recipient_dedupe"),
+        )
+        inspector = sa.inspect(bind)
+
+    _ensure_index(inspector, "ix_notifications_recipient_user_id", "notifications", ["recipient_user_id"])
+    _ensure_index(inspector, "ix_notifications_group_id", "notifications", ["group_id"])
+    _ensure_index(inspector, "ix_notifications_invitation_id", "notifications", ["invitation_id"])
+    _ensure_index(inspector, "ix_notifications_notification_type", "notifications", ["notification_type"])
+    _ensure_index(inspector, "ix_notifications_is_read", "notifications", ["is_read"])
+    _ensure_index(inspector, "ix_notifications_created_at", "notifications", ["created_at"])
+    _ensure_index(
+        inspector,
         "ix_notifications_recipient_read_created",
         "notifications",
         ["recipient_user_id", "is_read", "created_at"],
     )
 
-    # 2. Composite Query Performance Indexes
-    op.create_index("ix_group_members_user_active_group", "group_members", ["user_id", "is_active", "group_id"])
-    op.create_index("ix_group_members_group_active", "group_members", ["group_id", "is_active"])
-    op.create_index("ix_invitations_email_status", "invitations", ["email", "status"])
-    op.create_index("ix_invitations_group_status", "invitations", ["group_id", "status"])
-    op.create_index(
+    # 2. Composite Query Performance Indexes (idempotent)
+    _ensure_index(inspector, "ix_group_members_user_active_group", "group_members", ["user_id", "is_active", "group_id"])
+    _ensure_index(inspector, "ix_group_members_group_active", "group_members", ["group_id", "is_active"])
+    _ensure_index(inspector, "ix_invitations_email_status", "invitations", ["email", "status"])
+    _ensure_index(inspector, "ix_invitations_group_status", "invitations", ["group_id", "status"])
+    _ensure_index(
+        inspector,
         "ix_expenses_group_deleted_date",
         "expenses",
         ["group_id", "is_deleted", "expense_date", "created_at"],
     )
-    op.create_index(
+    _ensure_index(
+        inspector,
         "ix_expenses_creator_deleted_group",
         "expenses",
         ["created_by", "is_deleted", "group_id"],
     )
-    op.create_index(
+    _ensure_index(
+        inspector,
         "ix_settlements_group_deleted_date",
         "settlements",
         ["group_id", "is_deleted", "settled_at"],
     )
-    op.create_index("ix_settlements_payer_deleted", "settlements", ["payer_id", "is_deleted"])
-    op.create_index("ix_settlements_recipient_deleted", "settlements", ["recipient_id", "is_deleted"])
+    _ensure_index(inspector, "ix_settlements_payer_deleted", "settlements", ["payer_id", "is_deleted"])
+    _ensure_index(inspector, "ix_settlements_recipient_deleted", "settlements", ["recipient_id", "is_deleted"])
 
     if is_pg:
         # Functional case-insensitive lookup indexes for verified email resolution
@@ -82,10 +96,12 @@ def upgrade() -> None:
 
         # 3. RLS on notifications (recipient-only select & read-state update, backend-only insert/delete)
         op.execute("ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;")
+        op.execute('DROP POLICY IF EXISTS "notifications_select" ON public.notifications;')
         op.execute("""
             CREATE POLICY "notifications_select" ON public.notifications
             FOR SELECT USING (recipient_user_id = auth.uid());
         """)
+        op.execute('DROP POLICY IF EXISTS "notifications_update" ON public.notifications;')
         op.execute("""
             CREATE POLICY "notifications_update" ON public.notifications
             FOR UPDATE USING (recipient_user_id = auth.uid())
@@ -220,18 +236,42 @@ def upgrade() -> None:
         # Backfill existing Supabase-confirmed profiles whose trigger row missed is_verified
         op.execute("""
             DO $$
+            DECLARE
+                has_app_meta boolean;
             BEGIN
                 IF to_regclass('auth.users') IS NOT NULL THEN
-                    UPDATE public.profiles p
-                    SET is_verified = true,
-                        email = pg_catalog.lower(pg_catalog.btrim(p.email))
-                    FROM auth.users au
-                    WHERE p.id = au.id
-                      AND p.is_verified = false
-                      AND (
-                        au.email_confirmed_at IS NOT NULL
-                        OR COALESCE((au.raw_app_meta_data->>'provider') IN ('google', 'apple'), false)
-                      );
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM information_schema.columns
+                        WHERE table_schema = 'auth'
+                          AND table_name = 'users'
+                          AND column_name = 'raw_app_meta_data'
+                    ) INTO has_app_meta;
+
+                    IF has_app_meta THEN
+                        EXECUTE $q$
+                            UPDATE public.profiles p
+                            SET is_verified = true,
+                                email = pg_catalog.lower(pg_catalog.btrim(p.email))
+                            FROM auth.users au
+                            WHERE p.id = au.id
+                              AND p.is_verified = false
+                              AND (
+                                au.email_confirmed_at IS NOT NULL
+                                OR COALESCE((au.raw_app_meta_data->>'provider') IN ('google', 'apple'), false)
+                              );
+                        $q$;
+                    ELSE
+                        EXECUTE $q$
+                            UPDATE public.profiles p
+                            SET is_verified = true,
+                                email = pg_catalog.lower(pg_catalog.btrim(p.email))
+                            FROM auth.users au
+                            WHERE p.id = au.id
+                              AND p.is_verified = false
+                              AND au.email_confirmed_at IS NOT NULL;
+                        $q$;
+                    END IF;
                 END IF;
             END $$;
         """)

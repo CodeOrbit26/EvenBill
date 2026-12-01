@@ -44,8 +44,10 @@ USER evenbill
 EXPOSE 8000
 
 # Orchestrator container healthcheck
-HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:8000/health/live || exit 1
+HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=3 \
+    CMD sh -c "curl -f http://localhost:${PORT:-8000}/health/live || exit 1"
 
 # Production WSGI/ASGI entrypoint: run migrations then start uvicorn
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 4 --proxy-headers --forwarded-allow-ips=*"]
+# Bounded per-worker DB pool + Redis connections support 4 workers safely while allowing
+# UVICORN_WORKERS override (e.g. 1 or 2) on memory-constrained environments.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers ${UVICORN_WORKERS:-4} --proxy-headers --forwarded-allow-ips=*"]

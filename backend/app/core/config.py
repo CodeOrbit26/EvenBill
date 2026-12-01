@@ -3,10 +3,12 @@ EvenBill Configuration Management
 Uses Pydantic v2 BaseSettings to parse environment variables with type validation and defaults.
 """
 
-from typing import List, Optional
+import json
+from typing import Annotated, Any, List, Optional
 from decimal import Decimal
-from pydantic import Field, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from app.db.url_utils import normalize_async_database_url
 
 
 class Settings(BaseSettings):
@@ -61,6 +63,8 @@ class Settings(BaseSettings):
         default="sqlite+aiosqlite:///./evenbill.db",
         validation_alias="DATABASE_URL"
     )
+    DB_POOL_SIZE: int = Field(default=3, validation_alias="DB_POOL_SIZE")
+    DB_MAX_OVERFLOW: int = Field(default=4, validation_alias="DB_MAX_OVERFLOW")
 
     # Redis Cache, Voice Session Metadata, Quotas & Rate Limiting
     REDIS_URL: str = Field(default="redis://localhost:6379/0", validation_alias="REDIS_URL")
@@ -94,7 +98,7 @@ class Settings(BaseSettings):
     FX_ALLOW_FIXTURE_FALLBACK: bool = True
 
     # CORS
-    CORS_ORIGINS: List[str] = ["http://localhost:3000", "http://localhost:8000", "*"]
+    CORS_ORIGINS: Annotated[List[str], NoDecode] = ["http://localhost:3000", "http://localhost:8000", "*"]
 
     # Plan Limits & Monetization
     FREE_DAILY_EXPENSE_LIMIT: int = Field(default=4, validation_alias="FREE_DAILY_EXPENSE_LIMIT")
@@ -169,6 +173,56 @@ class Settings(BaseSettings):
         extra="ignore"
     )
 
+    @field_validator("CORS_ORIGINS", mode="before")
+    @classmethod
+    def _parse_cors_origins(cls, v: Any) -> Any:
+        if isinstance(v, list):
+            return v
+        if isinstance(v, str):
+            raw = v.strip()
+            if not raw:
+                return []
+            if raw.startswith("["):
+                try:
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, list):
+                        return [str(item).strip() for item in parsed if str(item).strip()]
+                except Exception:
+                    pass
+            return [part.strip().strip('"\'') for part in raw.split(",") if part.strip()]
+        return v
+
+    @field_validator(
+        "PUSH_NOTIFICATIONS_ENABLED",
+        "FCM_PROJECT_ID",
+        "FIREBASE_SERVICE_ACCOUNT_JSON",
+        "FIREBASE_SERVICE_ACCOUNT_PATH",
+        "OPENAI_API_KEY",
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "SUPABASE_JWT_SECRET",
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_CLIENT_SECRET",
+        mode="before",
+    )
+    @classmethod
+    def _empty_string_to_none(cls, v: Any) -> Any:
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
+
+    @field_validator(
+        "REDIS_REQUIRED",
+        "RATE_LIMIT_FAIL_CLOSED",
+        "VOICE_ASSISTANT_ENABLED",
+        "VOICE_REQUIRE_SHARED_REDIS",
+        mode="before",
+    )
+    @classmethod
+    def _blank_bool_uses_default(cls, v: Any, info: Any) -> Any:
+        if isinstance(v, str) and not v.strip():
+            return cls.model_fields[info.field_name].default
+        return v
+
     @model_validator(mode="after")
     def validate_production_configuration(self) -> "Settings":
         # Normalize Valkey/Redis scheme aliases across Render / Upstash / standard Redis URLs
@@ -180,12 +234,11 @@ class Settings(BaseSettings):
                 cleaned_redis = "redis://" + cleaned_redis[len("valkey://"):]
             self.REDIS_URL = cleaned_redis
 
+        if self.DATABASE_URL:
+            self.DATABASE_URL = normalize_async_database_url(self.DATABASE_URL)
+
         env = self.ENVIRONMENT.lower()
         if env in ("production", "staging"):
-            # Strip accidental surrounding quotes or whitespace
-            if self.DATABASE_URL:
-                self.DATABASE_URL = self.DATABASE_URL.strip().strip('"\'')
-
             # 6. Strict fail-fast when REDIS_REQUIRED is explicitly enabled without non-local REDIS_URL
             if self.REDIS_REQUIRED:
                 lower_redis = (self.REDIS_URL or "").lower()
@@ -200,12 +253,6 @@ class Settings(BaseSettings):
                     f"Production/staging environment requires a PostgreSQL connection string. "
                     f"Silent fallback to SQLite ({self.DATABASE_URL}) is strictly forbidden."
                 )
-
-            # Auto-normalize standard postgres:// or postgresql:// to postgresql+asyncpg:// for async SQLAlchemy
-            if self.DATABASE_URL.startswith("postgres://"):
-                self.DATABASE_URL = self.DATABASE_URL.replace("postgres://", "postgresql+asyncpg://", 1)
-            elif self.DATABASE_URL.startswith("postgresql://") and not self.DATABASE_URL.startswith("postgresql+"):
-                self.DATABASE_URL = self.DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://", 1)
 
             # 2. CORS must never contain wildcard '*' in production/staging
             if "*" in self.CORS_ORIGINS:

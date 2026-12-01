@@ -9,7 +9,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.supabase_jwt import SupabaseJWTVerifier
@@ -33,7 +33,7 @@ async def get_current_user(
     5. Syncs profile and default subscription if missing, and verifies account active status
     """
     token = credentials.credentials
-    payload = SupabaseJWTVerifier.verify_token(token)
+    payload = await SupabaseJWTVerifier.verify_token_async(token)
 
     # Reject refresh tokens presented as access tokens
     if payload.get("type") == "refresh":
@@ -59,9 +59,9 @@ async def get_current_user(
         or (payload.get("app_metadata") or {}).get("provider") in {"google", "apple"}
     )
 
-    stmt = select(User).where(User.id == user_id).options(selectinload(User.subscriptions))
+    stmt = select(User).where(User.id == user_id).options(joinedload(User.subscriptions))
     result = await db.execute(stmt)
-    user = result.scalar_one_or_none()
+    user = result.unique().scalar_one_or_none()
 
     # Auto-synchronize profile from verified Supabase token if not yet present
     if not user:
@@ -69,9 +69,9 @@ async def get_current_user(
         if email:
             clean_email = email.lower().strip()
             # Security check: verify if an account already exists under this email with a different UUID
-            stmt_email = select(User).where(func.lower(User.email) == clean_email).options(selectinload(User.subscriptions))
+            stmt_email = select(User).where(func.lower(User.email) == clean_email).options(joinedload(User.subscriptions))
             result_email = await db.execute(stmt_email)
-            user_by_email = result_email.scalar_one_or_none()
+            user_by_email = result_email.unique().scalar_one_or_none()
 
             if user_by_email and user_by_email.id != user_id:
                 # NEVER link an existing financial account solely because email strings match!
@@ -111,9 +111,9 @@ async def get_current_user(
                         status_code=status.HTTP_409_CONFLICT,
                         detail="An account with this email address already exists. Please sign in with your original authentication provider."
                     )
-            stmt = select(User).where(User.id == user_id).options(selectinload(User.subscriptions))
+            stmt = select(User).where(User.id == user_id).options(joinedload(User.subscriptions))
             result = await db.execute(stmt)
-            user = result.scalar_one_or_none()
+            user = result.unique().scalar_one_or_none()
 
     if not user:
         raise HTTPException(
@@ -163,9 +163,9 @@ async def get_current_user(
                 await db.commit()
             except IntegrityError:
                 await db.rollback()
-            stmt = select(User).where(User.id == user.id).options(selectinload(User.subscriptions))
+            stmt = select(User).where(User.id == user.id).options(joinedload(User.subscriptions))
             result = await db.execute(stmt)
-            user = result.scalar_one_or_none() or user
+            user = result.unique().scalar_one_or_none() or user
 
     return user
 

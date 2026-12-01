@@ -15,8 +15,13 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("groups", sa.Column("icon_key", sa.String(length=48), nullable=True))
-    op.add_column("groups", sa.Column("accent_color", sa.String(length=16), nullable=True))
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    existing_cols = {col["name"] for col in inspector.get_columns("groups")}
+    if "icon_key" not in existing_cols:
+        op.add_column("groups", sa.Column("icon_key", sa.String(length=48), nullable=True))
+    if "accent_color" not in existing_cols:
+        op.add_column("groups", sa.Column("accent_color", sa.String(length=16), nullable=True))
 
 
 def downgrade() -> None:

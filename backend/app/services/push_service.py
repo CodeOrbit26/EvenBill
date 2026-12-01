@@ -122,8 +122,15 @@ class PushService:
 
         payload: Optional[Dict[str, Any]] = None
         if raw_json:
+            cleaned_json = raw_json.strip()
+            if (cleaned_json.startswith("'") and cleaned_json.endswith("'")) or (
+                cleaned_json.startswith('"') and cleaned_json.endswith('"')
+            ):
+                unwrapped = cleaned_json[1:-1].strip()
+                if unwrapped.startswith("{"):
+                    cleaned_json = unwrapped
             try:
-                parsed = json.loads(raw_json)
+                parsed = json.loads(cleaned_json)
                 if isinstance(parsed, dict):
                     payload = parsed
             except Exception:

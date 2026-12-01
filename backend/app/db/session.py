@@ -8,14 +8,21 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, Asyn
 from sqlalchemy.orm import DeclarativeBase
 from app.core.config import settings
 from app.db.types import UID_TYPE
+from app.db.url_utils import prepare_async_database_config
 
-# Engine setup
-engine = create_async_engine(
+# Engine setup (sanitizes libpq/Supabase query parameters for asyncpg compatibility)
+_db_url, _db_connect_args, _db_engine_kwargs = prepare_async_database_config(
     settings.DATABASE_URL,
+    is_alembic=False,
+    pool_size=settings.DB_POOL_SIZE,
+    max_overflow=settings.DB_MAX_OVERFLOW,
+)
+engine = create_async_engine(
+    _db_url,
     echo=False,
     future=True,
-    # SQLite requires check_same_thread=False
-    connect_args={"check_same_thread": False} if "sqlite" in settings.DATABASE_URL else {}
+    connect_args=_db_connect_args,
+    **_db_engine_kwargs,
 )
 
 # Async session factory

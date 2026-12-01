@@ -9,6 +9,7 @@ Zero Credentials Exposed: Never logs passwords or raw connection strings.
 import socket
 from typing import Dict, Any
 from sqlalchemy.engine import make_url
+from app.db.url_utils import prepare_async_database_config
 
 
 def diagnose_database_url(url_string: str) -> Dict[str, Any]:
@@ -38,7 +39,7 @@ def diagnose_database_url(url_string: str) -> Dict[str, Any]:
     if has_whitespace:
         print("WARNING: DATABASE_URL contains leading or trailing whitespace.")
 
-    cleaned_url = url_string.strip().strip('"\'')
+    cleaned_url, connect_args, _ = prepare_async_database_config(url_string)
 
     # 2. Parse URL with SQLAlchemy make_url
     try:
@@ -61,6 +62,10 @@ def diagnose_database_url(url_string: str) -> Dict[str, Any]:
     print(f"Parsed Port:        {port}")
     print(f"Parsed Username:    {username}")
     print(f"Password Present:   {has_password}")
+    if "ssl" in connect_args:
+        print(f"TLS/SSL Connect:    {'disabled' if connect_args['ssl'] is False else 'enabled'}")
+    if connect_args.get("statement_cache_size") == 0:
+        print("Pooler Compat:      statement_cache_size=0 (PgBouncer safe)")
 
     # 4. Hostname anomaly checks
     if host:

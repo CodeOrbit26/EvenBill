@@ -23,9 +23,11 @@ from app.api.v1.endpoints import health
 async def lifespan(app: FastAPI):
     from app.core.db_diagnostic import diagnose_database_url
     diagnose_database_url(settings.DATABASE_URL)
-    # Auto-create tables on startup for development and local testing
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    # Auto-create tables on startup only for development and local testing;
+    # production and staging schemas are governed strictly by Alembic migrations.
+    if settings.ENVIRONMENT.lower() not in ("production", "staging"):
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
     yield
     await shared_store.close()
     await engine.dispose()
