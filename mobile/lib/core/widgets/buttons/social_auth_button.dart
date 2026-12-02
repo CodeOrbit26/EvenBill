@@ -75,7 +75,7 @@ class GoogleSignInButton extends StatelessWidget {
         foregroundColor: isDark
             ? AppColors.darkTextPrimary
             : AppColors.primaryText,
-        backgroundColor: isDark ? const Color(0xFF1E2623) : Colors.white,
+        backgroundColor: isDark ? AppColors.darkElevated : Colors.white,
         side: BorderSide(
           color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
           width: 1.2,

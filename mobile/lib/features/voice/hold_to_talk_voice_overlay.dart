@@ -74,24 +74,26 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
 
   ({String label, Color color}) _statusConfig(bool isDark) {
     final c = widget.controller;
-    final activeAccent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+    final activeAccent = AppColors.accent(isDark);
+    final warnColor = AppColors.warningCol(isDark);
+    final errColor = AppColors.negative(isDark);
     switch (c.state) {
       case VoiceConnectionState.idle:
         return (
           label: 'Hold Mic to Talk',
-          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+          color: AppColors.textSecondaryCol(isDark),
         );
       case VoiceConnectionState.checkingPermission:
-        return (label: 'Checking Mic', color: AppColors.warningAmber);
+        return (label: 'Checking Mic', color: warnColor);
       case VoiceConnectionState.permissionDenied:
-        return (label: 'Mic Denied', color: AppColors.negativeRed);
+        return (label: 'Mic Denied', color: errColor);
       case VoiceConnectionState.creatingSession:
-        return (label: 'Starting Session', color: AppColors.warningAmber);
+        return (label: 'Starting Session', color: warnColor);
       case VoiceConnectionState.connecting:
-        return (label: 'Connecting', color: AppColors.warningAmber);
+        return (label: 'Connecting', color: warnColor);
       case VoiceConnectionState.connected:
         if (c.isInterpretingTurn) {
-          return (label: 'Processing', color: AppColors.warningAmber);
+          return (label: 'Processing', color: warnColor);
         }
         return (
           label: c.isMuted ? 'Hold Mic for Next Turn' : 'Connected',
@@ -99,7 +101,7 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
         );
       case VoiceConnectionState.listening:
         if (c.isInterpretingTurn) {
-          return (label: 'Processing', color: AppColors.warningAmber);
+          return (label: 'Processing', color: warnColor);
         }
         return (
           label: c.isMuted ? 'Hold Mic for Next Turn' : 'Listening',
@@ -108,14 +110,14 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
       case VoiceConnectionState.speaking:
         return (
           label: 'Assistant Speaking',
-          color: isDark ? AppColors.mintAccent : AppColors.evergreen,
+          color: isDark ? AppColors.darkAccent : AppColors.evergreen,
         );
       case VoiceConnectionState.error:
-        return (label: 'Error', color: AppColors.negativeRed);
+        return (label: 'Error', color: errColor);
       case VoiceConnectionState.disconnected:
         return (
           label: 'Session Ended',
-          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+          color: AppColors.textSecondaryCol(isDark),
         );
     }
   }
@@ -177,7 +179,7 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+    final accent = AppColors.accent(isDark);
     final maxHeight = MediaQuery.of(context).size.height * 0.72;
 
     return AnimatedBuilder(
@@ -185,7 +187,8 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
       builder: (context, _) {
         final c = widget.controller;
         final badge = _statusConfig(isDark);
-        final isAudioLive = (c.state == VoiceConnectionState.connected ||
+        final isAudioLive =
+            (c.state == VoiceConnectionState.connected ||
                 c.state == VoiceConnectionState.listening ||
                 c.state == VoiceConnectionState.speaking) &&
             !c.isMuted;
@@ -201,18 +204,26 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
             child: Material(
-              elevation: 10,
-              shadowColor: Colors.black.withValues(alpha: 0.28),
-              borderRadius: BorderRadius.circular(22),
+              elevation: isDark ? 0 : 10,
+              shadowColor: isDark
+                  ? Colors.transparent
+                  : Colors.black.withValues(alpha: 0.28),
+              borderRadius: isDark
+                  ? AppRadius.roundedLg
+                  : BorderRadius.circular(22),
               color: isDark ? AppColors.darkCard : Colors.white,
               child: Container(
                 constraints: BoxConstraints(maxHeight: maxHeight),
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(22),
+                  borderRadius: isDark
+                      ? AppRadius.roundedLg
+                      : BorderRadius.circular(22),
                   border: Border.all(
                     color: c.isHoldingToTalk
                         ? accent.withValues(alpha: 0.65)
-                        : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                        : (isDark
+                              ? AppColors.darkBorder
+                              : AppColors.lightBorder),
                     width: c.isHoldingToTalk ? 1.5 : 1,
                   ),
                 ),
@@ -231,7 +242,11 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                             color: accent.withValues(alpha: 0.14),
                             shape: BoxShape.circle,
                           ),
-                          child: Icon(Icons.graphic_eq_rounded, size: 17, color: accent),
+                          child: Icon(
+                            Icons.graphic_eq_rounded,
+                            size: 17,
+                            color: accent,
+                          ),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -240,25 +255,35 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                             children: [
                               Text(
                                 'EvenBill Voice',
-                                style: AppTypography.titleSmall(isDark).copyWith(
-                                  fontWeight: FontWeight.w800,
-                                ),
+                                style: AppTypography.titleSmall(isDark)
+                                    .copyWith(fontWeight: FontWeight.w800),
                               ),
                               Text(
                                 'Draft AI · Never saves without confirmation',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: AppTypography.bodySmall(isDark).copyWith(fontSize: 10.5),
+                                style: AppTypography.bodySmall(isDark)
+                                    .copyWith(fontSize: 10.5),
                               ),
                             ],
                           ),
                         ),
                         Container(
                           key: const Key('voice_overlay_status_badge'),
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
                           decoration: BoxDecoration(
-                            color: badge.color.withValues(alpha: 0.14),
-                            borderRadius: AppRadius.roundedPill,
+                            color: isDark
+                                ? AppColors.darkElevated
+                                : badge.color.withValues(alpha: 0.14),
+                            borderRadius: isDark
+                                ? AppRadius.roundedSm
+                                : AppRadius.roundedPill,
+                            border: isDark
+                                ? Border.all(color: AppColors.darkBorder)
+                                : null,
                           ),
                           child: Text(
                             badge.label,
@@ -290,7 +315,10 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                           children: [
                             // Waveform & Status Line
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
                               decoration: BoxDecoration(
                                 color: isDark
                                     ? AppColors.darkCardSubtle
@@ -302,7 +330,8 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                                   VoiceWaveform(
                                     bars: c.waveformBars,
                                     isActive: isAudioLive,
-                                    isSpeaking: c.userSpeaking || c.assistantSpeaking,
+                                    isSpeaking:
+                                        c.userSpeaking || c.assistantSpeaking,
                                     isMuted: c.isMuted,
                                     height: 32,
                                   ),
@@ -311,15 +340,15 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                                     _subtitleText(),
                                     key: const Key('voice_activity_subtitle'),
                                     textAlign: TextAlign.center,
-                                    style: AppTypography.bodySmall(isDark).copyWith(
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                                    style: AppTypography.bodySmall(isDark)
+                                        .copyWith(fontWeight: FontWeight.w600),
                                   ),
                                 ],
                               ),
                             ),
 
-                            if (c.statusNote != null && c.statusNote!.trim().isNotEmpty) ...[
+                            if (c.statusNote != null &&
+                                c.statusNote!.trim().isNotEmpty) ...[
                               const SizedBox(height: 8),
                               Text(
                                 c.statusNote!,
@@ -334,16 +363,18 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                             if (lastUserTurn != null) ...[
                               const SizedBox(height: 8),
                               Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 7,
+                                ),
                                 decoration: BoxDecoration(
                                   color: accent.withValues(alpha: 0.08),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Text(
                                   'You: "${lastUserTurn.text}"',
-                                  style: AppTypography.bodySmall(isDark).copyWith(
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                                  style: AppTypography.bodySmall(isDark)
+                                      .copyWith(fontWeight: FontWeight.w600),
                                 ),
                               ),
                             ],
@@ -352,21 +383,27 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                               const SizedBox(height: 6),
                               Text(
                                 lastAssistantTurn.text,
-                                style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 13),
+                                style: AppTypography.bodyMedium(isDark)
+                                    .copyWith(fontSize: 13),
                               ),
                             ],
 
                             // Expense Draft Card
-                            if (c.activeDraft != null && c.activeDraft!.hasVisibleContent) ...[
+                            if (c.activeDraft != null &&
+                                c.activeDraft!.hasVisibleContent) ...[
                               const SizedBox(height: 10),
                               VoiceDraftCard(
                                 draft: c.activeDraft!,
                                 isInterpreting: c.isInterpretingTurn,
-                                onClarifyWithText: (txt) => c.submitUtterance(txt),
-                                onReviewDraft: widget.onReviewExpenseDraft != null
+                                onClarifyWithText: (txt) =>
+                                    c.submitUtterance(txt),
+                                onReviewDraft:
+                                    widget.onReviewExpenseDraft != null
                                     ? () {
                                         final d = c.activeDraft!;
-                                        c.disconnect(clearTranscriptBuffers: false);
+                                        c.disconnect(
+                                          clearTranscriptBuffers: false,
+                                        );
                                         widget.onReviewExpenseDraft!(d);
                                       }
                                     : null,
@@ -395,7 +432,8 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                             ],
 
                             // Permission Denied / Error recovery
-                            if (c.state == VoiceConnectionState.permissionDenied ||
+                            if (c.state ==
+                                    VoiceConnectionState.permissionDenied ||
                                 c.state == VoiceConnectionState.error) ...[
                               const SizedBox(height: 10),
                               Wrap(
@@ -403,13 +441,19 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                                 children: [
                                   ElevatedButton.icon(
                                     onPressed: () => c.retry(),
-                                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                                    icon: const Icon(
+                                      Icons.refresh_rounded,
+                                      size: 16,
+                                    ),
                                     label: const Text('Try Again'),
                                   ),
                                   if (c.isPermissionPermanentlyDenied)
                                     OutlinedButton.icon(
                                       onPressed: () => c.openAppSettings(),
-                                      icon: const Icon(Icons.settings_outlined, size: 16),
+                                      icon: const Icon(
+                                        Icons.settings_outlined,
+                                        size: 16,
+                                      ),
                                       label: const Text('Open Settings'),
                                     ),
                                 ],
@@ -422,10 +466,13 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                                 children: [
                                   Expanded(
                                     child: TextField(
-                                      key: const Key('voice_text_fallback_field'),
+                                      key: const Key(
+                                        'voice_text_fallback_field',
+                                      ),
                                       controller: _textController,
                                       textInputAction: TextInputAction.send,
-                                      onSubmitted: (_) => _submitTypedUtterance(),
+                                      onSubmitted: (_) =>
+                                          _submitTypedUtterance(),
                                       decoration: const InputDecoration(
                                         isDense: true,
                                         hintText: 'Ask or clarify by typing...',
@@ -434,7 +481,10 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                                   ),
                                   const SizedBox(width: 6),
                                   IconButton(
-                                    icon: Icon(Icons.send_rounded, color: accent),
+                                    icon: Icon(
+                                      Icons.send_rounded,
+                                      color: accent,
+                                    ),
                                     onPressed: _submitTypedUtterance,
                                   ),
                                 ],
@@ -458,21 +508,31 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                               .map(
                                 (lang) => PopupMenuItem(
                                   value: lang,
-                                  child: Text('${lang.shortLabel} · ${lang.description}'),
+                                  child: Text(
+                                    '${lang.shortLabel} · ${lang.description}',
+                                  ),
                                 ),
                               )
                               .toList(),
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(
-                                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                                color: isDark
+                                    ? AppColors.darkBorder
+                                    : AppColors.lightBorder,
                               ),
                             ),
                             child: Text(
                               c.selectedLanguage.shortLabel,
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ),
@@ -484,36 +544,49 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                             child: RawGestureDetector(
                               gestures: <Type, GestureRecognizerFactory>{
                                 LongPressGestureRecognizer:
-                                    GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
-                                  () => LongPressGestureRecognizer(
-                                    duration: const Duration(milliseconds: 180),
-                                  ),
-                                  (instance) {
-                                    instance.onLongPressStart = (_) {
-                                      HapticFeedback.mediumImpact();
-                                      c.beginHoldToTalk();
-                                    };
-                                    instance.onLongPressEnd = (_) => c.endHoldToTalk();
-                                    instance.onLongPressCancel = () => c.cancelHoldToTalk();
-                                  },
-                                ),
+                                    GestureRecognizerFactoryWithHandlers<
+                                      LongPressGestureRecognizer
+                                    >(
+                                      () => LongPressGestureRecognizer(
+                                        duration: const Duration(
+                                          milliseconds: 180,
+                                        ),
+                                      ),
+                                      (instance) {
+                                        instance.onLongPressStart = (_) {
+                                          HapticFeedback.mediumImpact();
+                                          c.beginHoldToTalk();
+                                        };
+                                        instance.onLongPressEnd = (_) =>
+                                            c.endHoldToTalk();
+                                        instance.onLongPressCancel = () =>
+                                            c.cancelHoldToTalk();
+                                      },
+                                    ),
                               },
                               child: Container(
                                 key: const Key('voice_hold_to_talk_button'),
-                                padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 12),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 11,
+                                  horizontal: 12,
+                                ),
                                 decoration: BoxDecoration(
-                                  color: c.isHoldingToTalk ? AppColors.negativeRed : accent,
+                                  color: c.isHoldingToTalk
+                                      ? AppColors.negative(isDark)
+                                      : accent,
                                   borderRadius: BorderRadius.circular(14),
                                 ),
                                 child: Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     Icon(
-                                      c.isHoldingToTalk ? Icons.mic_rounded : Icons.mic_none_rounded,
+                                      c.isHoldingToTalk
+                                          ? Icons.mic_rounded
+                                          : Icons.mic_none_rounded,
                                       size: 18,
                                       color: c.isHoldingToTalk
                                           ? Colors.white
-                                          : (isDark ? AppColors.darkBackground : Colors.white),
+                                          : AppColors.onAccent(isDark),
                                     ),
                                     const SizedBox(width: 6),
                                     Flexible(
@@ -528,9 +601,7 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                                           fontSize: 13,
                                           color: c.isHoldingToTalk
                                               ? Colors.white
-                                              : (isDark
-                                                  ? AppColors.darkBackground
-                                                  : Colors.white),
+                                              : AppColors.onAccent(isDark),
                                         ),
                                       ),
                                     ),
@@ -543,9 +614,11 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                         const SizedBox(width: 6),
                         // Accessible Tap-to-Start / Tap-to-Stop Toggle
                         IconButton(
-                          key: Key(c.isSessionActive && !c.isMuted
-                              ? 'voice_stop_button'
-                              : 'voice_start_button'),
+                          key: Key(
+                            c.isSessionActive && !c.isMuted
+                                ? 'voice_stop_button'
+                                : 'voice_start_button',
+                          ),
                           tooltip: c.isSessionActive && !c.isMuted
                               ? 'Stop Listening'
                               : 'Start Voice (Tap Mode)',
@@ -554,7 +627,7 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                                 ? Icons.stop_circle_outlined
                                 : Icons.play_circle_outline_rounded,
                             color: c.isSessionActive && !c.isMuted
-                                ? AppColors.negativeRed
+                                ? AppColors.negative(isDark)
                                 : accent,
                           ),
                           onPressed: () {
@@ -571,11 +644,14 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                         IconButton(
                           tooltip: 'Type command',
                           icon: Icon(
-                            _showTextComposer ? Icons.keyboard_hide_outlined : Icons.keyboard_outlined,
+                            _showTextComposer
+                                ? Icons.keyboard_hide_outlined
+                                : Icons.keyboard_outlined,
                             size: 20,
                           ),
-                          onPressed: () =>
-                              setState(() => _showTextComposer = !_showTextComposer),
+                          onPressed: () => setState(
+                            () => _showTextComposer = !_showTextComposer,
+                          ),
                         ),
                       ],
                     ),
@@ -594,7 +670,10 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
     bool isDark,
     Color accent,
   ) {
-    final amtStr = CurrencyConstants.formatAmount(proposal.amount, proposal.currency);
+    final amtStr = CurrencyConstants.formatAmount(
+      proposal.amount,
+      proposal.currency,
+    );
     return Container(
       key: const Key('voice_settlement_proposal_card'),
       padding: const EdgeInsets.all(12),
@@ -618,10 +697,8 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
               ),
               Text(
                 amtStr,
-                style: AppTypography.titleMedium(isDark).copyWith(
-                  fontWeight: FontWeight.w800,
-                  color: accent,
-                ),
+                style: AppTypography.titleMedium(isDark)
+                    .copyWith(fontWeight: FontWeight.w800, color: accent),
               ),
             ],
           ),
@@ -648,7 +725,11 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                 child: ElevatedButton(
                   key: const Key('voice_review_settlement_button'),
                   onPressed: () {
-                    unawaited(widget.controller.disconnect(clearTranscriptBuffers: false));
+                    unawaited(
+                      widget.controller.disconnect(
+                        clearTranscriptBuffers: false,
+                      ),
+                    );
                     widget.onReviewSettlement?.call(proposal);
                   },
                   child: const Text('Review & Confirm'),
@@ -709,14 +790,15 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
             Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
-                onPressed: () => widget.onSuggestedRoute!(result.suggestedRoute!),
+                onPressed: () =>
+                    widget.onSuggestedRoute!(result.suggestedRoute!),
                 icon: const Icon(Icons.arrow_forward_rounded, size: 16),
                 label: Text(
                   result.suggestedRoute == 'GROUPS'
                       ? 'Open Groups'
                       : result.suggestedRoute == 'SETTLE_UP'
-                          ? 'Open Settle Up'
-                          : 'View Recent Expenses',
+                      ? 'Open Settle Up'
+                      : 'View Recent Expenses',
                 ),
               ),
             ),

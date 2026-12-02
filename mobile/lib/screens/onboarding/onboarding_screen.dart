@@ -22,7 +22,7 @@ class OnboardingScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+    final accent = AppColors.accent(isDark);
     final cardSurface = isDark ? AppColors.darkCard : Colors.white;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
 
@@ -37,8 +37,10 @@ class OnboardingScreen extends StatelessWidget {
               ),
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  minHeight: (constraints.maxHeight - AppSpacing.md * 2)
-                      .clamp(0.0, double.infinity),
+                  minHeight: (constraints.maxHeight - AppSpacing.md * 2).clamp(
+                    0.0,
+                    double.infinity,
+                  ),
                 ),
                 child: IntrinsicHeight(
                   child: Column(
@@ -76,10 +78,7 @@ class OnboardingScreen extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: AppSpacing.md),
-                          const EvenBillLogo(
-                            size: 38,
-                            showWordmark: true,
-                          ),
+                          const EvenBillLogo(size: 38, showWordmark: true),
                           const SizedBox(height: AppSpacing.xl),
                           Text(
                             'Welcome to EvenBill',
@@ -104,9 +103,8 @@ class OnboardingScreen extends StatelessWidget {
                             child: Text(
                               'Keep shared bills, group settlements, and personal balances organized in real time.',
                               textAlign: TextAlign.center,
-                              style: AppTypography.bodyMedium(isDark).copyWith(
-                                height: 1.45,
-                              ),
+                              style: AppTypography.bodyMedium(isDark)
+                                  .copyWith(height: 1.45),
                             ),
                           ),
                         ],

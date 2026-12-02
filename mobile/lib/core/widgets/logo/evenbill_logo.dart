@@ -1,12 +1,8 @@
 import 'package:flutter/material.dart';
+
 import '../../theme/app_colors.dart';
 
-enum LogoVariant {
-  standard,
-  dark,
-  monochrome,
-  white,
-}
+enum LogoVariant { standard, dark, monochrome, white }
 
 /// Official EvenBill Vector Logo & Wordmark
 class EvenBillLogo extends StatelessWidget {
@@ -28,7 +24,8 @@ class EvenBillLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final resolvedVariant = variant ?? (isDark ? LogoVariant.dark : LogoVariant.standard);
+    final resolvedVariant =
+        variant ?? (isDark ? LogoVariant.dark : LogoVariant.standard);
 
     final icon = SizedBox(
       width: size,
@@ -42,16 +39,22 @@ class EvenBillLogo extends StatelessWidget {
       return icon;
     }
 
-    final textColor = resolvedVariant == LogoVariant.dark || resolvedVariant == LogoVariant.white
+    final textColor =
+        resolvedVariant == LogoVariant.dark ||
+            resolvedVariant == LogoVariant.white
         ? AppColors.darkTextPrimary
         : AppColors.forestGreen;
 
-    final taglineColor = resolvedVariant == LogoVariant.dark || resolvedVariant == LogoVariant.white
+    final taglineColor =
+        resolvedVariant == LogoVariant.dark ||
+            resolvedVariant == LogoVariant.white
         ? AppColors.darkTextSecondary
         : AppColors.evergreen;
 
     final textColumn = Column(
-      crossAxisAlignment: isVertical ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+      crossAxisAlignment: isVertical
+          ? CrossAxisAlignment.center
+          : CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Row(
@@ -73,7 +76,11 @@ class EvenBillLogo extends StatelessWidget {
                 fontFamily: 'Inter',
                 fontSize: size * 0.65,
                 fontWeight: FontWeight.w800,
-                color: resolvedVariant == LogoVariant.standard ? AppColors.evergreen : AppColors.mintAccent,
+                color: resolvedVariant == LogoVariant.standard
+                    ? AppColors.evergreen
+                    : (resolvedVariant == LogoVariant.dark
+                          ? AppColors.darkAccent
+                          : AppColors.darkTextPrimary),
                 letterSpacing: -0.5,
               ),
             ),
@@ -159,17 +166,11 @@ class _EvenBillLogoPainter extends CustomPainter {
         counterweightColor = AppColors.mintAccent;
         break;
       case LogoVariant.dark:
-        topPaint = Paint()
-          ..shader = const LinearGradient(
-            colors: [AppColors.mintAccent, Color(0xFF4E9B80)],
-          ).createShader(const Rect.fromLTWH(20, 28, 70, 20));
-        bottomPaint = Paint()
-          ..shader = const LinearGradient(
-            colors: [Color(0xFF4E9B80), AppColors.mintAccent],
-          ).createShader(const Rect.fromLTWH(30, 74, 70, 18));
-        fulcrumOuterColor = AppColors.warmBackground;
+        topPaint = Paint()..color = AppColors.darkTextPrimary;
+        bottomPaint = Paint()..color = AppColors.darkAccent;
+        fulcrumOuterColor = AppColors.darkTextPrimary;
         fulcrumInnerColor = AppColors.darkBackground;
-        counterweightColor = AppColors.warmBackground;
+        counterweightColor = AppColors.darkAccent;
         break;
       case LogoVariant.monochrome:
         topPaint = Paint()..color = AppColors.primaryText;

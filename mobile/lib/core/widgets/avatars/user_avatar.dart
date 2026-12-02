@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../theme/app_colors.dart';
 
 class UserAvatar extends StatelessWidget {
@@ -22,10 +23,10 @@ class UserAvatar extends StatelessWidget {
     return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
   }
 
-  Color _getDeterministicColor(String text) {
+  Color _getDeterministicColor(String text, {bool isDark = false}) {
     final colors = [
-      AppColors.forestGreen,
-      AppColors.evergreen,
+      isDark ? const Color(0xFF475569) : AppColors.forestGreen,
+      isDark ? const Color(0xFF3B495E) : AppColors.evergreen,
       const Color(0xFF0284C7), // Blue
       const Color(0xFF7C3AED), // Purple
       const Color(0xFFD97706), // Amber
@@ -41,7 +42,8 @@ class UserAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bgColor = _getDeterministicColor(name);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = _getDeterministicColor(name, isDark: isDark);
     final initials = _getInitials(name);
     final cleanUrl = (imageUrl ?? '').trim();
     final hasNetworkImage = cleanUrl.toLowerCase().startsWith('https://');
@@ -64,7 +66,10 @@ class UserAvatar extends StatelessWidget {
           decoration: BoxDecoration(
             color: bgColor,
             shape: BoxShape.circle,
-            border: Border.all(color: Colors.white.withValues(alpha: 0.15), width: 1.5),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.15),
+              width: 1.5,
+            ),
           ),
           alignment: Alignment.center,
           child: hasNetworkImage
@@ -87,7 +92,9 @@ class UserAvatar extends StatelessWidget {
               width: size * 0.32,
               height: size * 0.32,
               decoration: BoxDecoration(
-                color: AppColors.positiveGreen,
+                color: isDark
+                    ? AppColors.darkAccent
+                    : AppColors.positive(false),
                 shape: BoxShape.circle,
                 border: Border.all(
                   color: Theme.of(context).scaffoldBackgroundColor,

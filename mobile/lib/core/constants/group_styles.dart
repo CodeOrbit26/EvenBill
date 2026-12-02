@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../theme/app_colors.dart';
 
 class GroupIconOption {
@@ -39,6 +40,16 @@ class GroupResolvedAppearance {
     required this.accentHex,
     required this.isCustomized,
   });
+
+  /// Returns an accessible display tint that keeps dark-mode surfaces crisp
+  /// and avoids murky dark greens on charcoal cards.
+  Color displayColor(bool isDark) {
+    if (!isDark) return color;
+    if (color == AppColors.forestGreen) return const Color(0xFF8C96A6);
+    if (color == AppColors.evergreen) return AppColors.darkAccent;
+    if (color == const Color(0xFF475569)) return const Color(0xFF94A3B8);
+    return color;
+  }
 }
 
 /// Deterministic, accessible visual design catalog and resolver for EvenBill groups.
@@ -46,23 +57,67 @@ class GroupStyles {
   static const List<GroupIconOption> iconOptions = [
     GroupIconOption(key: 'group', label: 'Group', icon: Icons.group_rounded),
     GroupIconOption(key: 'home', label: 'Home', icon: Icons.home_rounded),
-    GroupIconOption(key: 'flight', label: 'Flight', icon: Icons.flight_takeoff_rounded),
+    GroupIconOption(
+      key: 'flight',
+      label: 'Flight',
+      icon: Icons.flight_takeoff_rounded,
+    ),
     GroupIconOption(key: 'luggage', label: 'Trip', icon: Icons.luggage_rounded),
-    GroupIconOption(key: 'restaurant', label: 'Dining', icon: Icons.restaurant_rounded),
+    GroupIconOption(
+      key: 'restaurant',
+      label: 'Dining',
+      icon: Icons.restaurant_rounded,
+    ),
     GroupIconOption(key: 'coffee', label: 'Coffee', icon: Icons.coffee_rounded),
-    GroupIconOption(key: 'shopping_bag', label: 'Shopping', icon: Icons.shopping_bag_rounded),
+    GroupIconOption(
+      key: 'shopping_bag',
+      label: 'Shopping',
+      icon: Icons.shopping_bag_rounded,
+    ),
     GroupIconOption(key: 'work', label: 'Work', icon: Icons.work_rounded),
-    GroupIconOption(key: 'people', label: 'Friends', icon: Icons.people_alt_rounded),
-    GroupIconOption(key: 'favorite', label: 'Couple', icon: Icons.favorite_rounded),
-    GroupIconOption(key: 'receipt', label: 'Bills', icon: Icons.receipt_long_rounded),
-    GroupIconOption(key: 'weekend', label: 'Lounge', icon: Icons.weekend_rounded),
-    GroupIconOption(key: 'sports', label: 'Active', icon: Icons.sports_soccer_rounded),
-    GroupIconOption(key: 'sparkles', label: 'Event', icon: Icons.auto_awesome_rounded),
+    GroupIconOption(
+      key: 'people',
+      label: 'Friends',
+      icon: Icons.people_alt_rounded,
+    ),
+    GroupIconOption(
+      key: 'favorite',
+      label: 'Couple',
+      icon: Icons.favorite_rounded,
+    ),
+    GroupIconOption(
+      key: 'receipt',
+      label: 'Bills',
+      icon: Icons.receipt_long_rounded,
+    ),
+    GroupIconOption(
+      key: 'weekend',
+      label: 'Lounge',
+      icon: Icons.weekend_rounded,
+    ),
+    GroupIconOption(
+      key: 'sports',
+      label: 'Active',
+      icon: Icons.sports_soccer_rounded,
+    ),
+    GroupIconOption(
+      key: 'sparkles',
+      label: 'Event',
+      icon: Icons.auto_awesome_rounded,
+    ),
   ];
 
   static const List<GroupColorOption> colorOptions = [
-    GroupColorOption(hex: '#153C32', label: 'Forest', color: AppColors.forestGreen),
-    GroupColorOption(hex: '#286B56', label: 'Evergreen', color: AppColors.evergreen),
+    GroupColorOption(
+      hex: '#153C32',
+      label: 'Forest',
+      color: AppColors.forestGreen,
+    ),
+    GroupColorOption(
+      hex: '#286B56',
+      label: 'Evergreen',
+      color: AppColors.evergreen,
+    ),
     GroupColorOption(hex: '#0284C7', label: 'Ocean', color: Color(0xFF0284C7)),
     GroupColorOption(hex: '#0D9488', label: 'Teal', color: Color(0xFF0D9488)),
     GroupColorOption(hex: '#8B5CF6', label: 'Violet', color: Color(0xFF8B5CF6)),
@@ -134,12 +189,17 @@ class GroupStyles {
     }
   }
 
-  static IconData iconForKey(String? key, {String fallbackType = 'OTHER', String? seed}) {
+  static IconData iconForKey(
+    String? key, {
+    String fallbackType = 'OTHER',
+    String? seed,
+  }) {
     final normalized = (key ?? '').trim().toLowerCase();
     if (normalized.isNotEmpty && _iconsByKey.containsKey(normalized)) {
       return _iconsByKey[normalized]!;
     }
-    return _iconsByKey[defaultIconKeyForType(fallbackType, seed: seed)] ?? Icons.group_rounded;
+    return _iconsByKey[defaultIconKeyForType(fallbackType, seed: seed)] ??
+        Icons.group_rounded;
   }
 
   static Color? tryParseHexColor(String? hex) {
@@ -159,8 +219,12 @@ class GroupStyles {
     String? iconKey,
     String? accentColor,
   }) {
-    final seed = (groupId != null && groupId.trim().isNotEmpty) ? groupId.trim() : null;
-    final hasCustomIcon = iconKey != null && _iconsByKey.containsKey(iconKey.trim().toLowerCase());
+    final seed = (groupId != null && groupId.trim().isNotEmpty)
+        ? groupId.trim()
+        : null;
+    final hasCustomIcon =
+        iconKey != null &&
+        _iconsByKey.containsKey(iconKey.trim().toLowerCase());
     final resolvedIconKey = hasCustomIcon
         ? iconKey.trim().toLowerCase()
         : defaultIconKeyForType(groupType, seed: seed);
@@ -169,7 +233,8 @@ class GroupStyles {
     final resolvedHex = parsedCustomColor != null
         ? '#${accentColor!.trim().replaceFirst('#', '').toUpperCase()}'
         : defaultAccentHexForType(groupType, seed: seed);
-    final resolvedColor = parsedCustomColor ??
+    final resolvedColor =
+        parsedCustomColor ??
         (tryParseHexColor(resolvedHex) ?? AppColors.forestGreen);
 
     return GroupResolvedAppearance(

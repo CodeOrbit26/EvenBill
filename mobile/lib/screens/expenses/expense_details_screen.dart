@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -79,7 +80,7 @@ class ExpenseDetailsScreen extends StatelessWidget {
                     expense.paidBy,
                     style: TextStyle(
                       fontWeight: FontWeight.w600,
-                      color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                      color: AppColors.accent(isDark),
                     ),
                   ),
                 ],
@@ -108,7 +109,10 @@ class ExpenseDetailsScreen extends StatelessWidget {
                       const SizedBox(width: 8),
                       Text(
                         '${expense.splits.length} participants',
-                        style: const TextStyle(fontSize: 12, color: Colors.grey),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey,
+                        ),
                       ),
                     ],
                   ),
@@ -121,9 +125,15 @@ class ExpenseDetailsScreen extends StatelessWidget {
                     const Text('Equal split between group members.')
                   else
                     ...expense.splits.map((split) {
-                      final isPayer = expense.payers.any((p) => p.userId == split.userId);
-                      final payerRecord = expense.payers.where((p) => p.userId == split.userId).toList();
-                      final paidAmount = payerRecord.isNotEmpty ? payerRecord.first.amountPaid : 0.0;
+                      final isPayer = expense.payers.any(
+                        (p) => p.userId == split.userId,
+                      );
+                      final payerRecord = expense.payers
+                          .where((p) => p.userId == split.userId)
+                          .toList();
+                      final paidAmount = payerRecord.isNotEmpty
+                          ? payerRecord.first.amountPaid
+                          : 0.0;
 
                       return Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8.0),
@@ -137,14 +147,16 @@ class ExpenseDetailsScreen extends StatelessWidget {
                                 children: [
                                   Text(
                                     split.fullName,
-                                    style: const TextStyle(fontWeight: FontWeight.w700),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
                                   if (isPayer && paidAmount > 0)
                                     Text(
                                       'Paid ${expense.currency} ${paidAmount.toStringAsFixed(2)}',
                                       style: TextStyle(
                                         fontSize: 11,
-                                        color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                                        color: AppColors.accent(isDark),
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
@@ -158,7 +170,9 @@ class ExpenseDetailsScreen extends StatelessWidget {
                                   'owes',
                                   style: TextStyle(
                                     fontSize: 11,
-                                    color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                                    color: isDark
+                                        ? AppColors.darkTextMuted
+                                        : AppColors.lightTextMuted,
                                   ),
                                 ),
                                 AmountDisplay(
@@ -187,7 +201,10 @@ class ExpenseDetailsScreen extends StatelessWidget {
                   children: [
                     Text('Notes', style: AppTypography.labelLarge(isDark)),
                     const SizedBox(height: 6),
-                    Text(expense.notes!, style: AppTypography.bodyMedium(isDark)),
+                    Text(
+                      expense.notes!,
+                      style: AppTypography.bodyMedium(isDark),
+                    ),
                   ],
                 ),
               ),
@@ -202,12 +219,17 @@ class ExpenseDetailsScreen extends StatelessWidget {
               padding: const EdgeInsets.all(14),
               child: Row(
                 children: [
-                  const Icon(Icons.verified_user_outlined, size: 20, color: AppColors.positiveGreen),
+                  Icon(
+                    Icons.verified_user_outlined,
+                    size: 20,
+                    color: AppColors.positive(isDark),
+                  ),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Text(
                       'Recorded in immutable financial ledger • Version ${expense.version} • Created ${expense.createdAt.toIso8601String().substring(0, 10)}',
-                      style: AppTypography.labelSmall(isDark).copyWith(fontSize: 11),
+                      style: AppTypography.labelSmall(isDark)
+                          .copyWith(fontSize: 11),
                     ),
                   ),
                 ],
@@ -229,20 +251,33 @@ class ExpenseDetailsScreen extends StatelessWidget {
           'This will remove the transaction and automatically recalculate group ledger balances for all members.',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.negativeRed),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.negative(
+                Theme.of(ctx).brightness == Brightness.dark,
+              ),
+            ),
             onPressed: () async {
               Navigator.pop(ctx);
               try {
                 await Injection.expenseRepository.deleteExpense(expense.id);
                 if (context.mounted) {
-                  AppSnackbar.showSuccess(context, 'Expense deleted and balances updated');
+                  AppSnackbar.showSuccess(
+                    context,
+                    'Expense deleted and balances updated',
+                  );
                   onDelete();
                 }
               } catch (e) {
                 if (context.mounted) {
-                  AppSnackbar.showError(context, 'Failed to delete expense: $e');
+                  AppSnackbar.showError(
+                    context,
+                    'Failed to delete expense: $e',
+                  );
                 }
               }
             },

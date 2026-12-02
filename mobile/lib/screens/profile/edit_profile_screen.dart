@@ -44,8 +44,12 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   void initState() {
     super.initState();
     _nameController = TextEditingController(text: widget.user.fullName);
-    _phoneController = TextEditingController(text: widget.user.phoneNumber ?? '');
-    _avatarController = TextEditingController(text: widget.user.avatarUrl ?? '');
+    _phoneController = TextEditingController(
+      text: widget.user.phoneNumber ?? '',
+    );
+    _avatarController = TextEditingController(
+      text: widget.user.avatarUrl ?? '',
+    );
     _emailController = TextEditingController(text: widget.user.email);
   }
 
@@ -88,7 +92,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       final formatOk = RegExp(r'^\+?[0-9\s\-\(\)]{7,20}$').hasMatch(phone);
       final digitCount = phone.replaceAll(RegExp(r'\D'), '').length;
       if (!formatOk || digitCount < 7 || digitCount > 15) {
-        nextPhoneErr = 'Enter a valid phone number (7–15 digits, optional + code).';
+        nextPhoneErr =
+            'Enter a valid phone number (7–15 digits, optional + code).';
       }
     }
 
@@ -133,15 +138,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           )
           .timeout(const Duration(seconds: 20));
 
-      Injection.dataCache.setProfile(
-        updated,
-        entitlement: widget.entitlement,
-      );
+      Injection.dataCache.setProfile(updated, entitlement: widget.entitlement);
       if (mounted) {
         try {
-          ProviderScope.containerOf(context, listen: false)
-              .read(authProvider.notifier)
-              .setUser(updated);
+          ProviderScope.containerOf(
+            context,
+            listen: false,
+          ).read(authProvider.notifier).setUser(updated);
         } catch (_) {
           // Safe when rendered outside ProviderScope in standalone tests
         }
@@ -163,7 +166,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+    final accent = AppColors.accent(isDark);
     final previewName = _nameController.text.trim().isNotEmpty
         ? _nameController.text.trim()
         : widget.user.fullName;
@@ -216,10 +219,11 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                 previewName,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: AppTypography.titleMedium(isDark).copyWith(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 17,
-                                ),
+                                style: AppTypography.titleMedium(isDark)
+                                    .copyWith(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 17,
+                                    ),
                               ),
                               const SizedBox(height: 4),
                               Text(
@@ -238,18 +242,19 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                       vertical: 4,
                                     ),
                                     minimumSize: Size.zero,
-                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
                                   ),
-                                  icon: const Icon(
+                                  icon: Icon(
                                     Icons.delete_outline_rounded,
                                     size: 16,
-                                    color: AppColors.negativeRed,
+                                    color: AppColors.negative(isDark),
                                   ),
-                                  label: const Text(
+                                  label: Text(
                                     'Remove Photo',
                                     style: TextStyle(
                                       fontSize: 12,
-                                      color: AppColors.negativeRed,
+                                      color: AppColors.negative(isDark),
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
@@ -296,7 +301,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             // Personal Information Section
             Text(
               'Personal Information',
-              style: AppTypography.labelLarge(isDark).copyWith(fontWeight: FontWeight.w700),
+              style: AppTypography.labelLarge(isDark)
+                  .copyWith(fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: AppSpacing.xs),
             Card(
@@ -348,7 +354,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             // Account Identity Card (Read-only Email & Verification)
             Text(
               'Account Information',
-              style: AppTypography.labelLarge(isDark).copyWith(fontWeight: FontWeight.w700),
+              style: AppTypography.labelLarge(isDark)
+                  .copyWith(fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: AppSpacing.xs),
             Card(
@@ -363,8 +370,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       enabled: false,
                       decoration: const InputDecoration(
                         labelText: 'Account Email (Read-only)',
-                        helperText:
-                            'Connected to your authenticated login identity. Email cannot be changed here.',
+                        helperText: 'Connected to your authenticated login identity. Email cannot be changed here.',
                         helperMaxLines: 2,
                         prefixIcon: Icon(Icons.lock_outline_rounded),
                       ),
@@ -378,8 +384,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                               : Icons.mark_email_unread_outlined,
                           size: 18,
                           color: widget.user.isVerified
-                              ? AppColors.positiveGreen
-                              : AppColors.warningAmber,
+                              ? (isDark
+                                    ? AppColors.darkAccent
+                                    : AppColors.positive(isDark))
+                              : AppColors.warningCol(isDark),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -391,8 +399,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
                               color: widget.user.isVerified
-                                  ? AppColors.positiveGreen
-                                  : AppColors.warningAmber,
+                                  ? (isDark
+                                        ? AppColors.darkTextSecondary
+                                        : AppColors.positive(isDark))
+                                  : AppColors.warningCol(isDark),
                             ),
                           ),
                         ),
@@ -407,13 +417,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             // Account Membership Card (Server-managed)
             Text(
               'Account Membership',
-              style: AppTypography.labelLarge(isDark).copyWith(fontWeight: FontWeight.w700),
+              style: AppTypography.labelLarge(isDark)
+                  .copyWith(fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: AppSpacing.xs),
             Card(
               child: ListTile(
                 leading: Icon(
-                  isPro ? Icons.workspace_premium_rounded : Icons.card_membership_outlined,
+                  isPro
+                      ? Icons.workspace_premium_rounded
+                      : Icons.card_membership_outlined,
                   color: isPro ? accent : null,
                 ),
                 title: Text(
@@ -429,10 +442,18 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   style: const TextStyle(fontSize: 12),
                 ),
                 trailing: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.12),
-                    borderRadius: AppRadius.roundedPill,
+                    color: isDark
+                        ? AppColors.darkElevated
+                        : accent.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(isDark ? 6 : 999),
+                    border: isDark
+                        ? Border.all(color: AppColors.darkBorder)
+                        : null,
                   ),
                   child: Text(
                     isPro ? 'PRO' : 'FREE',
@@ -451,21 +472,25 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: AppColors.negativeRed.withValues(alpha: 0.1),
+                  color: AppColors.negative(isDark).withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: AppColors.negativeRed.withValues(alpha: 0.3),
+                    color: AppColors.negative(isDark).withValues(alpha: 0.3),
                   ),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.error_outline_rounded, color: AppColors.negativeRed, size: 18),
+                    Icon(
+                      Icons.error_outline_rounded,
+                      color: AppColors.negative(isDark),
+                      size: 18,
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         _submitError!,
-                        style: const TextStyle(
-                          color: AppColors.negativeRed,
+                        style: TextStyle(
+                          color: AppColors.negative(isDark),
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
                         ),

@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../../core/constants/currency_constants.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
@@ -37,7 +39,8 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
   @override
   void initState() {
     super.initState();
-    _selectedCurrency = widget.initialCurrency ??
+    _selectedCurrency =
+        widget.initialCurrency ??
         (Injection.currencyPreference.hasExplicitUserCurrency
             ? Injection.currencyPreference.current
             : 'USD');
@@ -52,7 +55,8 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
 
     const timeout = Duration(seconds: 22);
     try {
-      if ((widget.initialCurrency == null || widget.initialCurrency!.trim().isEmpty) &&
+      if ((widget.initialCurrency == null ||
+              widget.initialCurrency!.trim().isEmpty) &&
           Injection.currencyPreference.hasExplicitUserCurrency) {
         _selectedCurrency = await Injection.currencyPreference.load();
       }
@@ -135,63 +139,89 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
                   children: const [
                     SyncingProgressStrip(label: 'Loading spending insights...'),
                     SizedBox(height: AppSpacing.md),
-                    LoadingSkeleton(width: double.infinity, height: 110, borderRadius: AppRadius.roundedMd),
+                    LoadingSkeleton(
+                      width: double.infinity,
+                      height: 110,
+                      borderRadius: AppRadius.roundedMd,
+                    ),
                     SizedBox(height: AppSpacing.md),
                     ExpenseListSkeleton(itemCount: 3),
                   ],
                 ),
               )
             : _errorMessage != null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(AppSpacing.lg),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.error_outline_rounded, size: 48, color: AppColors.error),
-                          const SizedBox(height: AppSpacing.md),
-                          Text('Failed to load insights', style: AppTypography.titleMedium()),
-                          const SizedBox(height: AppSpacing.sm),
-                          Text(_errorMessage!, textAlign: TextAlign.center, style: AppTypography.bodySmall()),
-                          const SizedBox(height: AppSpacing.md),
-                          PrimaryButton(label: 'Retry', onPressed: _loadData),
-                        ],
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.lg),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.error_outline_rounded,
+                        size: 48,
+                        color: AppColors.negative(
+                          Theme.of(context).brightness == Brightness.dark,
+                        ),
                       ),
-                    ),
-                  )
-                : RefreshIndicator(
-                    onRefresh: _loadData,
-                    child: ListView(
-                      padding: const EdgeInsets.all(AppSpacing.md),
-                      children: [
-                        if (!isPro) _buildProBanner(context),
-                        _buildSummaryCards(context),
-                        const SizedBox(height: AppSpacing.lg),
-                        _buildCategoryBreakdown(context),
-                        const SizedBox(height: AppSpacing.lg),
-                        _buildMonthlyTrend(context),
-                        if (_insights?.groupBreakdown.isNotEmpty ?? false) ...[
-                          const SizedBox(height: AppSpacing.lg),
-                          _buildGroupBreakdown(context),
-                        ],
-                      ],
-                    ),
+                      const SizedBox(height: AppSpacing.md),
+                      Text(
+                        'Failed to load insights',
+                        style: AppTypography.titleMedium(
+                          Theme.of(context).brightness == Brightness.dark,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      Text(
+                        _errorMessage!,
+                        textAlign: TextAlign.center,
+                        style: AppTypography.bodySmall(
+                          Theme.of(context).brightness == Brightness.dark,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      PrimaryButton(label: 'Retry', onPressed: _loadData),
+                    ],
                   ),
+                ),
+              )
+            : RefreshIndicator(
+                onRefresh: _loadData,
+                child: ListView(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  children: [
+                    if (!isPro) _buildProBanner(context),
+                    _buildSummaryCards(context),
+                    const SizedBox(height: AppSpacing.lg),
+                    _buildCategoryBreakdown(context),
+                    const SizedBox(height: AppSpacing.lg),
+                    _buildMonthlyTrend(context),
+                    if (_insights?.groupBreakdown.isNotEmpty ?? false) ...[
+                      const SizedBox(height: AppSpacing.lg),
+                      _buildGroupBreakdown(context),
+                    ],
+                  ],
+                ),
+              ),
       ),
     );
   }
 
   Widget _buildProBanner(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       margin: const EdgeInsets.only(bottom: AppSpacing.md),
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            AppColors.primaryForest.withOpacity(0.9),
-            AppColors.secondaryEvergreen.withOpacity(0.9),
-          ],
-        ),
+        color: isDark ? AppColors.darkCard : null,
+        gradient: isDark
+            ? null
+            : LinearGradient(
+                colors: [
+                  AppColors.primaryForest.withValues(alpha: 0.9),
+                  AppColors.secondaryEvergreen.withValues(alpha: 0.9),
+                ],
+              ),
+        border: isDark ? Border.all(color: AppColors.darkBorder) : null,
         borderRadius: BorderRadius.circular(16),
       ),
       child: Column(
@@ -202,13 +232,17 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: AppColors.mintAccent,
+                  color: isDark
+                      ? AppColors.darkAccentSubtle
+                      : AppColors.mintAccent,
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
                   'PRO FEATURE',
-                  style: AppTypography.labelSmall().copyWith(
-                    color: AppColors.primaryText,
+                  style: AppTypography.labelSmall(isDark).copyWith(
+                    color: isDark
+                        ? AppColors.darkAccent
+                        : AppColors.primaryText,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
@@ -219,7 +253,10 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
                   'Unlock Complete Insights',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: AppTypography.titleSmall().copyWith(color: Colors.white, fontWeight: FontWeight.bold),
+                  style: AppTypography.titleSmall(isDark).copyWith(
+                    color: isDark ? AppColors.darkTextPrimary : Colors.white,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
             ],
@@ -227,19 +264,21 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
           const SizedBox(height: AppSpacing.sm),
           Text(
             'Get unlimited category distribution, monthly historical spending trend graphs, and audit exports with EvenBill Pro.',
-            style: AppTypography.bodySmall().copyWith(color: Colors.white.withOpacity(0.9)),
+            style: AppTypography.bodySmall(isDark).copyWith(
+              color: isDark
+                  ? AppColors.darkTextSecondary
+                  : Colors.white.withValues(alpha: 0.9),
+            ),
           ),
           const SizedBox(height: AppSpacing.md),
-          PrimaryButton(
-            label: 'Upgrade to Pro',
-            onPressed: _openPaywall,
-          ),
+          PrimaryButton(label: 'Upgrade to Pro', onPressed: _openPaywall),
         ],
       ),
     );
   }
 
   Widget _buildSummaryCards(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final insights = _insights;
     final personalShare = insights?.totalSpentPersonalShare ?? 0.0;
     final totalPaid = insights?.totalPaidByUser ?? 0.0;
@@ -251,24 +290,30 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
           child: Container(
             padding: const EdgeInsets.all(AppSpacing.md),
             decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surface,
+              color: AppColors.cardBg(isDark),
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Theme.of(context).dividerColor.withOpacity(0.1)),
+              border: Border.all(color: AppColors.borderCol(isDark)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Your Net Spending', style: AppTypography.labelSmall()),
+                Text(
+                  'Your Net Spending',
+                  style: AppTypography.labelSmall(isDark),
+                ),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
                   '$_selectedCurrency ${personalShare.toStringAsFixed(CurrencyConstants.decimalsFor(_selectedCurrency))}',
-                  style: AppTypography.headlineSmall().copyWith(
+                  style: AppTypography.headlineSmall(isDark).copyWith(
                     fontWeight: FontWeight.bold,
-                    color: AppColors.primaryForest,
+                    color: AppColors.accent(isDark),
                   ),
                 ),
                 const SizedBox(height: AppSpacing.xs),
-                Text('$count expenses tracked', style: AppTypography.bodySmall()),
+                Text(
+                  '$count expenses tracked',
+                  style: AppTypography.bodySmall(isDark),
+                ),
               ],
             ),
           ),
@@ -278,24 +323,32 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
           child: Container(
             padding: const EdgeInsets.all(AppSpacing.md),
             decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surface,
+              color: AppColors.cardBg(isDark),
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Theme.of(context).dividerColor.withOpacity(0.1)),
+              border: Border.all(color: AppColors.borderCol(isDark)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Total Paid by You', style: AppTypography.labelSmall()),
+                Text(
+                  'Total Paid by You',
+                  style: AppTypography.labelSmall(isDark),
+                ),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
                   '$_selectedCurrency ${totalPaid.toStringAsFixed(CurrencyConstants.decimalsFor(_selectedCurrency))}',
-                  style: AppTypography.headlineSmall().copyWith(
+                  style: AppTypography.headlineSmall(isDark).copyWith(
                     fontWeight: FontWeight.bold,
-                    color: AppColors.secondaryEvergreen,
+                    color: isDark
+                        ? AppColors.darkAccent
+                        : AppColors.secondaryEvergreen,
                   ),
                 ),
                 const SizedBox(height: AppSpacing.xs),
-                Text('Upfront payments', style: AppTypography.bodySmall()),
+                Text(
+                  'Upfront payments',
+                  style: AppTypography.bodySmall(isDark),
+                ),
               ],
             ),
           ),
@@ -305,14 +358,15 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
   }
 
   Widget _buildCategoryBreakdown(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final categories = _insights?.categories ?? [];
 
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
+        color: AppColors.cardBg(isDark),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Theme.of(context).dividerColor.withOpacity(0.1)),
+        border: Border.all(color: AppColors.borderCol(isDark)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -325,11 +379,17 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
                   'Spending by Category',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppTypography.titleMedium().copyWith(fontWeight: FontWeight.bold),
+                  style: AppTypography.titleMedium(isDark)
+                      .copyWith(fontWeight: FontWeight.bold),
                 ),
               ),
               const SizedBox(width: 8),
-              Icon(Icons.pie_chart_rounded, color: AppColors.secondaryEvergreen),
+              Icon(
+                Icons.pie_chart_rounded,
+                color: isDark
+                    ? AppColors.darkAccent
+                    : AppColors.secondaryEvergreen,
+              ),
             ],
           ),
           const SizedBox(height: AppSpacing.md),
@@ -337,7 +397,10 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
               child: Center(
-                child: Text('No expenses recorded for this selection.', style: AppTypography.bodySmall()),
+                child: Text(
+                  'No expenses recorded for this selection.',
+                  style: AppTypography.bodySmall(isDark),
+                ),
               ),
             )
           else
@@ -348,7 +411,8 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
   }
 
   Widget _buildCategoryRow(BuildContext context, CategorySpendingModel cat) {
-    final color = _getCategoryColor(cat.category);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final color = _getCategoryColor(cat.category, isDark: isDark);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.sm),
@@ -363,7 +427,10 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
                     Container(
                       width: 10,
                       height: 10,
-                      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                      decoration: BoxDecoration(
+                        color: color,
+                        shape: BoxShape.circle,
+                      ),
                     ),
                     const SizedBox(width: AppSpacing.sm),
                     Flexible(
@@ -371,18 +438,23 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
                         cat.category,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: AppTypography.bodyMedium().copyWith(fontWeight: FontWeight.w600),
+                        style: AppTypography.bodyMedium(isDark)
+                            .copyWith(fontWeight: FontWeight.w600),
                       ),
                     ),
                     const SizedBox(width: AppSpacing.xs),
-                    Text('(${cat.expenseCount})', style: AppTypography.bodySmall()),
+                    Text(
+                      '(${cat.expenseCount})',
+                      style: AppTypography.bodySmall(isDark),
+                    ),
                   ],
                 ),
               ),
               const SizedBox(width: 8),
               Text(
                 '$_selectedCurrency ${cat.totalAmount.toStringAsFixed(2)} (${cat.percentage.toStringAsFixed(1)}%)',
-                style: AppTypography.bodyMedium().copyWith(fontWeight: FontWeight.bold),
+                style: AppTypography.bodyMedium(isDark)
+                    .copyWith(fontWeight: FontWeight.bold),
               ),
             ],
           ),
@@ -391,7 +463,7 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
             borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
               value: (cat.percentage / 100).clamp(0.0, 1.0),
-              backgroundColor: Theme.of(context).dividerColor.withOpacity(0.1),
+              backgroundColor: AppColors.dividerCol(isDark),
               color: color,
               minHeight: 6,
             ),
@@ -402,14 +474,15 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
   }
 
   Widget _buildMonthlyTrend(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final trends = _insights?.monthlyTrend ?? [];
 
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
+        color: AppColors.cardBg(isDark),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Theme.of(context).dividerColor.withOpacity(0.1)),
+        border: Border.all(color: AppColors.borderCol(isDark)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -422,11 +495,12 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
                   'Monthly Spending Timeline',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppTypography.titleMedium().copyWith(fontWeight: FontWeight.bold),
+                  style: AppTypography.titleMedium(isDark)
+                      .copyWith(fontWeight: FontWeight.bold),
                 ),
               ),
               const SizedBox(width: 8),
-              Icon(Icons.bar_chart_rounded, color: AppColors.primaryForest),
+              Icon(Icons.bar_chart_rounded, color: AppColors.accent(isDark)),
             ],
           ),
           const SizedBox(height: AppSpacing.md),
@@ -434,86 +508,104 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
               child: Center(
-                child: Text('No historical monthly trends available.', style: AppTypography.bodySmall()),
+                child: Text(
+                  'No historical monthly trends available.',
+                  style: AppTypography.bodySmall(isDark),
+                ),
               ),
             )
           else
-            ...trends.map((m) => Padding(
-                  padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(m.month, style: AppTypography.bodyMedium().copyWith(fontWeight: FontWeight.w500)),
-                      Text(
-                        '$_selectedCurrency ${m.totalAmount.toStringAsFixed(2)}',
-                        style: AppTypography.bodyMedium().copyWith(fontWeight: FontWeight.bold),
-                      ),
-                    ],
-                  ),
-                )),
+            ...trends.map(
+              (m) => Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      m.month,
+                      style: AppTypography.bodyMedium(isDark)
+                          .copyWith(fontWeight: FontWeight.w500),
+                    ),
+                    Text(
+                      '$_selectedCurrency ${m.totalAmount.toStringAsFixed(2)}',
+                      style: AppTypography.bodyMedium(isDark)
+                          .copyWith(fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 
   Widget _buildGroupBreakdown(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final groups = _insights?.groupBreakdown ?? [];
 
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
+        color: AppColors.cardBg(isDark),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Theme.of(context).dividerColor.withOpacity(0.1)),
+        border: Border.all(color: AppColors.borderCol(isDark)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Spending by Group', style: AppTypography.titleMedium().copyWith(fontWeight: FontWeight.bold)),
+          Text(
+            'Spending by Group',
+            style: AppTypography.titleMedium(isDark)
+                .copyWith(fontWeight: FontWeight.bold),
+          ),
           const SizedBox(height: AppSpacing.sm),
-          ...groups.map((g) => Padding(
-                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        g.groupName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTypography.bodyMedium(),
-                      ),
+          ...groups.map(
+            (g) => Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      g.groupName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.bodyMedium(isDark),
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '$_selectedCurrency ${g.totalAmount.toStringAsFixed(2)} (${g.percentage.toStringAsFixed(1)}%)',
-                      style: AppTypography.bodySmall().copyWith(fontWeight: FontWeight.w600),
-                    ),
-                  ],
-                ),
-              )),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '$_selectedCurrency ${g.totalAmount.toStringAsFixed(2)} (${g.percentage.toStringAsFixed(1)}%)',
+                    style: AppTypography.bodySmall(isDark)
+                        .copyWith(fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
 
-  Color _getCategoryColor(String cat) {
+  Color _getCategoryColor(String cat, {bool isDark = false}) {
     switch (cat.toUpperCase()) {
       case 'GROCERIES':
-        return Colors.green;
+        return AppColors.positive(isDark);
       case 'DINING OUT':
       case 'DINING':
         return Colors.deepOrange;
       case 'UTILITIES':
-        return Colors.blue;
+        return AppColors.infoCol(isDark);
       case 'ENTERTAINMENT':
-        return Colors.purple;
+        return Colors.purpleAccent;
       case 'TRANSPORTATION':
-        return Colors.amber.shade800;
+        return AppColors.warningCol(isDark);
       case 'TRIP':
         return Colors.teal;
       default:
-        return AppColors.secondaryEvergreen;
+        return isDark ? AppColors.darkAccent : AppColors.secondaryEvergreen;
     }
   }
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -42,8 +43,10 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
   String? _currentUserId;
   List<ExpenseModel> _sharedExpenses = [];
 
-  List<({FriendSharedGroup summary, GroupModel? fullGroup})> _resolveSharedGroups() {
-    final cached = widget.availableGroups ??
+  List<({FriendSharedGroup summary, GroupModel? fullGroup})>
+  _resolveSharedGroups() {
+    final cached =
+        widget.availableGroups ??
         Injection.dataCache.cachedGroups ??
         const <GroupModel>[];
     final byId = <String, GroupModel>{
@@ -65,7 +68,9 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
     }
     setState(() => _isOpeningGroup = true);
     try {
-      final fetched = await Injection.groupRepository.getGroupDetails(summary.id);
+      final fetched = await Injection.groupRepository.getGroupDetails(
+        summary.id,
+      );
       if (mounted) {
         widget.onGroupTap!(fetched.group);
       }
@@ -89,7 +94,9 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
     setState(() => _isLoading = true);
     try {
       final userFuture = resolveAuthenticatedUser();
-      final balanceFuture = Injection.expenseRepository.get1on1Balance(widget.friend.id);
+      final balanceFuture = Injection.expenseRepository.get1on1Balance(
+        widget.friend.id,
+      );
       final expensesFuture = Injection.expenseRepository.listPersonalExpenses();
 
       final results = await Future.wait([balanceFuture, expensesFuture]);
@@ -100,7 +107,9 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
       if (mounted) {
         setState(() {
           _currentUserId = currentUser?.id;
-          _currentNetBalance = double.tryParse(balanceMap['net_balance']?.toString() ?? '0') ?? widget.friend.netBalance;
+          _currentNetBalance =
+              double.tryParse(balanceMap['net_balance']?.toString() ?? '0') ??
+              widget.friend.netBalance;
           _sharedExpenses = personalExpenses.where((exp) {
             return exp.payers.any((p) => p.userId == widget.friend.id) ||
                 exp.splits.any((s) => s.userId == widget.friend.id);
@@ -132,7 +141,7 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: _loadFriendHistory,
-        color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+        color: AppColors.accent(isDark),
         child: ListView(
           padding: AppSpacing.screenPadding,
           children: [
@@ -140,14 +149,19 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
             Container(
               decoration: BoxDecoration(
                 color: isDark ? AppColors.darkCard : Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                borderRadius: isDark
+                    ? AppRadius.roundedLg
+                    : BorderRadius.circular(20),
+                border: Border.all(
+                  color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                ),
                 boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(isDark ? 0.2 : 0.05),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
+                  if (!isDark)
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.05),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
                 ],
               ),
               padding: const EdgeInsets.all(22),
@@ -161,14 +175,17 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
                   const SizedBox(height: AppSpacing.sm + 2),
                   Text(
                     widget.friend.name,
-                    style: AppTypography.titleLarge(isDark).copyWith(fontWeight: FontWeight.w800, fontSize: 20),
+                    style: AppTypography.titleLarge(isDark)
+                        .copyWith(fontWeight: FontWeight.w800, fontSize: 20),
                   ),
                   if (widget.friend.safeEmail.isNotEmpty) ...[
                     const SizedBox(height: 2),
                     Text(
                       widget.friend.safeEmail,
                       style: AppTypography.bodyMedium(isDark).copyWith(
-                        color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                        color: isDark
+                            ? AppColors.darkTextMuted
+                            : AppColors.lightTextMuted,
                       ),
                     ),
                   ],
@@ -176,27 +193,35 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
                   const Divider(height: 1),
                   const SizedBox(height: AppSpacing.md),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: isSettled
-                          ? Colors.grey.withOpacity(0.12)
+                          ? AppColors.textMutedCol(isDark)
+                                .withValues(alpha: 0.14)
                           : (isOwed
-                              ? (isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen).withOpacity(0.12)
-                              : (isDark ? AppColors.negativeRedDark : AppColors.negativeRed).withOpacity(0.12)),
+                                ? AppColors.positive(isDark)
+                                      .withValues(alpha: 0.12)
+                                : AppColors.negative(isDark)
+                                      .withValues(alpha: 0.12)),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
                       isSettled
                           ? '✓ All Settled Up'
-                          : (isOwed ? '${widget.friend.name} owes you' : 'You owe ${widget.friend.name}'),
+                          : (isOwed
+                                ? '${widget.friend.name} owes you'
+                                : 'You owe ${widget.friend.name}'),
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
                         color: isSettled
-                            ? Colors.grey
+                            ? AppColors.textMutedCol(isDark)
                             : (isOwed
-                                ? (isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen)
-                                : (isDark ? AppColors.negativeRedDark : AppColors.negativeRed)),
+                                  ? AppColors.positive(isDark)
+                                  : AppColors.negative(isDark)),
                       ),
                     ),
                   ),
@@ -206,15 +231,16 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
                     currency: widget.friend.currency,
                     isLarge: true,
                     overrideColor: isSettled
-                        ? Colors.grey
+                        ? AppColors.textMutedCol(isDark)
                         : (isOwed
-                            ? (isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen)
-                            : (isDark ? AppColors.negativeRedDark : AppColors.negativeRed)),
+                              ? AppColors.positive(isDark)
+                              : AppColors.negative(isDark)),
                   ),
                   if (!isSettled) ...[
                     const SizedBox(height: AppSpacing.lg),
                     PrimaryButton(
-                      label: 'Settle Up with ${widget.friend.name.split(' ')[0]}',
+                      label:
+                          'Settle Up with ${widget.friend.name.split(' ')[0]}',
                       icon: Icons.handshake_outlined,
                       onPressed: widget.onSettleUp,
                     ),
@@ -254,7 +280,9 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
                           color: isDark ? AppColors.darkCard : Colors.white,
                           borderRadius: BorderRadius.circular(14),
                           border: Border.all(
-                            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                            color: isDark
+                                ? AppColors.darkBorder
+                                : AppColors.lightBorder,
                           ),
                         ),
                         child: Text(
@@ -273,7 +301,9 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14),
                               side: BorderSide(
-                                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                                color: isDark
+                                    ? AppColors.darkBorder
+                                    : AppColors.lightBorder,
                               ),
                             ),
                             clipBehavior: Clip.antiAlias,
@@ -305,7 +335,10 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
                                 style: AppTypography.bodySmall(isDark),
                               ),
                               trailing: canOpen
-                                  ? const Icon(Icons.chevron_right_rounded, size: 20)
+                                  ? const Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 20,
+                                    )
                                   : null,
                             ),
                           ),
@@ -320,9 +353,16 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('Shared Expenses History (${_sharedExpenses.length})', style: AppTypography.labelLarge(isDark)),
+                Text(
+                  'Shared Expenses History (${_sharedExpenses.length})',
+                  style: AppTypography.labelLarge(isDark),
+                ),
                 if (_isLoading)
-                  const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
               ],
             ),
             const SizedBox(height: AppSpacing.xs),
@@ -338,25 +378,32 @@ class _FriendDetailsScreenState extends State<FriendDetailsScreen> {
                 ),
               )
             else
-              ..._sharedExpenses.map(
-                (exp) {
-                  final hasUid = _currentUserId != null && _currentUserId!.isNotEmpty;
-                  return ExpenseRow(
-                    description: exp.description,
-                    category: exp.category,
-                    groupName: 'Direct Expense',
-                    dateFormatted: exp.dateFormatted,
-                    payerText: exp.paidBy,
-                    netShare: hasUid ? exp.getUserNetShare(_currentUserId!) : exp.yourNetShare,
-                    currency: exp.currency,
-                    totalAmount: exp.totalAmount,
-                    userPaidAmount: hasUid ? exp.getUserPaidAmount(_currentUserId!) : null,
-                    userOwedAmount: hasUid ? exp.getUserOwedAmount(_currentUserId!) : null,
-                    isUserInvolved: hasUid ? exp.isUserInvolved(_currentUserId!) : null,
-                    onTap: () => widget.onExpenseTap(exp),
-                  );
-                },
-              ),
+              ..._sharedExpenses.map((exp) {
+                final hasUid =
+                    _currentUserId != null && _currentUserId!.isNotEmpty;
+                return ExpenseRow(
+                  description: exp.description,
+                  category: exp.category,
+                  groupName: 'Direct Expense',
+                  dateFormatted: exp.dateFormatted,
+                  payerText: exp.paidBy,
+                  netShare: hasUid
+                      ? exp.getUserNetShare(_currentUserId!)
+                      : exp.yourNetShare,
+                  currency: exp.currency,
+                  totalAmount: exp.totalAmount,
+                  userPaidAmount: hasUid
+                      ? exp.getUserPaidAmount(_currentUserId!)
+                      : null,
+                  userOwedAmount: hasUid
+                      ? exp.getUserOwedAmount(_currentUserId!)
+                      : null,
+                  isUserInvolved: hasUid
+                      ? exp.isUserInvolved(_currentUserId!)
+                      : null,
+                  onTap: () => widget.onExpenseTap(exp),
+                );
+              }),
             const SizedBox(height: 32),
           ],
         ),

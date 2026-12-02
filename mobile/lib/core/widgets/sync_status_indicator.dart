@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:evenbill/core/sync/sync_engine.dart';
+import 'package:evenbill/core/theme/app_colors.dart';
 
 class SyncStatusIndicator extends StatelessWidget {
   final SyncEngine syncEngine;
@@ -30,7 +31,10 @@ class SyncStatusIndicator extends StatelessWidget {
               return InkWell(
                 onTap: onConflictTap,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.red.shade50,
                     borderRadius: BorderRadius.circular(16),
@@ -39,11 +43,19 @@ class SyncStatusIndicator extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.warning_amber_rounded, size: 16, color: Colors.red.shade700),
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        size: 16,
+                        color: Colors.red.shade700,
+                      ),
                       const SizedBox(width: 6),
                       Text(
                         'Conflict detected (tap to resolve)',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.red.shade900),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.red.shade900,
+                        ),
                       ),
                     ],
                   ),
@@ -53,7 +65,10 @@ class SyncStatusIndicator extends StatelessWidget {
 
             if (isSyncing) {
               return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.blue.shade50,
                   borderRadius: BorderRadius.circular(16),
@@ -65,34 +80,62 @@ class SyncStatusIndicator extends StatelessWidget {
                     SizedBox(
                       width: 12,
                       height: 12,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.blue.shade700),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.blue.shade700,
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Text(
                       'Syncing $pendingCount change${pendingCount > 1 ? 's' : ''}...',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Colors.blue.shade900),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: Colors.blue.shade900,
+                      ),
                     ),
                   ],
                 ),
               );
             }
 
+            final isDark = Theme.of(context).brightness == Brightness.dark;
+
             if (pendingCount > 0) {
               return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
                 decoration: BoxDecoration(
-                  color: Colors.amber.shade50,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.amber.shade300),
+                  color: isDark ? AppColors.darkElevated : Colors.amber.shade50,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: isDark
+                        ? AppColors.darkBorder
+                        : Colors.amber.shade300,
+                  ),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.cloud_queue, size: 16, color: Colors.amber.shade800),
+                    Icon(
+                      Icons.cloud_queue,
+                      size: 16,
+                      color: isDark
+                          ? AppColors.warningAmberDark
+                          : Colors.amber.shade800,
+                    ),
                     const SizedBox(width: 6),
                     Text(
                       'Offline: $pendingCount queued',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Colors.amber.shade900),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: isDark
+                            ? AppColors.darkTextPrimary
+                            : Colors.amber.shade900,
+                      ),
                     ),
                   ],
                 ),
@@ -102,18 +145,36 @@ class SyncStatusIndicator extends StatelessWidget {
             return Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
-                color: const Color(0xFFF0FDF4),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFFBBF7D0)),
+                color: isDark
+                    ? AppColors.darkElevated
+                    : const Color(0xFFF0FDF4),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: isDark
+                      ? AppColors.darkBorder
+                      : const Color(0xFFBBF7D0),
+                ),
               ),
-              child: const Row(
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.check_circle_outline, size: 16, color: Color(0xFF16A34A)),
-                  SizedBox(width: 6),
+                  Icon(
+                    Icons.check_circle_outline,
+                    size: 16,
+                    color: isDark
+                        ? AppColors.darkAccent
+                        : const Color(0xFF16A34A),
+                  ),
+                  const SizedBox(width: 6),
                   Text(
                     'All synced',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Color(0xFF166534)),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: isDark
+                          ? AppColors.darkTextSecondary
+                          : const Color(0xFF166534),
+                    ),
                   ),
                 ],
               ),

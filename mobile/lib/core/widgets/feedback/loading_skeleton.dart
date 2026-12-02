@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 
@@ -41,8 +42,11 @@ class _ShimmerScopeState extends State<ShimmerScope>
     super.didChangeDependencies();
     final disableAnimations =
         (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
-            WidgetsBinding
-                .instance.platformDispatcher.accessibilityFeatures.disableAnimations;
+        WidgetsBinding
+            .instance
+            .platformDispatcher
+            .accessibilityFeatures
+            .disableAnimations;
     if (disableAnimations) {
       _reduceMotion = true;
       _controller?.stop();
@@ -69,10 +73,7 @@ class _ShimmerScopeState extends State<ShimmerScope>
     if (_reduceMotion || _controller == null) {
       return widget.child;
     }
-    return _ShimmerInherited(
-      animation: _controller!,
-      child: widget.child,
-    );
+    return _ShimmerInherited(animation: _controller!, child: widget.child);
   }
 }
 
@@ -118,21 +119,23 @@ class _LoadingSkeletonState extends State<LoadingSkeleton>
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final baseColor =
-        isDark ? AppColors.darkCardSubtle : AppColors.lightCardSubtle;
-    final highlightColor =
-        isDark ? const Color(0xFF2D594B) : const Color(0xFFFAF9F3);
+    final baseColor = isDark ? AppColors.darkCard : AppColors.lightCardSubtle;
+    final highlightColor = isDark
+        ? AppColors.darkElevated
+        : const Color(0xFFFAF9F3);
 
     final reduceMotion =
         (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
-            WidgetsBinding
-                .instance.platformDispatcher.accessibilityFeatures.disableAnimations;
+        WidgetsBinding
+            .instance
+            .platformDispatcher
+            .accessibilityFeatures
+            .disableAnimations;
     final inherited = _ShimmerInherited.maybeOf(context);
     _ensureLocalController(reduceMotion, inherited);
     final animation = inherited ?? _localController;
 
-    final resolvedWidth =
-        widget.width == double.infinity ? null : widget.width;
+    final resolvedWidth = widget.width == double.infinity ? null : widget.width;
 
     if (reduceMotion || animation == null) {
       return Container(
@@ -171,19 +174,19 @@ class _LoadingSkeletonState extends State<LoadingSkeleton>
 class SyncingProgressStrip extends StatelessWidget {
   final String label;
 
-  const SyncingProgressStrip({
-    super.key,
-    this.label = 'Updating balances...',
-  });
+  const SyncingProgressStrip({super.key, this.label = 'Updating balances...'});
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+    final accent = AppColors.accent(isDark);
     final reduceMotion =
         (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
-            WidgetsBinding
-                .instance.platformDispatcher.accessibilityFeatures.disableAnimations;
+        WidgetsBinding
+            .instance
+            .platformDispatcher
+            .accessibilityFeatures
+            .disableAnimations;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -241,21 +244,22 @@ class InlineRefreshErrorBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final warningColor = AppColors.warningCol(isDark);
     return Container(
       margin: const EdgeInsets.only(bottom: AppSpacing.sm),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: AppColors.warningAmber.withOpacity(isDark ? 0.16 : 0.1),
+        color: isDark
+            ? AppColors.darkSurface
+            : AppColors.warningAmber.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.warningAmber.withOpacity(0.4)),
+        border: Border.all(
+          color: warningColor.withValues(alpha: isDark ? 0.35 : 0.4),
+        ),
       ),
       child: Row(
         children: [
-          const Icon(
-            Icons.wifi_off_rounded,
-            size: 16,
-            color: AppColors.warningAmber,
-          ),
+          Icon(Icons.wifi_off_rounded, size: 16, color: warningColor),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -265,7 +269,7 @@ class InlineRefreshErrorBanner extends StatelessWidget {
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                color: isDark ? AppColors.darkTextPrimary : AppColors.primaryText,
+                color: AppColors.textPrimaryCol(isDark),
               ),
             ),
           ),
@@ -276,9 +280,13 @@ class InlineRefreshErrorBanner extends StatelessWidget {
               minimumSize: Size.zero,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
-            child: const Text(
+            child: Text(
               'Try Again',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppColors.accent(isDark),
+              ),
             ),
           ),
         ],
@@ -377,24 +385,108 @@ class OverviewLoadingSkeleton extends StatelessWidget {
 }
 
 class GroupsListSkeleton extends StatelessWidget {
-  const GroupsListSkeleton({super.key});
+  final String syncLabel;
+
+  const GroupsListSkeleton({
+    super.key,
+    this.syncLabel = 'Loading people & groups...',
+  });
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return ShimmerScope(
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: AppSpacing.screenPadding,
-        children: const [
-          SyncingProgressStrip(label: 'Loading your groups...'),
-          SizedBox(height: AppSpacing.sm),
-          LoadingSkeleton(
-            width: double.infinity,
-            height: 70,
-            borderRadius: AppRadius.roundedMd,
+        children: [
+          SyncingProgressStrip(label: syncLabel),
+          const SizedBox(height: AppSpacing.sm),
+          const LoadingSkeleton(
+            width: 110,
+            height: 16,
+            borderRadius: AppRadius.roundedSm,
           ),
-          SizedBox(height: AppSpacing.md),
-          ExpenseListSkeleton(itemCount: 3),
+          const SizedBox(height: AppSpacing.xs),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: isDark ? AppColors.darkCard : Colors.white,
+              borderRadius: AppRadius.roundedLg,
+              border: Border.all(
+                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+              ),
+            ),
+            child: const Column(
+              children: [
+                Row(
+                  children: [
+                    LoadingSkeleton(
+                      width: 40,
+                      height: 40,
+                      borderRadius: AppRadius.roundedPill,
+                    ),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          LoadingSkeleton(width: 120, height: 13),
+                          SizedBox(height: 6),
+                          LoadingSkeleton(width: 160, height: 10),
+                        ],
+                      ),
+                    ),
+                    SizedBox(width: 12),
+                    LoadingSkeleton(width: 64, height: 22),
+                  ],
+                ),
+                SizedBox(height: 14),
+                Row(
+                  children: [
+                    LoadingSkeleton(
+                      width: 40,
+                      height: 40,
+                      borderRadius: AppRadius.roundedPill,
+                    ),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          LoadingSkeleton(width: 104, height: 13),
+                          SizedBox(height: 6),
+                          LoadingSkeleton(width: 142, height: 10),
+                        ],
+                      ),
+                    ),
+                    SizedBox(width: 12),
+                    LoadingSkeleton(width: 64, height: 22),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          const Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              LoadingSkeleton(width: 124, height: 16),
+              LoadingSkeleton(width: 92, height: 28),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          const LoadingSkeleton(
+            width: double.infinity,
+            height: 82,
+            borderRadius: AppRadius.roundedLg,
+          ),
+          const SizedBox(height: 10),
+          const LoadingSkeleton(
+            width: double.infinity,
+            height: 82,
+            borderRadius: AppRadius.roundedLg,
+          ),
         ],
       ),
     );

@@ -413,10 +413,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-    // Duplicate 'Profile Details' row and AppBar edit icon are removed; hero edit button opens EditProfileScreen
-    expect(find.text('Profile Details'), findsNothing);
-    await tester.tap(find.byKey(const Key('edit_profile_button')));
-    await tester.pumpAndSettle();
+      // Duplicate 'Profile Details' row and AppBar edit icon are removed; hero edit button opens EditProfileScreen
+      expect(find.text('Profile Details'), findsNothing);
+      await tester.tap(find.byKey(const Key('edit_profile_button')));
+      await tester.pumpAndSettle();
 
       expect(find.byType(EditProfileScreen), findsOneWidget);
       final emailField = tester.widget<TextField>(
@@ -617,10 +617,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Friends (2)'), findsOneWidget);
+      expect(find.text('People & Groups'), findsOneWidget);
+      expect(find.text('Friends'), findsOneWidget);
+      expect(find.text('2'), findsOneWidget);
+      expect(find.text('Maya Nair'), findsOneWidget);
       expect(find.text('maya@evenbill.app'), findsOneWidget);
+      expect(find.text('Owes you'), findsOneWidget);
+      expect(find.text('₹120.00'), findsOneWidget);
       expect(find.text('guest_999@member.evenbill.local'), findsNothing);
-      expect(find.text('2 shared groups • Goa Trip, Roomies'), findsOneWidget);
+      expect(find.text('Shared connection'), findsNothing);
 
       await tester.tap(find.byKey(const Key('friend_row_fr_maya')));
       await tester.pumpAndSettle();

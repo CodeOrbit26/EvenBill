@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -48,7 +49,8 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
 
   Future<void> _loadRememberedEmail() async {
     try {
-      final isRemembered = await Injection.tokenStorage.isRememberEmailEnabled();
+      final isRemembered = await Injection.tokenStorage
+          .isRememberEmailEnabled();
       if (isRemembered) {
         final lastEmail = await Injection.tokenStorage.getLastEmail();
         if (lastEmail != null && lastEmail.isNotEmpty && mounted) {
@@ -74,7 +76,10 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     final password = _passwordController.text;
 
     if (loginIdentifier.isEmpty || password.isEmpty) {
-      AppSnackbar.showError(context, 'Please enter your email or phone and password');
+      AppSnackbar.showError(
+        context,
+        'Please enter your email or phone and password',
+      );
       return;
     }
 
@@ -82,10 +87,9 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     try {
       UserModel user;
       try {
-        user = await ref.read(authProvider.notifier).login(
-              email: loginIdentifier,
-              password: password,
-            );
+        user = await ref
+            .read(authProvider.notifier)
+            .login(email: loginIdentifier, password: password);
       } catch (e) {
         if (e.toString().contains('ProviderScope')) {
           user = await Injection.authRepository.login(
@@ -150,7 +154,9 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
 
       UserModel user;
       try {
-        user = await ref.read(authProvider.notifier).loginWithOAuth(
+        user = await ref
+            .read(authProvider.notifier)
+            .loginWithOAuth(
               provider: 'google',
               idToken: googleResult.idToken,
               nonce: googleResult.nonce,
@@ -195,7 +201,9 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
           title: const Text('Reset Password'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -250,7 +258,9 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
 
     try {
       try {
-        await ref.read(authProvider.notifier).resetPasswordForEmail(confirmedEmail);
+        await ref
+            .read(authProvider.notifier)
+            .resetPasswordForEmail(confirmedEmail);
       } catch (e) {
         if (e.toString().contains('ProviderScope')) {
           await Injection.authRepository.resetPasswordForEmail(confirmedEmail);
@@ -304,22 +314,34 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
 
               if (widget.sessionExpiredMessage != null) ...[
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
                   decoration: BoxDecoration(
-                    color: AppColors.warningAmber.withValues(alpha: 0.12),
+                    color: AppColors.warningCol(isDark).withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: AppColors.warningAmber.withValues(alpha: 0.4)),
+                    border: Border.all(
+                      color: AppColors.warningCol(isDark)
+                          .withValues(alpha: 0.4),
+                    ),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.info_outline_rounded, size: 20, color: AppColors.warningAmber),
+                      Icon(
+                        Icons.info_outline_rounded,
+                        size: 20,
+                        color: AppColors.warningCol(isDark),
+                      ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
                           widget.sessionExpiredMessage!,
                           style: TextStyle(
                             fontSize: 13,
-                            color: isDark ? Colors.amber[200] : const Color(0xFFB45309),
+                            color: isDark
+                                ? AppColors.warningAmberDark
+                                : const Color(0xFFB45309),
                             fontWeight: FontWeight.w500,
                           ),
                         ),
@@ -342,7 +364,9 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                 children: [
                   Expanded(
                     child: Divider(
-                      color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                      color: isDark
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder,
                     ),
                   ),
                   Padding(
@@ -353,13 +377,17 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 0.8,
-                        color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                        color: isDark
+                            ? AppColors.darkTextSecondary
+                            : AppColors.lightTextSecondary,
                       ),
                     ),
                   ),
                   Expanded(
                     child: Divider(
-                      color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                      color: isDark
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder,
                     ),
                   ),
                 ],
@@ -383,10 +411,13 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                 prefixIcon: Icons.lock_outline_rounded,
                 suffixIcon: IconButton(
                   icon: Icon(
-                    _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                    _obscurePassword
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
                     size: 20,
                   ),
-                  onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                  onPressed: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
                 ),
               ),
               const SizedBox(height: AppSpacing.sm),
@@ -399,7 +430,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                     width: 20,
                     child: Checkbox(
                       value: _rememberEmail,
-                      activeColor: AppColors.forestGreen,
+                      activeColor: AppColors.accent(isDark),
                       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(4),
@@ -425,7 +456,9 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 13,
-                          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                          color: isDark
+                              ? AppColors.darkTextSecondary
+                              : AppColors.lightTextSecondary,
                         ),
                       ),
                     ),
@@ -443,7 +476,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                        color: AppColors.accent(isDark),
                       ),
                     ),
                   ),
@@ -474,7 +507,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                         'Sign Up',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
-                          color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                          color: AppColors.accent(isDark),
                         ),
                       ),
                     ),

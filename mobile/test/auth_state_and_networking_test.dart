@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,6 +31,7 @@ import 'package:evenbill/screens/auth/registration_screen.dart';
 import 'package:evenbill/screens/auth/sign_in_screen.dart';
 import 'package:evenbill/screens/expenses/add_edit_expense_screen.dart';
 import 'package:evenbill/screens/overview/overview_screen.dart';
+
 import 'mocks/mock_repositories.dart';
 
 void main() {
@@ -78,7 +80,10 @@ void main() {
         );
 
         final notifier = container.read(authProvider.notifier);
-        final user = await notifier.login(email: 'sarah.connor@example.com', password: 'ValidPassword123!');
+        final user = await notifier.login(
+          email: 'sarah.connor@example.com',
+          password: 'ValidPassword123!',
+        );
 
         final state = container.read(authProvider);
         expect(state.status, AuthStatus.authenticated);
@@ -163,7 +168,10 @@ void main() {
         return ResponseBody.fromString('{"detail": "Not authenticated"}', 401);
       });
 
-      final apiClient = ApiClient(customDio: dio, customTokenStorage: testTokenStorage);
+      final apiClient = ApiClient(
+        customDio: dio,
+        customTokenStorage: testTokenStorage,
+      );
 
       // Perform a protected request
       final res = await apiClient.get('/protected-resource');
@@ -202,8 +210,15 @@ void main() {
           },
         );
 
-        final authRepo = AuthRepository(apiClient: apiClient, tokenStorage: testTokenStorage);
-        Injection.setMockRepositories(tokens: testTokenStorage, client: apiClient, auth: authRepo);
+        final authRepo = AuthRepository(
+          apiClient: apiClient,
+          tokenStorage: testTokenStorage,
+        );
+        Injection.setMockRepositories(
+          tokens: testTokenStorage,
+          client: apiClient,
+          auth: authRepo,
+        );
 
         final notifier = container.read(authProvider.notifier);
         await notifier.restoreSession();
@@ -227,15 +242,22 @@ void main() {
         );
       });
 
-      final apiClient = ApiClient(customDio: dio, customTokenStorage: testTokenStorage);
+      final apiClient = ApiClient(
+        customDio: dio,
+        customTokenStorage: testTokenStorage,
+      );
 
       expect(
         () async => await apiClient.get('/activity/summary'),
-        throwsA(predicate((e) =>
-            e is ApiException &&
-            e.isConnectionError &&
-            !e.isAuthError &&
-            e.message.contains('Unable to connect to EvenBill server'))),
+        throwsA(
+          predicate(
+            (e) =>
+                e is ApiException &&
+                e.isConnectionError &&
+                !e.isAuthError &&
+                e.message.contains('Unable to connect to EvenBill server'),
+          ),
+        ),
       );
     });
 
@@ -249,7 +271,10 @@ void main() {
         );
       });
 
-      final apiClient = ApiClient(customDio: dio, customTokenStorage: testTokenStorage);
+      final apiClient = ApiClient(
+        customDio: dio,
+        customTokenStorage: testTokenStorage,
+      );
 
       try {
         await apiClient.get('/health');
@@ -309,9 +334,19 @@ void main() {
           );
         });
 
-        final apiClient = ApiClient(customDio: dio, customTokenStorage: testTokenStorage);
-        final authRepo = AuthRepository(apiClient: apiClient, tokenStorage: testTokenStorage);
-        Injection.setMockRepositories(tokens: testTokenStorage, client: apiClient, auth: authRepo);
+        final apiClient = ApiClient(
+          customDio: dio,
+          customTokenStorage: testTokenStorage,
+        );
+        final authRepo = AuthRepository(
+          apiClient: apiClient,
+          tokenStorage: testTokenStorage,
+        );
+        Injection.setMockRepositories(
+          tokens: testTokenStorage,
+          client: apiClient,
+          auth: authRepo,
+        );
 
         final notifier = container.read(authProvider.notifier);
         await notifier.restoreSession();
@@ -339,9 +374,19 @@ void main() {
           return completer.future;
         });
 
-        final apiClient = ApiClient(customDio: dio, customTokenStorage: testTokenStorage);
-        final authRepo = AuthRepository(apiClient: apiClient, tokenStorage: testTokenStorage);
-        Injection.setMockRepositories(tokens: testTokenStorage, client: apiClient, auth: authRepo);
+        final apiClient = ApiClient(
+          customDio: dio,
+          customTokenStorage: testTokenStorage,
+        );
+        final authRepo = AuthRepository(
+          apiClient: apiClient,
+          tokenStorage: testTokenStorage,
+        );
+        Injection.setMockRepositories(
+          tokens: testTokenStorage,
+          client: apiClient,
+          auth: authRepo,
+        );
 
         final notifier = container.read(authProvider.notifier);
         // Start restoration without awaiting completion immediately
@@ -368,63 +413,72 @@ void main() {
       }
     });
 
-    testWidgets('UI Guard: OverviewScreen renders Authentication Required (NOT Connection Disrupted) on 401', (tester) async {
-      // Mock activity repo throwing 401 ApiException
-      final mockActivity = _Mock401ActivityRepository();
-      Injection.setMockRepositories(activity: mockActivity);
+    testWidgets(
+      'UI Guard: OverviewScreen renders Authentication Required (NOT Connection Disrupted) on 401',
+      (tester) async {
+        // Mock activity repo throwing 401 ApiException
+        final mockActivity = _Mock401ActivityRepository();
+        Injection.setMockRepositories(activity: mockActivity);
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: OverviewScreen(
-            onExpenseTap: (_) {},
-            onSettleUpTap: () {},
-            onScanReceiptTap: () {},
-            onAddExpenseTap: () {},
+        await tester.pumpWidget(
+          MaterialApp(
+            home: OverviewScreen(
+              onExpenseTap: (_) {},
+              onSettleUpTap: () {},
+              onScanReceiptTap: () {},
+              onAddExpenseTap: () {},
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      // Verified: Title must NOT say 'Connection Disrupted'
-      expect(find.text('Connection Disrupted'), findsNothing);
-      expect(find.text('Authentication Required'), findsOneWidget);
-      expect(find.text('Sign In Again'), findsOneWidget);
-    });
+        // Verified: Title must NOT say 'Connection Disrupted'
+        expect(find.text('Connection Disrupted'), findsNothing);
+        expect(find.text('Authentication Required'), findsOneWidget);
+        expect(find.text('Sign In Again'), findsOneWidget);
+      },
+    );
 
-    testWidgets('UI Guard: SignInScreen displays session expired alert banner when expired', (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: SignInScreen(
-            sessionExpiredMessage: 'Your session has expired. Please sign in again.',
-            onSignInSuccess: () {},
-            onNavigateToRegister: () {},
-            onBack: () {},
+    testWidgets(
+      'UI Guard: SignInScreen displays session expired alert banner when expired',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: SignInScreen(
+              sessionExpiredMessage:
+                  'Your session has expired. Please sign in again.',
+              onSignInSuccess: () {},
+              onNavigateToRegister: () {},
+              onBack: () {},
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('Your session has expired. Please sign in again.'), findsOneWidget);
-      expect(find.byType(SignInScreen), findsOneWidget);
-    });
+        expect(
+          find.text('Your session has expired. Please sign in again.'),
+          findsOneWidget,
+        );
+        expect(find.byType(SignInScreen), findsOneWidget);
+      },
+    );
 
-    testWidgets('GoRouter Guard: Unauthenticated user navigating to /shell is redirected to /onboarding', (tester) async {
-      final router = createAppRouter(
-        initialLocation: AppRoutes.shell,
-        getAuthState: () => const AuthState.unauthenticated(),
-      );
+    testWidgets(
+      'GoRouter Guard: Unauthenticated user navigating to /shell is redirected to /onboarding',
+      (tester) async {
+        final router = createAppRouter(
+          initialLocation: AppRoutes.shell,
+          getAuthState: () => const AuthState.unauthenticated(),
+        );
 
-      await tester.pumpWidget(
-        MaterialApp.router(
-          routerConfig: router,
-        ),
-      );
-      await tester.pumpAndSettle();
+        await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+        await tester.pumpAndSettle();
 
-      expect(find.text('Welcome to EvenBill'), findsOneWidget);
-      expect(find.text('Log In'), findsOneWidget);
-      expect(find.text('Create Account'), findsOneWidget);
-    });
+        expect(find.text('Welcome to EvenBill'), findsOneWidget);
+        expect(find.text('Log In'), findsOneWidget);
+        expect(find.text('Create Account'), findsOneWidget);
+      },
+    );
 
     test('Test 14: Google OAuth sign-in establishes authenticated state and stores session', () async {
       final container = ProviderContainer();
@@ -459,7 +513,10 @@ void main() {
         expect(remembered, 'test.user@example.com');
 
         final notifier = container.read(authProvider.notifier);
-        final user = await notifier.login(email: 'test.user@example.com', password: 'Password123!');
+        final user = await notifier.login(
+          email: 'test.user@example.com',
+          password: 'Password123!',
+        );
 
         final state = container.read(authProvider);
         expect(state.status, AuthStatus.authenticated);
@@ -506,7 +563,10 @@ void main() {
 
         final notifier = container.read(authProvider.notifier);
         try {
-          await notifier.login(email: 'pending@evenbill.app', password: 'Password123!');
+          await notifier.login(
+            email: 'pending@evenbill.app',
+            password: 'Password123!',
+          );
           fail('Expected ApiException');
         } catch (e) {
           expect(e, isA<ApiException>());
@@ -517,112 +577,136 @@ void main() {
 
         final state = container.read(authProvider);
         expect(state.status, AuthStatus.error);
-        expect(state.errorMessage?.toLowerCase(), contains('email not confirmed'));
+        expect(
+          state.errorMessage?.toLowerCase(),
+          contains('email not confirmed'),
+        );
       } finally {
         container.dispose();
       }
     });
 
-    testWidgets('Test 18: RegistrationScreen routes to SignIn with verification notice when confirmation is required', (tester) async {
-      final mockAuth = MockAuthRepository(tokenStorage: testTokenStorage);
-      mockAuth.requireEmailConfirmation = true;
-      Injection.setMockRepositories(tokens: testTokenStorage, auth: mockAuth);
+    testWidgets(
+      'Test 18: RegistrationScreen routes to SignIn with verification notice when confirmation is required',
+      (tester) async {
+        final mockAuth = MockAuthRepository(tokenStorage: testTokenStorage);
+        mockAuth.requireEmailConfirmation = true;
+        Injection.setMockRepositories(tokens: testTokenStorage, auth: mockAuth);
 
-      bool navigatedToLogin = false;
-      bool registeredSuccess = false;
+        bool navigatedToLogin = false;
+        bool registeredSuccess = false;
 
-      await tester.pumpWidget(
-        ProviderScope(
-          child: MaterialApp(
-            home: RegistrationScreen(
-              onRegisterSuccess: () => registeredSuccess = true,
-              onNavigateToLogin: () => navigatedToLogin = true,
-              onBack: () {},
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              home: RegistrationScreen(
+                onRegisterSuccess: () => registeredSuccess = true,
+                onNavigateToLogin: () => navigatedToLogin = true,
+                onBack: () {},
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      final fields = find.byType(TextField);
-      await tester.enterText(fields.at(0), 'Confirm Tester');
-      await tester.enterText(fields.at(1), 'confirm.tester@evenbill.app');
-      await tester.enterText(fields.at(3), 'StrongPass123!');
-      await tester.pumpAndSettle();
+        final fields = find.byType(TextField);
+        await tester.enterText(fields.at(0), 'Confirm Tester');
+        await tester.enterText(fields.at(1), 'confirm.tester@evenbill.app');
+        await tester.enterText(fields.at(3), 'StrongPass123!');
+        await tester.pumpAndSettle();
 
-      final submitBtn = find.text('Create Account').last;
-      await tester.ensureVisible(submitBtn);
-      await tester.tap(submitBtn);
-      await tester.pumpAndSettle();
+        final submitBtn = find.text('Create Account').last;
+        await tester.ensureVisible(submitBtn);
+        await tester.tap(submitBtn);
+        await tester.pumpAndSettle();
 
-      expect(registeredSuccess, isFalse);
-      expect(navigatedToLogin, isTrue);
-      expect(
-        find.text('Account created! Please check your email to verify your account before logging in.'),
-        findsOneWidget,
-      );
-    });
+        expect(registeredSuccess, isFalse);
+        expect(navigatedToLogin, isTrue);
+        expect(
+          find.text(
+            'Account created! Please check your email to verify your account before logging in.',
+          ),
+          findsOneWidget,
+        );
+      },
+    );
 
-    testWidgets('Test 19: SignInScreen shows email confirmation guidance when Email not confirmed returned', (tester) async {
-      final mockAuth = MockAuthRepository(tokenStorage: testTokenStorage);
-      mockAuth.throwEmailNotConfirmedOnLogin = true;
-      Injection.setMockRepositories(tokens: testTokenStorage, auth: mockAuth);
+    testWidgets(
+      'Test 19: SignInScreen shows email confirmation guidance when Email not confirmed returned',
+      (tester) async {
+        final mockAuth = MockAuthRepository(tokenStorage: testTokenStorage);
+        mockAuth.throwEmailNotConfirmedOnLogin = true;
+        Injection.setMockRepositories(tokens: testTokenStorage, auth: mockAuth);
 
-      await tester.pumpWidget(
-        ProviderScope(
-          child: MaterialApp(
-            home: SignInScreen(
-              onSignInSuccess: () {},
-              onNavigateToRegister: () {},
-              onBack: () {},
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              home: SignInScreen(
+                onSignInSuccess: () {},
+                onNavigateToRegister: () {},
+                onBack: () {},
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextField).first, 'pending@evenbill.app');
-      await tester.enterText(find.byType(TextField).last, 'Password123!');
-      await tester.tap(find.text('Sign In').last);
-      await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byType(TextField).first,
+          'pending@evenbill.app',
+        );
+        await tester.enterText(find.byType(TextField).last, 'Password123!');
+        await tester.tap(find.text('Sign In').last);
+        await tester.pumpAndSettle();
 
-      expect(
-        find.text('Your email address is not confirmed yet. Please check your inbox and verify your account before signing in.'),
-        findsOneWidget,
-      );
-    });
+        expect(
+          find.text(
+            'Your email address is not confirmed yet. Please check your inbox and verify your account before signing in.',
+          ),
+          findsOneWidget,
+        );
+      },
+    );
 
-    testWidgets('Test 20: SignInScreen Forgot Password validates email and invokes password recovery', (tester) async {
-      final mockAuth = MockAuthRepository(tokenStorage: testTokenStorage);
-      Injection.setMockRepositories(tokens: testTokenStorage, auth: mockAuth);
+    testWidgets(
+      'Test 20: SignInScreen Forgot Password validates email and invokes password recovery',
+      (tester) async {
+        final mockAuth = MockAuthRepository(tokenStorage: testTokenStorage);
+        Injection.setMockRepositories(tokens: testTokenStorage, auth: mockAuth);
 
-      await tester.pumpWidget(
-        ProviderScope(
-          child: MaterialApp(
-            home: SignInScreen(
-              onSignInSuccess: () {},
-              onNavigateToRegister: () {},
-              onBack: () {},
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              home: SignInScreen(
+                onSignInSuccess: () {},
+                onNavigateToRegister: () {},
+                onBack: () {},
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextField).first, 'Recover.User@EvenBill.App');
-      await tester.tap(find.text('Forgot Password?'));
-      await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byType(TextField).first,
+          'Recover.User@EvenBill.App',
+        );
+        await tester.tap(find.text('Forgot Password?'));
+        await tester.pumpAndSettle();
 
-      expect(find.text('Reset Password'), findsOneWidget);
-      await tester.tap(find.text('Send Reset Link'));
-      await tester.pumpAndSettle();
+        expect(find.text('Reset Password'), findsOneWidget);
+        await tester.tap(find.text('Send Reset Link'));
+        await tester.pumpAndSettle();
 
-      expect(mockAuth.lastPasswordResetEmail, 'recover.user@evenbill.app');
-      expect(
-        find.text('Password recovery instructions sent to Recover.User@EvenBill.App if an account exists.'),
-        findsOneWidget,
-      );
-    });
+        expect(mockAuth.lastPasswordResetEmail, 'recover.user@evenbill.app');
+        expect(
+          find.text(
+            'Password recovery instructions sent to Recover.User@EvenBill.App if an account exists.',
+          ),
+          findsOneWidget,
+        );
+      },
+    );
 
     test('Test 21: ApiClient does not fire session expiry without prior access or loop endlessly on repeated 401', () async {
       int refreshCalls = 0;
@@ -782,8 +866,7 @@ void main() {
               jsonEncode({
                 'error': 'invalid_grant',
                 'error_description': 'Nonces mismatch',
-                'message':
-                    'Passed nonce and nonce in id_token should either both exist or not',
+                'message': 'Passed nonce and nonce in id_token should either both exist or not',
               }),
               400,
               headers: const {'content-type': 'application/json'},
@@ -806,9 +889,7 @@ void main() {
                   'provider': 'google',
                   'providers': ['google'],
                 },
-                'user_metadata': {
-                  'full_name': 'Google OAuth User',
-                },
+                'user_metadata': {'full_name': 'Google OAuth User'},
               },
             }),
             200,
@@ -857,15 +938,24 @@ void main() {
         return ResponseBody.fromString('{"detail": "Unexpected request"}', 401);
       });
 
-      final apiClient = ApiClient(customDio: dio, customTokenStorage: testTokenStorage);
-      final authRepo = AuthRepository(apiClient: apiClient, tokenStorage: testTokenStorage);
+      final apiClient = ApiClient(
+        customDio: dio,
+        customTokenStorage: testTokenStorage,
+      );
+      final authRepo = AuthRepository(
+        apiClient: apiClient,
+        tokenStorage: testTokenStorage,
+      );
 
       try {
         // Happy path: GoogleAuthService -> AuthRepository -> Supabase /auth/v1/token -> /auth/me
         final googleResult = await GoogleAuthService.signIn();
         expect(googleResult, isNotNull);
         final sentHashedNonce = fakePlatform.recordedInitParams.single.nonce!;
-        expect(sentHashedNonce, GoogleAuthService.hashNonce(googleResult!.nonce!));
+        expect(
+          sentHashedNonce,
+          GoogleAuthService.hashNonce(googleResult!.nonce!),
+        );
 
         final user = await authRepo.loginWithOAuth(
           provider: 'google',
@@ -883,7 +973,9 @@ void main() {
         expect(recordedTokenRequests[0]['id_token'], googleResult.idToken);
         expect(recordedTokenRequests[0]['nonce'], googleResult.nonce);
         expect(
-          GoogleAuthService.hashNonce(recordedTokenRequests[0]['nonce'] as String),
+          GoogleAuthService.hashNonce(
+            recordedTokenRequests[0]['nonce'] as String,
+          ),
           sentHashedNonce,
         );
         expect(await testTokenStorage.getAccessToken(), 'sb_oauth_access_jwt');
@@ -898,11 +990,15 @@ void main() {
             idToken: retryGoogle!.idToken,
             nonce: retryGoogle.nonce,
           ),
-          throwsA(predicate((e) =>
-              e is ApiException &&
-              e.isAuthError &&
-              e.statusCode == 401 &&
-              e.message.toLowerCase().contains('nonce'))),
+          throwsA(
+            predicate(
+              (e) =>
+                  e is ApiException &&
+                  e.isAuthError &&
+                  e.statusCode == 401 &&
+                  e.message.toLowerCase().contains('nonce'),
+            ),
+          ),
         );
       } finally {
         await testSupabaseClient.dispose();
@@ -917,10 +1013,16 @@ void main() {
       final dio = Dio(BaseOptions(baseUrl: 'http://test.local'));
       dio.httpClientAdapter = _MockHttpAdapter((options) {
         networkCalls++;
-        return ResponseBody.fromString('{"detail": "Should not reach network"}', 500);
+        return ResponseBody.fromString(
+          '{"detail": "Should not reach network"}',
+          500,
+        );
       });
 
-      final apiClient = ApiClient(customDio: dio, customTokenStorage: testTokenStorage);
+      final apiClient = ApiClient(
+        customDio: dio,
+        customTokenStorage: testTokenStorage,
+      );
       final expenseRepo = ExpenseRepository(apiClient: apiClient);
       final settlementRepo = SettlementRepository(apiClient: apiClient);
       const validUuid = '11111111-1111-4111-8111-111111111111';
@@ -932,38 +1034,48 @@ void main() {
 
       final invalidExpenseAttempts = <Future<ExpenseModel> Function()>[
         () => expenseRepo.createExpense(
-              description: 'Bad payer',
-              totalAmount: 50,
-              payers: const [PayerModel(userId: 'current_user', fullName: 'Me', amountPaid: 50)],
-              participantIds: const [validUuid],
-            ),
+          description: 'Bad payer',
+          totalAmount: 50,
+          payers: const [
+            PayerModel(userId: 'current_user', fullName: 'Me', amountPaid: 50),
+          ],
+          participantIds: const [validUuid],
+        ),
         () => expenseRepo.createExpense(
-              description: 'Bad participant',
-              totalAmount: 50,
-              payers: const [PayerModel(userId: validUuid, fullName: 'Me', amountPaid: 50)],
-              participantIds: const ['usr_me'],
-            ),
+          description: 'Bad participant',
+          totalAmount: 50,
+          payers: const [
+            PayerModel(userId: validUuid, fullName: 'Me', amountPaid: 50),
+          ],
+          participantIds: const ['usr_me'],
+        ),
         () => expenseRepo.createExpense(
-              description: 'Bad percentages key',
-              totalAmount: 50,
-              splitType: 'PERCENTAGE',
-              payers: const [PayerModel(userId: validUuid, fullName: 'Me', amountPaid: 50)],
-              percentages: const {'current_user': 100.0},
-            ),
+          description: 'Bad percentages key',
+          totalAmount: 50,
+          splitType: 'PERCENTAGE',
+          payers: const [
+            PayerModel(userId: validUuid, fullName: 'Me', amountPaid: 50),
+          ],
+          percentages: const {'current_user': 100.0},
+        ),
         () => expenseRepo.createExpense(
-              description: 'Bad shares key',
-              totalAmount: 50,
-              splitType: 'SHARES',
-              payers: const [PayerModel(userId: validUuid, fullName: 'Me', amountPaid: 50)],
-              shares: const {'not-a-uuid': 1.0},
-            ),
+          description: 'Bad shares key',
+          totalAmount: 50,
+          splitType: 'SHARES',
+          payers: const [
+            PayerModel(userId: validUuid, fullName: 'Me', amountPaid: 50),
+          ],
+          shares: const {'not-a-uuid': 1.0},
+        ),
         () => expenseRepo.createExpense(
-              description: 'Bad adjustments key',
-              totalAmount: 50,
-              splitType: 'ADJUSTMENT',
-              payers: const [PayerModel(userId: validUuid, fullName: 'Me', amountPaid: 50)],
-              adjustments: const {'usr_current': 0.0},
-            ),
+          description: 'Bad adjustments key',
+          totalAmount: 50,
+          splitType: 'ADJUSTMENT',
+          payers: const [
+            PayerModel(userId: validUuid, fullName: 'Me', amountPaid: 50),
+          ],
+          adjustments: const {'usr_current': 0.0},
+        ),
       ];
 
       for (final attempt in invalidExpenseAttempts) {
@@ -995,150 +1107,194 @@ void main() {
       expect(networkCalls, 0);
     });
 
-    testWidgets('Test 27: AddEditExpenseScreen uses authenticated user UUID rather than current_user for group and direct expenses', (tester) async {
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 2.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
+    testWidgets(
+      'Test 27: AddEditExpenseScreen uses authenticated user UUID rather than current_user for group and direct expenses',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 2.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
 
-      const canonicalUuid = '11111111-1111-4111-8111-111111111111';
-      const member2Uuid = '22222222-2222-4222-8222-222222222222';
-      const member3Uuid = '33333333-3333-4333-8333-333333333333';
-      const groupUuid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        const canonicalUuid = '11111111-1111-4111-8111-111111111111';
+        const member2Uuid = '22222222-2222-4222-8222-222222222222';
+        const member3Uuid = '33333333-3333-4333-8333-333333333333';
+        const groupUuid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
-      // Seed stale placeholder user in storage to confirm resolveAuthenticatedUser refreshes from /auth/me
-      await testTokenStorage.saveUser(const UserModel(
-        id: 'current_user',
-        email: 'alex@evenbill.app',
-        fullName: 'Stale User',
-      ));
-
-      final mockAuth = MockAuthRepository(tokenStorage: testTokenStorage)
-        ..currentUser = const UserModel(
-          id: canonicalUuid,
-          email: 'alex@evenbill.app',
-          fullName: 'Alex Mercer',
+        // Seed stale placeholder user in storage to confirm resolveAuthenticatedUser refreshes from /auth/me
+        await testTokenStorage.saveUser(
+          const UserModel(
+            id: 'current_user',
+            email: 'alex@evenbill.app',
+            fullName: 'Stale User',
+          ),
         );
-      final targetGroup = const GroupModel(
-        id: groupUuid,
-        name: 'Goa Crew',
-        groupType: 'TRIP',
-        baseCurrency: 'USD',
-        inviteCode: 'GOACREW1',
-        createdBy: canonicalUuid,
-        memberCount: 3,
-      );
-      final mockGroup = _FixedGroupDetailRepository(
-        groupList: [targetGroup],
-        detail: GroupDetailModel(
-          group: targetGroup,
-          members: const [
-            GroupMemberModel(id: 'gm1', userId: canonicalUuid, fullName: 'Alex Mercer', email: 'alex@evenbill.app', role: 'ADMIN'),
-            GroupMemberModel(id: 'gm2', userId: member2Uuid, fullName: 'Maya Rao', email: 'maya@evenbill.app', role: 'MEMBER'),
-            GroupMemberModel(id: 'gm3', userId: member3Uuid, fullName: 'Rohan Nair', email: 'rohan@evenbill.app', role: 'MEMBER'),
-          ],
-          netBalances: const [],
-          simplifiedDebts: const [],
-          bilateralDebts: const [],
-        ),
-      );
-      final mockFriend = MockFriendRepository()
-        ..friends.clear()
-        ..friends.add(
-          const FriendModel(id: member2Uuid, name: 'Maya Rao', email: 'maya@evenbill.app', netBalance: 0.0),
+
+        final mockAuth = MockAuthRepository(tokenStorage: testTokenStorage)
+          ..currentUser = const UserModel(
+            id: canonicalUuid,
+            email: 'alex@evenbill.app',
+            fullName: 'Alex Mercer',
+          );
+        final targetGroup = const GroupModel(
+          id: groupUuid,
+          name: 'Goa Crew',
+          groupType: 'TRIP',
+          baseCurrency: 'USD',
+          inviteCode: 'GOACREW1',
+          createdBy: canonicalUuid,
+          memberCount: 3,
         );
-      final spyExpense = _IdentitySpyExpenseRepository();
-
-      Injection.setMockRepositories(
-        tokens: testTokenStorage,
-        auth: mockAuth,
-        group: mockGroup,
-        friend: mockFriend,
-        expense: spyExpense,
-        settlement: MockSettlementRepository(),
-        activity: MockActivityRepository(),
-        subscription: MockSubscriptionRepository(),
-      );
-
-      // 1) Multi-member group expense
-      bool groupSaved = false;
-      await tester.pumpWidget(ProviderScope(
-        child: MaterialApp(
-          home: AddEditExpenseScreen(
-            preselectedGroupId: groupUuid,
-            onSaved: () => groupSaved = true,
-            onBack: () {},
+        final mockGroup = _FixedGroupDetailRepository(
+          groupList: [targetGroup],
+          detail: GroupDetailModel(
+            group: targetGroup,
+            members: const [
+              GroupMemberModel(
+                id: 'gm1',
+                userId: canonicalUuid,
+                fullName: 'Alex Mercer',
+                email: 'alex@evenbill.app',
+                role: 'ADMIN',
+              ),
+              GroupMemberModel(
+                id: 'gm2',
+                userId: member2Uuid,
+                fullName: 'Maya Rao',
+                email: 'maya@evenbill.app',
+                role: 'MEMBER',
+              ),
+              GroupMemberModel(
+                id: 'gm3',
+                userId: member3Uuid,
+                fullName: 'Rohan Nair',
+                email: 'rohan@evenbill.app',
+                role: 'MEMBER',
+              ),
+            ],
+            netBalances: const [],
+            simplifiedDebts: const [],
+            bilateralDebts: const [],
           ),
-        ),
-      ));
-      await tester.pumpAndSettle();
+        );
+        final mockFriend = MockFriendRepository()
+          ..friends.clear()
+          ..friends.add(
+            const FriendModel(
+              id: member2Uuid,
+              name: 'Maya Rao',
+              email: 'maya@evenbill.app',
+              netBalance: 0.0,
+            ),
+          );
+        final spyExpense = _IdentitySpyExpenseRepository();
 
-      await tester.enterText(find.byType(TextField).at(0), '90.00');
-      await tester.enterText(find.byType(TextField).at(1), 'Villa Stay');
-      await tester.pump();
-      await tester.ensureVisible(find.text('Save Expense'));
-      await tester.tap(find.text('Save Expense'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+        final mockSub = MockSubscriptionRepository();
+        await mockSub.mockUpgrade(tier: 'PRO_ANNUAL');
 
-      expect(groupSaved, isTrue);
-      expect(spyExpense.lastGroupId, groupUuid);
-      expect(spyExpense.lastPayers, isNotNull);
-      expect(spyExpense.lastPayers!.single.userId, canonicalUuid);
-      expect(isPlaceholderUserId(spyExpense.lastPayers!.single.userId), isFalse);
-      expect(spyExpense.lastParticipantIds, containsAll(<String>[canonicalUuid, member2Uuid, member3Uuid]));
+        Injection.setMockRepositories(
+          tokens: testTokenStorage,
+          auth: mockAuth,
+          group: mockGroup,
+          friend: mockFriend,
+          expense: spyExpense,
+          settlement: MockSettlementRepository(),
+          activity: MockActivityRepository(),
+          subscription: mockSub,
+        );
 
-      // 2) Direct / personal (non-group) expense (with 2 active groups so no single group is auto-selected)
-      mockGroup.groupList
-        ..clear()
-        ..addAll(const [
-          GroupModel(
-            id: groupUuid,
-            name: 'Beach Villa',
-            groupType: 'TRIP',
-            baseCurrency: 'USD',
-            inviteCode: 'BEACH01',
-            createdBy: canonicalUuid,
-            memberCount: 3,
+        // 1) Multi-member group expense
+        bool groupSaved = false;
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              home: AddEditExpenseScreen(
+                preselectedGroupId: groupUuid,
+                onSaved: () => groupSaved = true,
+                onBack: () {},
+              ),
+            ),
           ),
-          GroupModel(
-            id: '44444444-4444-4444-8444-444444444444',
-            name: 'City Apt',
-            groupType: 'HOME',
-            baseCurrency: 'USD',
-            inviteCode: 'CITY001',
-            createdBy: canonicalUuid,
-            memberCount: 2,
-          ),
-        ]);
-      bool directSaved = false;
-      await tester.pumpWidget(ProviderScope(
-        key: const ValueKey('direct_scope'),
-        child: MaterialApp(
-          key: const ValueKey('direct_app'),
-          home: AddEditExpenseScreen(
-            key: const ValueKey('direct_expense_screen'),
-            onSaved: () => directSaved = true,
-            onBack: () {},
-          ),
-        ),
-      ));
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextField).at(0), '24.50');
-      await tester.enterText(find.byType(TextField).at(1), 'Airport Taxi');
-      await tester.pump();
-      await tester.ensureVisible(find.text('Save Expense'));
-      await tester.tap(find.text('Save Expense'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+        await tester.enterText(find.byType(TextField).at(0), '90.00');
+        await tester.enterText(find.byType(TextField).at(1), 'Villa Stay');
+        await tester.pump();
+        await tester.ensureVisible(find.text('Save Expense'));
+        await tester.tap(find.text('Save Expense'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
 
-      expect(directSaved, isTrue);
-      expect(spyExpense.lastPayers!.single.userId, canonicalUuid);
-      expect(isPlaceholderUserId(spyExpense.lastPayers!.single.userId), isFalse);
-    });
+        expect(groupSaved, isTrue);
+        expect(spyExpense.lastGroupId, groupUuid);
+        expect(spyExpense.lastPayers, isNotNull);
+        expect(spyExpense.lastPayers!.single.userId, canonicalUuid);
+        expect(
+          isPlaceholderUserId(spyExpense.lastPayers!.single.userId),
+          isFalse,
+        );
+        expect(
+          spyExpense.lastParticipantIds,
+          containsAll(<String>[canonicalUuid, member2Uuid, member3Uuid]),
+        );
+
+        // 2) Direct / personal (non-group) expense (with 2 active groups so no single group is auto-selected)
+        mockGroup.groupList
+          ..clear()
+          ..addAll(const [
+            GroupModel(
+              id: groupUuid,
+              name: 'Beach Villa',
+              groupType: 'TRIP',
+              baseCurrency: 'USD',
+              inviteCode: 'BEACH01',
+              createdBy: canonicalUuid,
+              memberCount: 3,
+            ),
+            GroupModel(
+              id: '44444444-4444-4444-8444-444444444444',
+              name: 'City Apt',
+              groupType: 'HOME',
+              baseCurrency: 'USD',
+              inviteCode: 'CITY001',
+              createdBy: canonicalUuid,
+              memberCount: 2,
+            ),
+          ]);
+        bool directSaved = false;
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const ValueKey('direct_scope'),
+            child: MaterialApp(
+              key: const ValueKey('direct_app'),
+              home: AddEditExpenseScreen(
+                key: const ValueKey('direct_expense_screen'),
+                onSaved: () => directSaved = true,
+                onBack: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField).at(0), '24.50');
+        await tester.enterText(find.byType(TextField).at(1), 'Airport Taxi');
+        await tester.pump();
+        await tester.ensureVisible(find.text('Save Expense'));
+        await tester.tap(find.text('Save Expense'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+
+        expect(directSaved, isTrue);
+        expect(spyExpense.lastPayers!.single.userId, canonicalUuid);
+        expect(
+          isPlaceholderUserId(spyExpense.lastPayers!.single.userId),
+          isFalse,
+        );
+      },
+    );
 
     test('Test 28a: Second device Google login with fresh storage authenticates canonical user and never falls back to offline user', () async {
       const canonicalUuid = '11111111-1111-4111-8111-111111111111';
@@ -1157,7 +1313,10 @@ void main() {
                 'email': 'phone2@evenbill.app',
                 'created_at': '2026-11-25T10:00:00Z',
                 'email_confirmed_at': '2026-11-25T10:00:00Z',
-                'app_metadata': {'provider': 'google', 'providers': ['google']},
+                'app_metadata': {
+                  'provider': 'google',
+                  'providers': ['google'],
+                },
                 'user_metadata': {'full_name': 'Cross Device User'},
               },
             }),
@@ -1165,7 +1324,11 @@ void main() {
             headers: const {'content-type': 'application/json'},
           );
         }
-        return http.Response('{}', 200, headers: const {'content-type': 'application/json'});
+        return http.Response(
+          '{}',
+          200,
+          headers: const {'content-type': 'application/json'},
+        );
       });
 
       final testSupabaseClient = SupabaseClient(
@@ -1194,19 +1357,29 @@ void main() {
               },
             }),
             200,
-            headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
           );
         }
         return ResponseBody.fromString('{"detail": "Unexpected path"}', 404);
       });
 
-      final apiClient = ApiClient(customDio: dio, customTokenStorage: testTokenStorage);
-      final authRepo = AuthRepository(apiClient: apiClient, tokenStorage: testTokenStorage);
+      final apiClient = ApiClient(
+        customDio: dio,
+        customTokenStorage: testTokenStorage,
+      );
+      final authRepo = AuthRepository(
+        apiClient: apiClient,
+        tokenStorage: testTokenStorage,
+      );
       Injection.setMockRepositories(tokens: testTokenStorage, auth: authRepo);
 
       final container = ProviderContainer();
       try {
-        await container.read(authProvider.notifier).loginWithOAuth(
+        await container
+            .read(authProvider.notifier)
+            .loginWithOAuth(
               provider: 'google',
               idToken: 'fake_google_id_token',
             );
@@ -1223,105 +1396,114 @@ void main() {
       }
     });
 
-    testWidgets('Test 28b: Second device OAuth user lands directly on /shell, restores groups, and surfaces fetch errors cleanly', (tester) async {
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 2.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
+    testWidgets(
+      'Test 28b: Second device OAuth user lands directly on /shell, restores groups, and surfaces fetch errors cleanly',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 2.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
 
-      const canonicalUuid = '11111111-1111-4111-8111-111111111111';
-      final oauthUser = const UserModel(
-        id: canonicalUuid,
-        email: 'phone2@evenbill.app',
-        fullName: 'Cross Device User',
-        hasPassword: false,
-      );
-      final mockAuth = MockAuthRepository(tokenStorage: testTokenStorage)
-        ..currentUser = oauthUser
-        ..authenticated = true;
-      final restoredGroup = const GroupModel(
-        id: 'gggggggg-gggg-4ggg-8ggg-gggggggggggg',
-        name: 'Trip to Goa',
-        groupType: 'TRIP',
-        baseCurrency: 'USD',
-        inviteCode: 'GOA999',
-        createdBy: canonicalUuid,
-        memberCount: 3,
-      );
+        const canonicalUuid = '11111111-1111-4111-8111-111111111111';
+        final oauthUser = const UserModel(
+          id: canonicalUuid,
+          email: 'phone2@evenbill.app',
+          fullName: 'Cross Device User',
+          hasPassword: false,
+        );
+        final mockAuth = MockAuthRepository(tokenStorage: testTokenStorage)
+          ..currentUser = oauthUser
+          ..authenticated = true;
+        final restoredGroup = const GroupModel(
+          id: 'gggggggg-gggg-4ggg-8ggg-gggggggggggg',
+          name: 'Trip to Goa',
+          groupType: 'TRIP',
+          baseCurrency: 'USD',
+          inviteCode: 'GOA999',
+          createdBy: canonicalUuid,
+          memberCount: 3,
+        );
 
-      Injection.setMockRepositories(
-        tokens: testTokenStorage,
-        auth: mockAuth,
-        group: _FixedGroupDetailRepository(
-          groupList: [restoredGroup],
-          detail: GroupDetailModel(
-            group: restoredGroup,
-            members: const [],
-            netBalances: const [],
-            simplifiedDebts: const [],
-            bilateralDebts: const [],
+        Injection.setMockRepositories(
+          tokens: testTokenStorage,
+          auth: mockAuth,
+          group: _FixedGroupDetailRepository(
+            groupList: [restoredGroup],
+            detail: GroupDetailModel(
+              group: restoredGroup,
+              members: const [],
+              netBalances: const [],
+              simplifiedDebts: const [],
+              bilateralDebts: const [],
+            ),
           ),
-        ),
-        expense: MockExpenseRepository(),
-        settlement: MockSettlementRepository(),
-        friend: MockFriendRepository()..friends.clear(),
-        activity: MockActivityRepository(),
-        subscription: MockSubscriptionRepository(),
-        pro: MockProRepository(),
-      );
+          expense: MockExpenseRepository(),
+          settlement: MockSettlementRepository(),
+          friend: MockFriendRepository()..friends.clear(),
+          activity: MockActivityRepository(),
+          subscription: MockSubscriptionRepository(),
+          pro: MockProRepository(),
+        );
 
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-      await container.read(authProvider.notifier).loginWithOAuth(
-            provider: 'google',
-            idToken: 'fake_google_id_token',
-          );
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        await container
+            .read(authProvider.notifier)
+            .loginWithOAuth(
+              provider: 'google',
+              idToken: 'fake_google_id_token',
+            );
 
-      // Returning OAuth user lands directly on /shell rather than forced CompleteSetupScreen
-      final router = createAppRouter(
-        initialLocation: AppRoutes.signIn,
-        getAuthState: () => container.read(authProvider),
-      );
-      addTearDown(router.dispose);
+        // Returning OAuth user lands directly on /shell rather than forced CompleteSetupScreen
+        final router = createAppRouter(
+          initialLocation: AppRoutes.signIn,
+          getAuthState: () => container.read(authProvider),
+        );
+        addTearDown(router.dispose);
 
-      await tester.pumpWidget(UncontrolledProviderScope(
-        container: container,
-        child: MaterialApp.router(routerConfig: router),
-      ));
-      await tester.pumpAndSettle();
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp.router(routerConfig: router),
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      expect(router.routeInformationProvider.value.uri.path, AppRoutes.shell);
-      expect(find.text('Trip to Goa'), findsOneWidget);
-      expect(find.text('No Groups Yet'), findsNothing);
+        expect(router.routeInformationProvider.value.uri.path, AppRoutes.shell);
+        expect(find.text('Trip to Goa'), findsOneWidget);
+        expect(find.text('No Groups Yet'), findsNothing);
 
-      // When groups fetch fails, OverviewScreen must surface an error rather than "No Groups Yet"
-      Injection.setMockRepositories(
-        tokens: testTokenStorage,
-        auth: mockAuth,
-        group: _ThrowingGroupRepository(),
-        expense: MockExpenseRepository(),
-        settlement: MockSettlementRepository(),
-        friend: MockFriendRepository()..friends.clear(),
-        activity: MockActivityRepository(),
-        subscription: MockSubscriptionRepository(),
-        pro: MockProRepository(),
-      );
-      await tester.pumpWidget(MaterialApp(
-        key: const ValueKey('overview_error_app'),
-        home: OverviewScreen(
-          onExpenseTap: (_) {},
-          onSettleUpTap: () {},
-          onScanReceiptTap: () {},
-          onAddExpenseTap: () {},
-        ),
-      ));
-      await tester.pumpAndSettle();
+        // When groups fetch fails, OverviewScreen must surface an error rather than "No Groups Yet"
+        Injection.setMockRepositories(
+          tokens: testTokenStorage,
+          auth: mockAuth,
+          group: _ThrowingGroupRepository(),
+          expense: MockExpenseRepository(),
+          settlement: MockSettlementRepository(),
+          friend: MockFriendRepository()..friends.clear(),
+          activity: MockActivityRepository(),
+          subscription: MockSubscriptionRepository(),
+          pro: MockProRepository(),
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            key: const ValueKey('overview_error_app'),
+            home: OverviewScreen(
+              onExpenseTap: (_) {},
+              onSettleUpTap: () {},
+              onScanReceiptTap: () {},
+              onAddExpenseTap: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('Try Again'), findsOneWidget);
-      expect(find.text('No Groups Yet'), findsNothing);
-    });
+        expect(find.text('Try Again'), findsOneWidget);
+        expect(find.text('No Groups Yet'), findsNothing);
+      },
+    );
 
     test('Test 29: Re-login after app restart reconciles cached identity with Supabase session and avoids fake login on /auth/me failure', () async {
       const staleUuid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -1342,7 +1524,10 @@ void main() {
                 'email': 'active@evenbill.app',
                 'created_at': '2026-11-25T10:00:00Z',
                 'email_confirmed_at': '2026-11-25T10:00:00Z',
-                'app_metadata': {'provider': 'google', 'providers': ['google']},
+                'app_metadata': {
+                  'provider': 'google',
+                  'providers': ['google'],
+                },
                 'user_metadata': {'full_name': 'Active Account'},
               },
             }),
@@ -1350,7 +1535,11 @@ void main() {
             headers: const {'content-type': 'application/json'},
           );
         }
-        return http.Response('{}', 200, headers: const {'content-type': 'application/json'});
+        return http.Response(
+          '{}',
+          200,
+          headers: const {'content-type': 'application/json'},
+        );
       });
 
       final testSupabaseClient = SupabaseClient(
@@ -1366,7 +1555,10 @@ void main() {
       dio.httpClientAdapter = _MockHttpAdapter((options) {
         if (options.path.contains('/auth/me')) {
           if (failMe) {
-            return ResponseBody.fromString('{"detail": "Backend restarting"}', 503);
+            return ResponseBody.fromString(
+              '{"detail": "Backend restarting"}',
+              503,
+            );
           }
           return ResponseBody.fromString(
             jsonEncode({
@@ -1383,20 +1575,31 @@ void main() {
               },
             }),
             200,
-            headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
           );
         }
         return ResponseBody.fromString('{"detail": "Unexpected"}', 404);
       });
 
-      final apiClient = ApiClient(customDio: dio, customTokenStorage: testTokenStorage);
-      final authRepo = AuthRepository(apiClient: apiClient, tokenStorage: testTokenStorage);
+      final apiClient = ApiClient(
+        customDio: dio,
+        customTokenStorage: testTokenStorage,
+      );
+      final authRepo = AuthRepository(
+        apiClient: apiClient,
+        tokenStorage: testTokenStorage,
+      );
       Injection.setMockRepositories(tokens: testTokenStorage, auth: authRepo);
 
       try {
         // 1) Initial Google OAuth login with /auth/me down must throw & clear tokens instead of fabricating fake user
         await expectLater(
-          () => authRepo.loginWithOAuth(provider: 'google', idToken: 'google_id_tok'),
+          () => authRepo.loginWithOAuth(
+            provider: 'google',
+            idToken: 'google_id_tok',
+          ),
           throwsA(isA<ApiException>()),
         );
         expect(await testTokenStorage.getAccessToken(), isNull);
@@ -1411,17 +1614,22 @@ void main() {
           accessToken: 'sb_restart_jwt',
           refreshToken: 'sb_restart_refresh',
         );
-        await testTokenStorage.saveUser(const UserModel(
-          id: staleUuid,
-          email: 'stale@evenbill.app',
-          fullName: 'Stale Cache',
-        ));
+        await testTokenStorage.saveUser(
+          const UserModel(
+            id: staleUuid,
+            email: 'stale@evenbill.app',
+            fullName: 'Stale Cache',
+          ),
+        );
 
         // 2a) Offline restoreSession refuses mismatched cached user (staleUuid != activeUuid)
         final containerOffline = ProviderContainer();
         addTearDown(containerOffline.dispose);
         await containerOffline.read(authProvider.notifier).restoreSession();
-        expect(containerOffline.read(authProvider).status, AuthStatus.unauthenticated);
+        expect(
+          containerOffline.read(authProvider).status,
+          AuthStatus.unauthenticated,
+        );
         expect(await testTokenStorage.getCachedUser(), isNull);
 
         // 2b) Re-seed stale cache + restoreSession when /auth/me succeeds -> reconciles to activeUuid
@@ -1430,15 +1638,20 @@ void main() {
           accessToken: 'sb_restart_jwt',
           refreshToken: 'sb_restart_refresh',
         );
-        await testTokenStorage.saveUser(const UserModel(
-          id: staleUuid,
-          email: 'stale@evenbill.app',
-          fullName: 'Stale Cache',
-        ));
+        await testTokenStorage.saveUser(
+          const UserModel(
+            id: staleUuid,
+            email: 'stale@evenbill.app',
+            fullName: 'Stale Cache',
+          ),
+        );
         final containerOnline = ProviderContainer();
         addTearDown(containerOnline.dispose);
         await containerOnline.read(authProvider.notifier).restoreSession();
-        expect(containerOnline.read(authProvider).status, AuthStatus.authenticated);
+        expect(
+          containerOnline.read(authProvider).status,
+          AuthStatus.authenticated,
+        );
         expect(containerOnline.read(authProvider).user?.id, activeUuid);
         expect((await testTokenStorage.getCachedUser())?.id, activeUuid);
       } finally {
@@ -1456,7 +1669,8 @@ class _FixedGroupDetailRepository extends MockGroupRepository {
   _FixedGroupDetailRepository({required this.groupList, required this.detail});
 
   @override
-  Future<List<GroupModel>> listGroups() async => List<GroupModel>.from(groupList);
+  Future<List<GroupModel>> listGroups() async =>
+      List<GroupModel>.from(groupList);
 
   @override
   Future<GroupDetailModel> getGroupDetails(String groupId) async => detail;
@@ -1548,14 +1762,15 @@ class _FakeGoogleSignInPlatform extends GoogleSignInPlatform {
   @override
   Future<AuthenticationResults?>? attemptLightweightAuthentication(
     AttemptLightweightAuthenticationParameters params,
-  ) =>
-      null;
+  ) => null;
 
   @override
   bool supportsAuthenticate() => true;
 
   @override
-  Future<AuthenticationResults> authenticate(AuthenticateParameters params) async {
+  Future<AuthenticationResults> authenticate(
+    AuthenticateParameters params,
+  ) async {
     final err = nextError;
     if (err != null) {
       nextError = null;
@@ -1580,14 +1795,12 @@ class _FakeGoogleSignInPlatform extends GoogleSignInPlatform {
   @override
   Future<ClientAuthorizationTokenData?> clientAuthorizationTokensForScopes(
     ClientAuthorizationTokensForScopesParameters params,
-  ) async =>
-      null;
+  ) async => null;
 
   @override
   Future<ServerAuthorizationTokenData?> serverAuthorizationTokensForScopes(
     ServerAuthorizationTokensForScopesParameters params,
-  ) async =>
-      null;
+  ) async => null;
 
   @override
   Future<void> signOut(SignOutParams params) async {}
@@ -1624,7 +1837,11 @@ class _MockHttpAdapter implements HttpClientAdapter {
   _MockHttpAdapter(this.handler);
 
   @override
-  Future<ResponseBody> fetch(RequestOptions options, Stream<List<int>>? requestStream, Future<void>? cancelFuture) async {
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
     return handler(options);
   }
 

@@ -67,7 +67,7 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+    final accent = AppColors.accent(isDark);
     final supabaseSession = SupabaseService.client?.auth.currentSession;
     final hasSupabaseSession = supabaseSession != null;
     final emailConfirmedAt = supabaseSession?.user.emailConfirmedAt;
@@ -101,9 +101,11 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
                       : 'Authenticated via encrypted API token storage',
                   style: const TextStyle(fontSize: 12),
                 ),
-                trailing: const SettingsStatusPill(
+                trailing: SettingsStatusPill(
                   label: 'Active',
-                  color: AppColors.positiveGreen,
+                  color: isDark
+                      ? AppColors.darkAccent
+                      : AppColors.positive(isDark),
                 ),
               ),
               const Divider(height: 1),
@@ -113,8 +115,10 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
                       ? Icons.mark_email_read_outlined
                       : Icons.mark_email_unread_outlined,
                   color: isEmailVerified
-                      ? AppColors.positiveGreen
-                      : AppColors.warningAmber,
+                      ? (isDark
+                            ? AppColors.darkAccent
+                            : AppColors.positive(isDark))
+                      : AppColors.warningCol(isDark),
                 ),
                 title: const Text(
                   'Email Verification',
@@ -127,8 +131,10 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
                 trailing: SettingsStatusPill(
                   label: isEmailVerified ? 'Verified' : 'Unverified',
                   color: isEmailVerified
-                      ? AppColors.positiveGreen
-                      : AppColors.warningAmber,
+                      ? (isDark
+                            ? AppColors.darkAccent
+                            : AppColors.positive(isDark))
+                      : AppColors.warningCol(isDark),
                 ),
               ),
               const Divider(height: 1),
@@ -196,8 +202,7 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
               const SettingsDetailParagraph(
                 icon: Icons.phonelink_lock_outlined,
                 title: 'Device & Token Protection',
-                body:
-                    'Access tokens remain encrypted inside platform secure storage and are never exposed in app views or diagnostics. Signing out clears cached credentials and deactivates this device\'s push token.',
+                body: 'Access tokens remain encrypted inside platform secure storage and are never exposed in app views or diagnostics. Signing out clears cached credentials and deactivates this device\'s push token.',
               ),
             ],
           ),
@@ -208,14 +213,14 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
             children: [
               ListTile(
                 key: const Key('security_sign_out_tile'),
-                leading: const Icon(
+                leading: Icon(
                   Icons.logout_rounded,
-                  color: AppColors.negativeRed,
+                  color: AppColors.negative(isDark),
                 ),
-                title: const Text(
+                title: Text(
                   'Sign Out from This Device',
                   style: TextStyle(
-                    color: AppColors.negativeRed,
+                    color: AppColors.negative(isDark),
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -253,7 +258,10 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text(
               'Sign Out',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
         ],

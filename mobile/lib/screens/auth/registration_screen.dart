@@ -110,10 +110,7 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
     } on EmailConfirmationRequiredException catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        AppSnackbar.showInfo(
-          context,
-          e.message,
-        );
+        AppSnackbar.showInfo(context, e.message);
         widget.onNavigateToLogin();
       }
     } catch (e) {
@@ -368,9 +365,7 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
                         'Sign In',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
-                          color: isDark
-                              ? AppColors.mintAccent
-                              : AppColors.forestGreen,
+                          color: AppColors.accent(isDark),
                         ),
                       ),
                     ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../core/constants/currency_constants.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
@@ -26,7 +27,8 @@ class VoiceDraftCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+    final accent = AppColors.accent(isDark);
+    final warnCol = AppColors.warningCol(isDark);
     final formattedAmount = draft.amount != null
         ? CurrencyConstants.formatAmount(draft.amount!, draft.currency)
         : 'Amount needed';
@@ -40,7 +42,7 @@ class VoiceDraftCard extends StatelessWidget {
         border: Border.all(
           color: draft.isReadyForReview
               ? accent.withValues(alpha: 0.55)
-              : AppColors.warningAmber.withValues(alpha: 0.55),
+              : warnCol.withValues(alpha: 0.55),
           width: 1.2,
         ),
       ),
@@ -54,7 +56,7 @@ class VoiceDraftCard extends StatelessWidget {
                     ? Icons.receipt_long_rounded
                     : Icons.auto_awesome_rounded,
                 size: 18,
-                color: draft.isReadyForReview ? accent : AppColors.warningAmber,
+                color: draft.isReadyForReview ? accent : warnCol,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -67,11 +69,12 @@ class VoiceDraftCard extends StatelessWidget {
                 key: const Key('voice_draft_readonly_badge'),
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: (draft.isReadyForReview
-                          ? accent
-                          : AppColors.warningAmber)
-                      .withValues(alpha: 0.14),
-                  borderRadius: AppRadius.roundedPill,
+                  color: (draft.isReadyForReview ? accent : warnCol).withValues(
+                    alpha: 0.14,
+                  ),
+                  borderRadius: isDark
+                      ? AppRadius.roundedSm
+                      : AppRadius.roundedPill,
                 ),
                 child: Text(
                   draft.isReadyForReview
@@ -80,9 +83,7 @@ class VoiceDraftCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 10.5,
                     fontWeight: FontWeight.w700,
-                    color: draft.isReadyForReview
-                        ? accent
-                        : AppColors.warningAmber,
+                    color: draft.isReadyForReview ? accent : warnCol,
                   ),
                 ),
               ),
@@ -98,9 +99,8 @@ class VoiceDraftCard extends StatelessWidget {
                   draft.description?.isNotEmpty == true
                       ? draft.description!
                       : 'Untitled expense',
-                  style: AppTypography.titleLarge(isDark).copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: AppTypography.titleLarge(isDark)
+                      .copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
               const SizedBox(width: 8),
@@ -111,8 +111,8 @@ class VoiceDraftCard extends StatelessWidget {
                   color: draft.amount != null
                       ? accent
                       : (isDark
-                          ? AppColors.darkTextSecondary
-                          : AppColors.lightTextSecondary),
+                            ? AppColors.darkTextSecondary
+                            : AppColors.lightTextSecondary),
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -161,9 +161,11 @@ class VoiceDraftCard extends StatelessWidget {
             value: draft.payers.isEmpty
                 ? 'Needs clarification'
                 : draft.payers
-                    .map((p) =>
-                        '${p.name} (${CurrencyConstants.formatAmount(p.amountPaid, draft.currency)})')
-                    .join(', '),
+                      .map(
+                        (p) =>
+                            '${p.name} (${CurrencyConstants.formatAmount(p.amountPaid, draft.currency)})',
+                      )
+                      .join(', '),
             isDark: isDark,
             highlightWarning: draft.payers.isEmpty,
           ),
@@ -188,8 +190,8 @@ class VoiceDraftCard extends StatelessWidget {
               final suffix = s.percentage != null
                   ? ' (${s.percentage!.toStringAsFixed(s.percentage! % 1 == 0 ? 0 : 1)}%)'
                   : (s.shareQuantity != null
-                      ? ' (${s.shareQuantity!.toStringAsFixed(s.shareQuantity! % 1 == 0 ? 0 : 1)}x)'
-                      : '');
+                        ? ' (${s.shareQuantity!.toStringAsFixed(s.shareQuantity! % 1 == 0 ? 0 : 1)}x)'
+                        : '');
               return Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2),
                 child: Row(
@@ -205,10 +207,9 @@ class VoiceDraftCard extends StatelessWidget {
                         s.owedAmount,
                         draft.currency,
                       ),
-                      style: AppTypography.bodyMedium(isDark).copyWith(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      style: AppTypography.bodyMedium(
+                        isDark,
+                      ).copyWith(fontSize: 12.5, fontWeight: FontWeight.w700),
                     ),
                   ],
                 ),
@@ -247,10 +248,11 @@ class VoiceDraftCard extends StatelessWidget {
               width: double.infinity,
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: (draft.validationErrors.isNotEmpty
-                        ? AppColors.negativeRed
-                        : AppColors.warningAmber)
-                    .withValues(alpha: isDark ? 0.16 : 0.1),
+                color:
+                    (draft.validationErrors.isNotEmpty
+                            ? AppColors.negativeRed
+                            : AppColors.warningAmber)
+                        .withValues(alpha: isDark ? 0.16 : 0.1),
                 borderRadius: AppRadius.roundedMd,
               ),
               child: Text(
@@ -276,14 +278,15 @@ class VoiceDraftCard extends StatelessWidget {
                     onPressed: onReviewDraft,
                     icon: const Icon(Icons.edit_note_rounded, size: 18),
                     label: Text(
-                      draft.isReadyForReview ? 'Review & Save Expense' : 'Finish in Form',
+                      draft.isReadyForReview
+                          ? 'Review & Save Expense'
+                          : 'Finish in Form',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                     style: FilledButton.styleFrom(
                       backgroundColor: accent,
-                      foregroundColor:
-                          isDark ? AppColors.darkBackground : Colors.white,
+                      foregroundColor: AppColors.onAccent(isDark),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
                         vertical: 10,
@@ -307,7 +310,7 @@ class VoiceDraftCard extends StatelessWidget {
                 icon: const Icon(Icons.close_rounded, size: 17),
                 label: const Text('Cancel'),
                 style: TextButton.styleFrom(
-                  foregroundColor: AppColors.negativeRed,
+                  foregroundColor: AppColors.negative(isDark),
                 ),
               ),
             ],
@@ -342,8 +345,8 @@ class VoiceDraftCard extends StatelessWidget {
               color: highlightWarning
                   ? AppColors.warningAmber
                   : (isDark
-                      ? AppColors.darkTextPrimary
-                      : AppColors.primaryText),
+                        ? AppColors.darkTextPrimary
+                        : AppColors.primaryText),
               fontWeight: highlightWarning ? FontWeight.w600 : FontWeight.w500,
             ),
           ),
@@ -370,7 +373,7 @@ class _InfoChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkCardSubtle : AppColors.lightCardSubtle,
-        borderRadius: AppRadius.roundedPill,
+        borderRadius: isDark ? AppRadius.roundedSm : AppRadius.roundedPill,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

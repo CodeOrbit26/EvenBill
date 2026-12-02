@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../core/constants/currency_constants.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
@@ -28,7 +29,9 @@ Future<GroupModel?> showCreateGroupModal({
   return showModalBottomSheet<GroupModel>(
     context: context,
     isScrollControlled: true,
-    shape: const RoundedRectangleBorder(borderRadius: AppRadius.roundedTopSheet),
+    shape: const RoundedRectangleBorder(
+      borderRadius: AppRadius.roundedTopSheet,
+    ),
     builder: (ctx) => StatefulBuilder(
       builder: (modalContext, setModalState) {
         final isDark = Theme.of(modalContext).brightness == Brightness.dark;
@@ -65,19 +68,20 @@ Future<GroupModel?> showCreateGroupModal({
                         Container(
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
-                            color: (isDark ? AppColors.mintAccent : AppColors.forestGreen).withOpacity(0.12),
+                            color: AppColors.accentSubtle(isDark),
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Icon(
                             Icons.group_add_rounded,
-                            color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                            color: AppColors.accent(isDark),
                             size: 22,
                           ),
                         ),
                         const SizedBox(width: 10),
                         Text(
                           'Create New Group',
-                          style: AppTypography.titleLarge(isDark).copyWith(fontSize: 20),
+                          style: AppTypography.titleLarge(isDark)
+                              .copyWith(fontSize: 20),
                         ),
                       ],
                     ),
@@ -90,7 +94,8 @@ Future<GroupModel?> showCreateGroupModal({
                 const SizedBox(height: AppSpacing.xs),
                 Text(
                   'Organize shared expenses for a trip, housemates, couple, or event.',
-                  style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 13),
+                  style: AppTypography.bodyMedium(isDark)
+                      .copyWith(fontSize: 13),
                 ),
                 const SizedBox(height: AppSpacing.md),
 
@@ -102,30 +107,44 @@ Future<GroupModel?> showCreateGroupModal({
                 ),
                 const SizedBox(height: AppSpacing.md),
 
-                Text('Group Purpose', style: AppTypography.labelLarge(isDark).copyWith(fontSize: 13)),
+                Text(
+                  'Group Purpose',
+                  style: AppTypography.labelLarge(isDark)
+                      .copyWith(fontSize: 13),
+                ),
                 const SizedBox(height: AppSpacing.xs),
                 Wrap(
                   spacing: 8,
                   runSpacing: 6,
-                  children: ['TRIP', 'HOME', 'FOOD', 'SHOPPING', 'WORK', 'FRIENDS', 'COUPLE', 'OTHER'].map((type) {
-                    final isSelected = selectedType == type;
-                    return ChoiceChip(
-                      label: Text(type),
-                      selected: isSelected,
-                      selectedColor: isDark
-                          ? AppColors.mintAccent.withValues(alpha: 0.25)
-                          : AppColors.forestGreen.withValues(alpha: 0.15),
-                      labelStyle: TextStyle(
-                        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                        color: isSelected
-                            ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                            : null,
-                      ),
-                      onSelected: (val) {
-                        if (val) setModalState(() => selectedType = type);
-                      },
-                    );
-                  }).toList(),
+                  children:
+                      [
+                        'TRIP',
+                        'HOME',
+                        'FOOD',
+                        'SHOPPING',
+                        'WORK',
+                        'FRIENDS',
+                        'COUPLE',
+                        'OTHER',
+                      ].map((type) {
+                        final isSelected = selectedType == type;
+                        return ChoiceChip(
+                          label: Text(type),
+                          selected: isSelected,
+                          selectedColor: isDark
+                              ? AppColors.darkAccentSubtle
+                              : AppColors.forestGreen.withValues(alpha: 0.15),
+                          labelStyle: TextStyle(
+                            fontWeight: isSelected
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            color: isSelected ? AppColors.accent(isDark) : null,
+                          ),
+                          onSelected: (val) {
+                            if (val) setModalState(() => selectedType = type);
+                          },
+                        );
+                      }).toList(),
                 ),
                 const SizedBox(height: AppSpacing.md),
 
@@ -136,13 +155,19 @@ Future<GroupModel?> showCreateGroupModal({
                     groupType: selectedType,
                     selectedIconKey: selectedIconKey,
                     selectedAccentColor: selectedAccentColor,
-                    onIconChanged: (val) => setModalState(() => selectedIconKey = val),
-                    onAccentChanged: (val) => setModalState(() => selectedAccentColor = val),
+                    onIconChanged: (val) =>
+                        setModalState(() => selectedIconKey = val),
+                    onAccentChanged: (val) =>
+                        setModalState(() => selectedAccentColor = val),
                   ),
                 ),
                 const SizedBox(height: AppSpacing.md),
 
-                Text('Base Currency', style: AppTypography.labelLarge(isDark).copyWith(fontSize: 13)),
+                Text(
+                  'Base Currency',
+                  style: AppTypography.labelLarge(isDark)
+                      .copyWith(fontSize: 13),
+                ),
                 const SizedBox(height: AppSpacing.xs),
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
@@ -155,16 +180,17 @@ Future<GroupModel?> showCreateGroupModal({
                           label: Text('${c.flag} ${c.code}'),
                           selected: isSelected,
                           selectedColor: isDark
-                              ? AppColors.mintAccent.withOpacity(0.25)
-                              : AppColors.forestGreen.withOpacity(0.15),
+                              ? AppColors.darkAccentSubtle
+                              : AppColors.forestGreen.withValues(alpha: 0.15),
                           labelStyle: TextStyle(
-                            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                            color: isSelected
-                                ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                                : null,
+                            fontWeight: isSelected
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            color: isSelected ? AppColors.accent(isDark) : null,
                           ),
                           onSelected: (val) {
-                            if (val) setModalState(() => selectedCurrency = c.code);
+                            if (val)
+                              setModalState(() => selectedCurrency = c.code);
                           },
                         ),
                       );
@@ -175,13 +201,18 @@ Future<GroupModel?> showCreateGroupModal({
 
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Simplify Group Debts', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                  title: const Text(
+                    'Simplify Group Debts',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
                   subtitle: const Text(
                     'Automatically nets circular balances into the minimum number of cash transfers.',
                     style: TextStyle(fontSize: 12),
                   ),
                   value: simplifyDebts,
-                  activeColor: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                  activeThumbColor: isDark
+                      ? AppColors.darkBackground
+                      : AppColors.accent(false),
                   onChanged: (val) => setModalState(() => simplifyDebts = val),
                 ),
                 const SizedBox(height: AppSpacing.lg),
@@ -191,9 +222,11 @@ Future<GroupModel?> showCreateGroupModal({
                   height: 50,
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: isDark ? AppColors.mintAccent : AppColors.forestGreen,
-                      foregroundColor: isDark ? AppColors.darkBackground : Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      backgroundColor: AppColors.accent(isDark),
+                      foregroundColor: AppColors.onAccent(isDark),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                       elevation: 0,
                     ),
                     onPressed: isSubmitting
@@ -201,7 +234,10 @@ Future<GroupModel?> showCreateGroupModal({
                         : () async {
                             final name = nameController.text.trim();
                             if (name.isEmpty) {
-                              AppSnackbar.showError(ctx, 'Please enter a group name');
+                              AppSnackbar.showError(
+                                ctx,
+                                'Please enter a group name',
+                              );
                               return;
                             }
 
@@ -220,13 +256,19 @@ Future<GroupModel?> showCreateGroupModal({
                               Injection.dataCache.onGroupCreated(newGroup);
                               if (ctx.mounted) Navigator.pop(ctx, newGroup);
                               if (context.mounted) {
-                                AppSnackbar.showSuccess(context, 'Group "${newGroup.name}" created successfully!');
+                                AppSnackbar.showSuccess(
+                                  context,
+                                  'Group "${newGroup.name}" created successfully!',
+                                );
                                 onGroupCreated?.call(newGroup);
                               }
                             } catch (e) {
                               setModalState(() => isSubmitting = false);
                               if (ctx.mounted) {
-                                AppSnackbar.showError(ctx, 'Failed to create group: $e');
+                                AppSnackbar.showError(
+                                  ctx,
+                                  'Failed to create group: $e',
+                                );
                               }
                             }
                           },
@@ -234,9 +276,18 @@ Future<GroupModel?> showCreateGroupModal({
                         ? const SizedBox(
                             width: 22,
                             height: 22,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
                           )
-                        : const Text('Create Group', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                        : const Text(
+                            'Create Group',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                            ),
+                          ),
                   ),
                 ),
               ],

@@ -19,6 +19,7 @@ class LegalDocumentScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final isTerms = documentType == LegalDocumentType.termsOfService;
     final title = isTerms ? 'Terms of Service' : 'Privacy Policy';
 
@@ -31,19 +32,19 @@ class LegalDocumentScreen extends StatelessWidget {
             width: double.infinity,
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: AppColors.warningAmber.withValues(alpha: 0.12),
+              color: AppColors.warningCol(isDark).withValues(alpha: 0.12),
               borderRadius: AppRadius.roundedMd,
               border: Border.all(
-                color: AppColors.warningAmber.withValues(alpha: 0.35),
+                color: AppColors.warningCol(isDark).withValues(alpha: 0.35),
               ),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(
+                Icon(
                   Icons.gavel_outlined,
                   size: 18,
-                  color: AppColors.warningAmber,
+                  color: AppColors.warningCol(isDark),
                 ),
                 const SizedBox(width: 10),
                 Expanded(

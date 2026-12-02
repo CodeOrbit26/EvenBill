@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -35,7 +37,14 @@ class _ActivityScreenState extends State<ActivityScreen> {
   final TextEditingController _searchController = TextEditingController();
 
   final List<String> _categories = [
-    'ALL', 'FOOD', 'GROCERIES', 'TRAVEL', 'HOME', 'UTILITIES', 'ENTERTAINMENT', 'GENERAL'
+    'ALL',
+    'FOOD',
+    'GROCERIES',
+    'TRAVEL',
+    'HOME',
+    'UTILITIES',
+    'ENTERTAINMENT',
+    'GENERAL',
   ];
 
   @override
@@ -63,12 +72,16 @@ class _ActivityScreenState extends State<ActivityScreen> {
 
     const timeout = Duration(seconds: 22);
     try {
-      final summaryFuture = Injection.activityRepository.getActivitySummary().timeout(timeout);
-      final activitiesFuture = Injection.activityRepository.listActivity(
-        category: _categoryFilter == 'ALL' ? null : _categoryFilter,
-        search: _searchController.text.trim(),
-        limit: 50,
-      ).timeout(timeout);
+      final summaryFuture = Injection.activityRepository
+          .getActivitySummary()
+          .timeout(timeout);
+      final activitiesFuture = Injection.activityRepository
+          .listActivity(
+            category: _categoryFilter == 'ALL' ? null : _categoryFilter,
+            search: _searchController.text.trim(),
+            limit: 50,
+          )
+          .timeout(timeout);
 
       final results = await Future.wait([summaryFuture, activitiesFuture]);
       if (mounted) {
@@ -120,7 +133,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: _loadData,
-        color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+        color: AppColors.accent(isDark),
         child: _buildBody(isDark),
       ),
     );
@@ -135,7 +148,11 @@ class _ActivityScreenState extends State<ActivityScreen> {
           children: const [
             SyncingProgressStrip(label: 'Loading activity feed...'),
             SizedBox(height: AppSpacing.sm),
-            LoadingSkeleton(width: double.infinity, height: 90, borderRadius: AppRadius.roundedMd),
+            LoadingSkeleton(
+              width: double.infinity,
+              height: 90,
+              borderRadius: AppRadius.roundedMd,
+            ),
             SizedBox(height: AppSpacing.md),
             ExpenseListSkeleton(),
           ],
@@ -158,7 +175,8 @@ class _ActivityScreenState extends State<ActivityScreen> {
 
     final filteredActivities = _activities.where((act) {
       if (_typeFilter == 'EXPENSES' && act.itemType != 'EXPENSE') return false;
-      if (_typeFilter == 'SETTLEMENTS' && act.itemType != 'SETTLEMENT') return false;
+      if (_typeFilter == 'SETTLEMENTS' && act.itemType != 'SETTLEMENT')
+        return false;
       return true;
     }).toList();
 
@@ -171,22 +189,24 @@ class _ActivityScreenState extends State<ActivityScreen> {
           const SizedBox(height: AppSpacing.sm),
         ],
         if (_refreshError != null && !_isRefreshing)
-          InlineRefreshErrorBanner(
-            message: _refreshError!,
-            onRetry: _loadData,
-          ),
+          InlineRefreshErrorBanner(message: _refreshError!, onRetry: _loadData),
         // Meaningful Spending Totals Card
         Container(
           decoration: BoxDecoration(
             color: isDark ? AppColors.darkCard : Colors.white,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+            borderRadius: isDark
+                ? AppRadius.roundedLg
+                : BorderRadius.circular(18),
+            border: Border.all(
+              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+            ),
             boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-                blurRadius: 10,
-                offset: const Offset(0, 3),
-              ),
+              if (!isDark)
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.04),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
             ],
           ),
           padding: const EdgeInsets.all(16),
@@ -196,19 +216,35 @@ class _ActivityScreenState extends State<ActivityScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Monthly Spending', style: AppTypography.labelLarge(isDark).copyWith(fontWeight: FontWeight.w700)),
+                  Text(
+                    'Monthly Spending',
+                    style: AppTypography.labelLarge(isDark)
+                        .copyWith(fontWeight: FontWeight.w700),
+                  ),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
-                      color: (isDark ? AppColors.mintAccent : AppColors.forestGreen).withOpacity(0.12),
-                      borderRadius: AppRadius.roundedPill,
+                      color: isDark
+                          ? AppColors.darkElevated
+                          : AppColors.accentSubtle(false),
+                      borderRadius: isDark
+                          ? AppRadius.roundedSm
+                          : AppRadius.roundedPill,
+                      border: isDark
+                          ? Border.all(color: AppColors.darkBorder)
+                          : null,
                     ),
                     child: Text(
                       'Total: ${_summary.currency} ${_summary.monthlySpending.toStringAsFixed(2)}',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w800,
-                        color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                        color: isDark
+                            ? AppColors.darkTextPrimary
+                            : AppColors.accent(false),
                       ),
                     ),
                   ),
@@ -223,16 +259,33 @@ class _ActivityScreenState extends State<ActivityScreen> {
                       children: [
                         Row(
                           children: [
-                            Icon(Icons.arrow_downward_rounded, size: 13, color: isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen),
+                            Icon(
+                              Icons.arrow_downward_rounded,
+                              size: 13,
+                              color: isDark
+                                  ? AppColors.positiveGreenDark
+                                  : AppColors.positiveGreen,
+                            ),
                             const SizedBox(width: 4),
-                            Text('You Are Owed', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted)),
+                            Text(
+                              'You Are Owed',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: isDark
+                                    ? AppColors.darkTextMuted
+                                    : AppColors.lightTextMuted,
+                              ),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 3),
                         AmountDisplay(
                           amount: _summary.youAreOwedTotal,
                           currency: _summary.currency,
-                          overrideColor: isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen,
+                          overrideColor: isDark
+                              ? AppColors.positiveGreenDark
+                              : AppColors.positiveGreen,
                         ),
                       ],
                     ),
@@ -240,7 +293,9 @@ class _ActivityScreenState extends State<ActivityScreen> {
                   Container(
                     width: 1,
                     height: 38,
-                    color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                    color: isDark
+                        ? AppColors.darkBorder
+                        : AppColors.lightBorder,
                   ),
                   const SizedBox(width: 14),
                   Expanded(
@@ -249,16 +304,33 @@ class _ActivityScreenState extends State<ActivityScreen> {
                       children: [
                         Row(
                           children: [
-                            Icon(Icons.arrow_upward_rounded, size: 13, color: isDark ? AppColors.negativeRedDark : AppColors.negativeRed),
+                            Icon(
+                              Icons.arrow_upward_rounded,
+                              size: 13,
+                              color: isDark
+                                  ? AppColors.negativeRedDark
+                                  : AppColors.negativeRed,
+                            ),
                             const SizedBox(width: 4),
-                            Text('You Owe', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted)),
+                            Text(
+                              'You Owe',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: isDark
+                                    ? AppColors.darkTextMuted
+                                    : AppColors.lightTextMuted,
+                              ),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 3),
                         AmountDisplay(
                           amount: _summary.youOweTotal,
                           currency: _summary.currency,
-                          overrideColor: isDark ? AppColors.negativeRedDark : AppColors.negativeRed,
+                          overrideColor: isDark
+                              ? AppColors.negativeRedDark
+                              : AppColors.negativeRed,
                         ),
                       ],
                     ),
@@ -275,16 +347,26 @@ class _ActivityScreenState extends State<ActivityScreen> {
           decoration: BoxDecoration(
             color: isDark ? AppColors.darkCard : Colors.white,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+            border: Border.all(
+              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+            ),
           ),
           child: TextField(
             controller: _searchController,
             decoration: InputDecoration(
               hintText: 'Search by description or friend...',
-              hintStyle: TextStyle(fontSize: 14, color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted),
+              hintStyle: TextStyle(
+                fontSize: 14,
+                color: isDark
+                    ? AppColors.darkTextMuted
+                    : AppColors.lightTextMuted,
+              ),
               prefixIcon: const Icon(Icons.search_rounded),
               border: InputBorder.none,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 12,
+              ),
               suffixIcon: _searchController.text.isNotEmpty
                   ? IconButton(
                       icon: const Icon(Icons.clear_rounded),
@@ -336,7 +418,15 @@ class _ActivityScreenState extends State<ActivityScreen> {
               return Padding(
                 padding: const EdgeInsets.only(right: 6.0),
                 child: FilterChip(
-                  label: Text(c, style: TextStyle(fontSize: 11, fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500)),
+                  label: Text(
+                    c,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: isSelected
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                    ),
+                  ),
                   selected: isSelected,
                   onSelected: (val) {
                     if (val) {
@@ -361,171 +451,190 @@ class _ActivityScreenState extends State<ActivityScreen> {
             ),
           )
         else
-          ...filteredActivities.map(
-            (act) {
-              final isExpense = act.itemType == 'EXPENSE';
-              final isSettlement = act.itemType == 'SETTLEMENT';
-              final isLent = !isSettlement && act.userNetShare > 0.001;
-              final isBorrowed = !isSettlement && act.userNetShare < -0.001;
-              final isZeroNetExpense = !isSettlement && !isLent && !isBorrowed;
-              final involved = act.resolvedIsUserInvolved();
-              final isNotInvolved = isZeroNetExpense && !involved;
-              final isSoloPersonal = isZeroNetExpense &&
-                  involved &&
-                  act.totalAmount > 0.001 &&
-                  ((act.userPaidAmount ?? 0) - act.totalAmount).abs() < 0.01 &&
-                  ((act.userOwedAmount ?? 0) - act.totalAmount).abs() < 0.01;
-              final color = isSettlement
-                  ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                  : (isLent
-                      ? (isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen)
+          ...filteredActivities.map((act) {
+            final isExpense = act.itemType == 'EXPENSE';
+            final isSettlement = act.itemType == 'SETTLEMENT';
+            final isLent = !isSettlement && act.userNetShare > 0.001;
+            final isBorrowed = !isSettlement && act.userNetShare < -0.001;
+            final isZeroNetExpense = !isSettlement && !isLent && !isBorrowed;
+            final involved = act.resolvedIsUserInvolved();
+            final isNotInvolved = isZeroNetExpense && !involved;
+            final isSoloPersonal =
+                isZeroNetExpense &&
+                involved &&
+                act.totalAmount > 0.001 &&
+                ((act.userPaidAmount ?? 0) - act.totalAmount).abs() < 0.01 &&
+                ((act.userOwedAmount ?? 0) - act.totalAmount).abs() < 0.01;
+            final color = isSettlement
+                ? AppColors.accent(isDark)
+                : (isLent
+                      ? AppColors.positive(isDark)
                       : (isBorrowed
-                          ? (isDark ? AppColors.negativeRedDark : AppColors.negativeRed)
-                          : (involved
-                              ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                              : (isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted))));
-              final badgeLabel = isSettlement
-                  ? 'settled'
-                  : (isLent
+                            ? AppColors.negative(isDark)
+                            : (involved
+                                  ? AppColors.accent(isDark)
+                                  : AppColors.textMutedCol(isDark))));
+            final badgeLabel = isSettlement
+                ? 'settled'
+                : (isLent
                       ? 'lent'
                       : (isBorrowed
-                          ? 'borrowed'
-                          : (isSoloPersonal
-                              ? 'personal'
-                              : (involved ? 'even share' : 'no balance'))));
-              final zeroNetAmount = isSoloPersonal
-                  ? act.totalAmount
-                  : ((act.userPaidAmount ?? 0) > 0.001
+                            ? 'borrowed'
+                            : (isSoloPersonal
+                                  ? 'personal'
+                                  : (involved ? 'even share' : 'no balance'))));
+            final zeroNetAmount = isSoloPersonal
+                ? act.totalAmount
+                : ((act.userPaidAmount ?? 0) > 0.001
                       ? act.userPaidAmount!
                       : ((act.userOwedAmount ?? 0) > 0.001
-                          ? act.userOwedAmount!
-                          : act.totalAmount));
+                            ? act.userOwedAmount!
+                            : act.totalAmount));
 
-              return Container(
-                margin: const EdgeInsets.only(bottom: 10),
-                decoration: BoxDecoration(
-                  color: isDark ? AppColors.darkCard : Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
-                  boxShadow: [
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              decoration: BoxDecoration(
+                color: isDark ? AppColors.darkCard : Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                ),
+                boxShadow: [
+                  if (!isDark)
                     BoxShadow(
-                      color: Colors.black.withOpacity(isDark ? 0.2 : 0.03),
+                      color: Colors.black.withValues(alpha: 0.03),
                       blurRadius: 6,
                       offset: const Offset(0, 2),
                     ),
-                  ],
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                child: Row(
-                  children: [
-                    isExpense
-                        ? CategoryIcon(category: act.category, size: 46)
-                        : Container(
-                            width: 46,
-                            height: 46,
-                            decoration: BoxDecoration(
-                              color: color.withOpacity(0.12),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: color.withOpacity(0.25)),
-                            ),
-                            child: Icon(Icons.handshake_rounded, color: color, size: 24),
-                          ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            act.title.isNotEmpty ? act.title : act.description,
-                            style: AppTypography.titleMedium(isDark).copyWith(fontSize: 14, fontWeight: FontWeight.w700),
-                          ),
-                          const SizedBox(height: 3),
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                decoration: BoxDecoration(
-                                  color: (isDark ? AppColors.mintAccent : AppColors.forestGreen).withOpacity(0.08),
-                                  borderRadius: BorderRadius.circular(5),
-                                ),
-                                child: Text(
-                                  act.groupName ?? 'Direct',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
-                                    color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  act.description.isNotEmpty
-                                      ? act.description
-                                      : 'By ${act.createdByName}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 11),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            '${act.timestamp.year}-${act.timestamp.month.toString().padLeft(2, '0')}-${act.timestamp.day.toString().padLeft(2, '0')}',
-                            style: AppTypography.labelSmall(isDark).copyWith(
-                              color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-                              fontSize: 10,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        if (isNotInvolved)
-                          Text(
-                            'not involved',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: color,
-                            ),
-                          )
-                        else
-                          AmountDisplay(
-                            amount: isSettlement
-                                ? act.totalAmount
-                                : (isZeroNetExpense ? zeroNetAmount : act.userNetShare.abs()),
-                            currency: act.currency,
-                            overrideColor: color,
-                          ),
-                        const SizedBox(height: 3),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                ],
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  isExpense
+                      ? CategoryIcon(category: act.category, size: 46)
+                      : Container(
+                          width: 46,
+                          height: 46,
                           decoration: BoxDecoration(
                             color: color.withOpacity(0.12),
-                            borderRadius: BorderRadius.circular(6),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: color.withOpacity(0.25)),
                           ),
-                          child: Text(
-                            badgeLabel,
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: color,
+                          child: Icon(
+                            Icons.handshake_rounded,
+                            color: color,
+                            size: 24,
+                          ),
+                        ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          act.title.isNotEmpty ? act.title : act.description,
+                          style: AppTypography.titleMedium(
+                            isDark,
+                          ).copyWith(fontSize: 14, fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.accentSubtle(isDark),
+                                borderRadius: BorderRadius.circular(5),
+                              ),
+                              child: Text(
+                                act.groupName ?? 'Direct',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.accent(isDark),
+                                ),
+                              ),
                             ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                act.description.isNotEmpty
+                                    ? act.description
+                                    : 'By ${act.createdByName}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTypography.bodyMedium(isDark)
+                                    .copyWith(fontSize: 11),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '${act.timestamp.year}-${act.timestamp.month.toString().padLeft(2, '0')}-${act.timestamp.day.toString().padLeft(2, '0')}',
+                          style: AppTypography.labelSmall(isDark).copyWith(
+                            color: isDark
+                                ? AppColors.darkTextMuted
+                                : AppColors.lightTextMuted,
+                            fontSize: 10,
                           ),
                         ),
                       ],
                     ),
-                  ],
-                ),
-              );
-            },
-          ),
+                  ),
+                  const SizedBox(width: 8),
+                  Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      if (isNotInvolved)
+                        Text(
+                          'not involved',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: color,
+                          ),
+                        )
+                      else
+                        AmountDisplay(
+                          amount: isSettlement
+                              ? act.totalAmount
+                              : (isZeroNetExpense
+                                    ? zeroNetAmount
+                                    : act.userNetShare.abs()),
+                          currency: act.currency,
+                          overrideColor: color,
+                        ),
+                      const SizedBox(height: 3),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: color.withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          badgeLabel,
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: color,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }),
         const SizedBox(height: 32),
       ],
     );

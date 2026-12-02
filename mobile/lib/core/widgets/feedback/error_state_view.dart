@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
@@ -23,6 +24,7 @@ class ErrorStateView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final negColor = AppColors.negative(isDark);
 
     return Center(
       child: Padding(
@@ -34,13 +36,13 @@ class ErrorStateView extends StatelessWidget {
               width: 68,
               height: 68,
               decoration: BoxDecoration(
-                color: AppColors.negativeRed.withOpacity(0.12),
+                color: negColor.withValues(alpha: 0.12),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.error_outline_rounded,
                 size: 32,
-                color: AppColors.negativeRed,
+                color: negColor,
               ),
             ),
             const SizedBox(height: AppSpacing.md),

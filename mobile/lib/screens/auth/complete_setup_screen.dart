@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -13,13 +14,11 @@ import '../../core/network/api_client.dart';
 class CompleteSetupScreen extends ConsumerStatefulWidget {
   final VoidCallback onSetupComplete;
 
-  const CompleteSetupScreen({
-    super.key,
-    required this.onSetupComplete,
-  });
+  const CompleteSetupScreen({super.key, required this.onSetupComplete});
 
   @override
-  ConsumerState<CompleteSetupScreen> createState() => _CompleteSetupScreenState();
+  ConsumerState<CompleteSetupScreen> createState() =>
+      _CompleteSetupScreenState();
 }
 
 class _CompleteSetupScreenState extends ConsumerState<CompleteSetupScreen> {
@@ -60,7 +59,9 @@ class _CompleteSetupScreenState extends ConsumerState<CompleteSetupScreen> {
 
     setState(() => _isLoading = true);
     try {
-      await ref.read(authProvider.notifier).setPassword(
+      await ref
+          .read(authProvider.notifier)
+          .setPassword(
             password: password,
             phoneNumber: phone.isNotEmpty ? phone : null,
             fullName: name.isNotEmpty ? name : null,
@@ -104,7 +105,9 @@ class _CompleteSetupScreenState extends ConsumerState<CompleteSetupScreen> {
               'Skip',
               style: TextStyle(
                 fontWeight: FontWeight.w600,
-                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                color: isDark
+                    ? AppColors.darkTextSecondary
+                    : AppColors.lightTextSecondary,
               ),
             ),
           ),
@@ -132,19 +135,24 @@ class _CompleteSetupScreenState extends ConsumerState<CompleteSetupScreen> {
 
               // Fetched Google Email Box (Read-Only)
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
                 decoration: BoxDecoration(
                   color: isDark ? AppColors.darkCard : const Color(0xFFF3F4F6),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                    color: isDark
+                        ? AppColors.darkBorder
+                        : AppColors.lightBorder,
                   ),
                 ),
                 child: Row(
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.mark_email_read_rounded,
-                      color: AppColors.forestGreen,
+                      color: AppColors.accent(isDark),
                       size: 22,
                     ),
                     const SizedBox(width: 12),
@@ -158,7 +166,9 @@ class _CompleteSetupScreenState extends ConsumerState<CompleteSetupScreen> {
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
                               letterSpacing: 0.5,
-                              color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                              color: isDark
+                                  ? AppColors.darkTextSecondary
+                                  : AppColors.lightTextSecondary,
                             ),
                           ),
                           const SizedBox(height: 2),
@@ -167,16 +177,18 @@ class _CompleteSetupScreenState extends ConsumerState<CompleteSetupScreen> {
                             style: TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w700,
-                              color: isDark ? AppColors.darkTextPrimary : AppColors.primaryText,
+                              color: isDark
+                                  ? AppColors.darkTextPrimary
+                                  : AppColors.primaryText,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    const Icon(
+                    Icon(
                       Icons.lock_outline_rounded,
                       size: 18,
-                      color: AppColors.forestGreen,
+                      color: AppColors.accent(isDark),
                     ),
                   ],
                 ),
@@ -211,10 +223,13 @@ class _CompleteSetupScreenState extends ConsumerState<CompleteSetupScreen> {
                 prefixIcon: Icons.lock_outline_rounded,
                 suffixIcon: IconButton(
                   icon: Icon(
-                    _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                    _obscurePassword
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
                     size: 20,
                   ),
-                  onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                  onPressed: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
                 ),
               ),
               const SizedBox(height: AppSpacing.xs),
@@ -223,7 +238,9 @@ class _CompleteSetupScreenState extends ConsumerState<CompleteSetupScreen> {
                 'Next time, you can type this email or phone number with your password to log in instantly.',
                 style: TextStyle(
                   fontSize: 12,
-                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                  color: isDark
+                      ? AppColors.darkTextSecondary
+                      : AppColors.lightTextSecondary,
                 ),
               ),
               const SizedBox(height: AppSpacing.xl),
@@ -244,7 +261,9 @@ class _CompleteSetupScreenState extends ConsumerState<CompleteSetupScreen> {
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
-                      color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                      color: isDark
+                          ? AppColors.darkTextSecondary
+                          : AppColors.lightTextSecondary,
                     ),
                   ),
                 ),
@@ -256,4 +275,3 @@ class _CompleteSetupScreenState extends ConsumerState<CompleteSetupScreen> {
     );
   }
 }
-

@@ -100,7 +100,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Active Groups (4)'), findsOneWidget);
+      expect(find.text('People & Groups'), findsOneWidget);
+      expect(find.text('Your Groups'), findsOneWidget);
+      expect(find.text('4'), findsOneWidget);
 
       // Tap "+ Create Group"
       await tester.tap(find.byTooltip('Create Group'));
@@ -196,6 +198,7 @@ void main() {
     'Journey 4: Members add and edit expenses with participants and split methods',
     (tester) async {
       setMobileScreen(tester);
+      await mockSubscription.mockUpgrade(tier: 'PRO_ANNUAL');
       bool saved = false;
       await tester.pumpWidget(
         MaterialApp(
@@ -281,22 +284,23 @@ void main() {
           group: mockGroup.groups.first,
           onAddExpense: () {},
           onExpenseTap: (_) {},
+          onSettleDebt: (_, __, ___, ____, _____, ______) {},
           onBack: () {},
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    // Simplified debts section rendered directly on Group Dashboard
-    await tester.scrollUntilVisible(
-      find.text('Debt Simplification Active'),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
+    // Main screen is simplified (no oversized Debt Simplification card);
+    // simplified settlement transfers open from Settle Up.
+    expect(find.text('Debt Simplification Active'), findsNothing);
+    await tester.tap(find.text('Settle Up'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Debt Simplification Active'), findsOneWidget);
+    expect(find.text('Simplified Settlement Plan'), findsOneWidget);
     expect(find.text('Marco Rossi pays Abhay Gupta'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close_rounded).last);
+    await tester.pumpAndSettle();
 
     // Record Settlement screen
     await tester.pumpWidget(
@@ -336,6 +340,7 @@ void main() {
     'Journey 8: Users create individual expenses without creating a group',
     (tester) async {
       setMobileScreen(tester);
+      await mockSubscription.mockUpgrade(tier: 'PRO_ANNUAL');
       bool saved = false;
       await tester.pumpWidget(
         MaterialApp(
@@ -554,8 +559,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Tap the Add Member button on the Expenses summary card
-    await tester.tap(find.textContaining('+ Add'));
+    // Tap the Add Member button in the Group AppBar
+    await tester.tap(find.byTooltip('Add Member'));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Add Member to '), findsOneWidget);

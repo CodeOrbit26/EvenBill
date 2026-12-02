@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import 'amount_display.dart';
@@ -21,8 +22,9 @@ class DebtIndicatorBadge extends StatelessWidget {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: (isDark ? AppColors.darkCard : AppColors.lightCardSubtle),
-          borderRadius: AppRadius.roundedPill,
+          color: isDark ? AppColors.darkElevated : AppColors.lightCardSubtle,
+          borderRadius: isDark ? AppRadius.roundedSm : AppRadius.roundedPill,
+          border: isDark ? Border.all(color: AppColors.darkBorder) : null,
         ),
         child: Text(
           'settled up',

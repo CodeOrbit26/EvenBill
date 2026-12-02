@@ -129,9 +129,7 @@ class HelpFaqScreen extends StatelessWidget {
                       leading: Icon(
                         sections[i].icon,
                         size: 20,
-                        color: isDark
-                            ? AppColors.mintAccent
-                            : AppColors.forestGreen,
+                        color: AppColors.accent(isDark),
                       ),
                       title: Text(
                         sections[i].items[j].question,

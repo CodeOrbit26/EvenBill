@@ -24,10 +24,7 @@ class SettingsSubpageScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text(title),
-        actions: actions,
-      ),
+      appBar: AppBar(title: Text(title), actions: actions),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
@@ -50,9 +47,8 @@ class SettingsSectionHeader extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: AppSpacing.xs, left: 2),
       child: Text(
         title,
-        style: AppTypography.labelLarge(isDark).copyWith(
-          fontWeight: FontWeight.w700,
-        ),
+        style: AppTypography.labelLarge(isDark)
+            .copyWith(fontWeight: FontWeight.w700),
       ),
     );
   }
@@ -100,7 +96,7 @@ class SettingsDetailParagraph extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = iconColor ?? (isDark ? AppColors.mintAccent : AppColors.forestGreen);
+    final accent = iconColor ?? AppColors.accent(isDark);
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Row(
@@ -122,15 +118,14 @@ class SettingsDetailParagraph extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: AppTypography.titleLarge(isDark).copyWith(fontSize: 14.5),
+                  style: AppTypography.titleLarge(isDark)
+                      .copyWith(fontSize: 14.5),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   body,
-                  style: AppTypography.bodyMedium(isDark).copyWith(
-                    fontSize: 13,
-                    height: 1.45,
-                  ),
+                  style: AppTypography.bodyMedium(isDark)
+                      .copyWith(fontSize: 13, height: 1.45),
                 ),
               ],
             ),
@@ -153,11 +148,13 @@ class SettingsStatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(20),
+        color: isDark ? AppColors.darkElevated : color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(isDark ? 6 : 20),
+        border: isDark ? Border.all(color: AppColors.darkBorder) : null,
       ),
       child: Text(
         label,
@@ -187,9 +184,7 @@ Future<void> showChangePasswordDialog(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (dCtx, setDState) => AlertDialog(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: const Text('Change Password'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -228,8 +223,10 @@ Future<void> showChangePasswordDialog(
               const SizedBox(height: 10),
               Text(
                 errorMsg!,
-                style: const TextStyle(
-                  color: AppColors.negativeRed,
+                style: TextStyle(
+                  color: AppColors.negative(
+                    Theme.of(ctx).brightness == Brightness.dark,
+                  ),
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
@@ -252,8 +249,7 @@ Future<void> showChangePasswordDialog(
                     final hasNum = RegExp(r'[0-9]').hasMatch(pwd);
                     if (pwd.length < 8 || !hasAlpha || !hasNum) {
                       setDState(
-                        () => errorMsg =
-                            'Password must be 8+ chars with letters and numbers.',
+                        () => errorMsg = 'Password must be 8+ chars with letters and numbers.',
                       );
                       return;
                     }

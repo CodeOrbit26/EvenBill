@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
@@ -35,20 +36,23 @@ class BalanceSummaryCard extends StatelessWidget {
         : (isOwed ? 'Overall, you are owed' : 'Overall, you owe');
 
     final heroColor = isSettled
-        ? (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary)
-        : (isOwed
-            ? (isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen)
-            : (isDark ? AppColors.negativeRedDark : AppColors.negativeRed));
+        ? AppColors.textSecondaryCol(isDark)
+        : (isOwed ? AppColors.positive(isDark) : AppColors.negative(isDark));
 
     final totalActivity = youAreOwed + youOwe;
-    final owedRatio = totalActivity > 0 ? (youAreOwed / totalActivity).clamp(0.05, 0.95) : 0.5;
+    final owedRatio = totalActivity > 0
+        ? (youAreOwed / totalActivity).clamp(0.05, 0.95)
+        : 0.5;
 
     return Card(
       elevation: isDark ? 0 : 2,
+      color: isDark ? AppColors.darkCard : AppColors.lightSurface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: AppRadius.roundedLg,
         side: BorderSide(
-          color: isDark ? AppColors.darkBorder : AppColors.lightBorder.withOpacity(0.5),
+          color: isDark
+              ? AppColors.darkBorder
+              : AppColors.lightBorder.withValues(alpha: 0.6),
           width: 1,
         ),
       ),
@@ -67,7 +71,7 @@ class BalanceSummaryCard extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppTypography.labelLarge(isDark).copyWith(
-                      color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                      color: AppColors.textSecondaryCol(isDark),
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -75,14 +79,21 @@ class BalanceSummaryCard extends StatelessWidget {
                 if (onCurrencyTap != null)
                   InkWell(
                     onTap: onCurrencyTap,
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(isDark ? 8 : 12),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
                       decoration: BoxDecoration(
-                        color: isDark ? AppColors.darkCardSubtle : Colors.grey.shade100,
-                        borderRadius: BorderRadius.circular(16),
+                        color: isDark
+                            ? AppColors.darkElevated
+                            : Colors.grey.shade100,
+                        borderRadius: BorderRadius.circular(isDark ? 8 : 12),
                         border: Border.all(
-                          color: isDark ? AppColors.darkBorder : Colors.grey.shade300,
+                          color: isDark
+                              ? AppColors.darkBorder
+                              : Colors.grey.shade300,
                           width: 1,
                         ),
                       ),
@@ -93,20 +104,20 @@ class BalanceSummaryCard extends StatelessWidget {
                             AmountDisplay.getCurrencyFlag(currency),
                             style: const TextStyle(fontSize: 12),
                           ),
-                          const SizedBox(width: 4),
+                          const SizedBox(width: 5),
                           Text(
                             currency,
                             style: TextStyle(
                               fontWeight: FontWeight.w700,
-                              fontSize: 11,
-                              color: isDark ? AppColors.darkTextPrimary : AppColors.primaryText,
+                              fontSize: 11.5,
+                              color: AppColors.textPrimaryCol(isDark),
                             ),
                           ),
                           const SizedBox(width: 2),
                           Icon(
                             Icons.keyboard_arrow_down_rounded,
                             size: 14,
-                            color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                            color: AppColors.textSecondaryCol(isDark),
                           ),
                         ],
                       ),
@@ -124,27 +135,26 @@ class BalanceSummaryCard extends StatelessWidget {
               overrideColor: heroColor,
             ),
             if (!isSettled && totalActivity > 0) ...[
-              const SizedBox(height: 10),
-              // Proportional health bar
+              const SizedBox(height: 12),
+              // Subtle balance distribution indicator
               ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: SizedBox(
-                  height: 4,
+                borderRadius: BorderRadius.circular(2),
+                child: Container(
+                  height: 3,
+                  color: isDark
+                      ? AppColors.darkElevated
+                      : AppColors.lightCardSubtle,
                   child: Row(
                     children: [
                       if (youAreOwed > 0)
                         Expanded(
                           flex: (owedRatio * 100).toInt(),
-                          child: Container(
-                            color: isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen,
-                          ),
+                          child: Container(color: AppColors.positive(isDark)),
                         ),
                       if (youOwe > 0)
                         Expanded(
                           flex: ((1 - owedRatio) * 100).toInt(),
-                          child: Container(
-                            color: isDark ? AppColors.negativeRedDark : AppColors.negativeRed,
-                          ),
+                          child: Container(color: AppColors.negative(isDark)),
                         ),
                     ],
                   ),
@@ -152,19 +162,24 @@ class BalanceSummaryCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: AppSpacing.md),
-            // Breakdown row: Owed vs Owe Dual Cards
+            // Breakdown row: clean graphite financial summary sections
             Row(
               children: [
                 Expanded(
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
                     decoration: BoxDecoration(
                       color: isDark
-                          ? AppColors.positiveGreenDark.withOpacity(0.12)
-                          : AppColors.positiveGreen.withOpacity(0.06),
-                      borderRadius: BorderRadius.circular(14),
+                          ? AppColors.darkSurface
+                          : AppColors.positiveGreen.withValues(alpha: 0.06),
+                      borderRadius: AppRadius.roundedMd,
                       border: Border.all(
-                        color: (isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen).withOpacity(0.2),
+                        color: isDark
+                            ? AppColors.darkBorder
+                            : AppColors.positiveGreen.withValues(alpha: 0.2),
                       ),
                     ),
                     child: Column(
@@ -175,7 +190,7 @@ class BalanceSummaryCard extends StatelessWidget {
                             Icon(
                               Icons.arrow_upward_rounded,
                               size: 13,
-                              color: isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen,
+                              color: AppColors.positive(isDark),
                             ),
                             const SizedBox(width: 4),
                             Flexible(
@@ -184,9 +199,9 @@ class BalanceSummaryCard extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 11,
+                                  fontSize: 11.5,
                                   fontWeight: FontWeight.w600,
-                                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                                  color: AppColors.textSecondaryCol(isDark),
                                 ),
                               ),
                             ),
@@ -196,7 +211,7 @@ class BalanceSummaryCard extends StatelessWidget {
                         AmountDisplay(
                           amount: youAreOwed,
                           currency: currency,
-                          overrideColor: isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen,
+                          overrideColor: AppColors.positive(isDark),
                         ),
                       ],
                     ),
@@ -205,14 +220,19 @@ class BalanceSummaryCard extends StatelessWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
                     decoration: BoxDecoration(
                       color: isDark
-                          ? AppColors.negativeRedDark.withOpacity(0.12)
-                          : AppColors.negativeRed.withOpacity(0.06),
-                      borderRadius: BorderRadius.circular(14),
+                          ? AppColors.darkSurface
+                          : AppColors.negativeRed.withValues(alpha: 0.06),
+                      borderRadius: AppRadius.roundedMd,
                       border: Border.all(
-                        color: (isDark ? AppColors.negativeRedDark : AppColors.negativeRed).withOpacity(0.2),
+                        color: isDark
+                            ? AppColors.darkBorder
+                            : AppColors.negativeRed.withValues(alpha: 0.2),
                       ),
                     ),
                     child: Column(
@@ -223,7 +243,7 @@ class BalanceSummaryCard extends StatelessWidget {
                             Icon(
                               Icons.arrow_downward_rounded,
                               size: 13,
-                              color: isDark ? AppColors.negativeRedDark : AppColors.negativeRed,
+                              color: AppColors.negative(isDark),
                             ),
                             const SizedBox(width: 4),
                             Flexible(
@@ -232,9 +252,9 @@ class BalanceSummaryCard extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 11,
+                                  fontSize: 11.5,
                                   fontWeight: FontWeight.w600,
-                                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                                  color: AppColors.textSecondaryCol(isDark),
                                 ),
                               ),
                             ),
@@ -244,7 +264,7 @@ class BalanceSummaryCard extends StatelessWidget {
                         AmountDisplay(
                           amount: youOwe,
                           currency: currency,
-                          overrideColor: isDark ? AppColors.negativeRedDark : AppColors.negativeRed,
+                          overrideColor: AppColors.negative(isDark),
                         ),
                       ],
                     ),
@@ -253,28 +273,49 @@ class BalanceSummaryCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: AppSpacing.md),
-            // Settle up & Scan CTA row
+            // Settle up (neutral outlined) & Scan & Pay (primary blue) CTA row
             Row(
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      side: BorderSide(
-                        color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                      minimumSize: const Size(0, 44),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
                       ),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      backgroundColor: isDark
+                          ? AppColors.darkSurface
+                          : Colors.transparent,
+                      foregroundColor: isDark
+                          ? AppColors.darkTextPrimary
+                          : AppColors.forestGreen,
+                      side: BorderSide(
+                        color: isDark
+                            ? AppColors.darkBorder
+                            : AppColors.forestGreen,
+                        width: 1.0,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: AppRadius.roundedMd,
+                      ),
                     ),
                     icon: Icon(
                       Icons.handshake_outlined,
                       size: 18,
-                      color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                      color: isDark
+                          ? AppColors.darkTextSecondary
+                          : AppColors.forestGreen,
                     ),
                     label: Text(
                       'Settle Up',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                        fontWeight: FontWeight.w600,
+                        color: isDark
+                            ? AppColors.darkTextPrimary
+                            : AppColors.forestGreen,
                       ),
                     ),
                     onPressed: onSettleUp,
@@ -284,13 +325,39 @@ class BalanceSummaryCard extends StatelessWidget {
                 Expanded(
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      backgroundColor: isDark ? AppColors.mintAccent : AppColors.forestGreen,
-                      foregroundColor: isDark ? AppColors.darkBackground : Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      minimumSize: const Size(0, 44),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      backgroundColor: isDark
+                          ? AppColors.darkElevated
+                          : AppColors.forestGreen,
+                      foregroundColor: isDark
+                          ? AppColors.darkTextPrimary
+                          : Colors.white,
+                      elevation: 0,
+                      side: isDark
+                          ? const BorderSide(
+                              color: AppColors.darkBorder,
+                              width: 1.0,
+                            )
+                          : BorderSide.none,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: AppRadius.roundedMd,
+                      ),
                     ),
-                    icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
-                    label: const Text('Scan & Pay', style: TextStyle(fontWeight: FontWeight.w700)),
+                    icon: Icon(
+                      Icons.qr_code_scanner_rounded,
+                      size: 18,
+                      color: isDark ? AppColors.darkAccent : Colors.white,
+                    ),
+                    label: const Text(
+                      'Scan & Pay',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
                     onPressed: onScanReceipt,
                   ),
                 ),

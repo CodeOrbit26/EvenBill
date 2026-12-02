@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
@@ -22,21 +23,27 @@ class SecondaryButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final color = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+    final accentColor = AppColors.accent(isDark);
+    final labelColor = isSubtle
+        ? accentColor
+        : (isDark ? AppColors.darkTextPrimary : AppColors.forestGreen);
+    final borderColor = isDark ? AppColors.darkBorder : AppColors.forestGreen;
 
     final child = Row(
       mainAxisSize: isFullWidth ? MainAxisSize.max : MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         if (icon != null) ...[
-          Icon(icon, size: 18, color: color),
+          Icon(icon, size: 18, color: accentColor),
           const SizedBox(width: AppSpacing.xs),
         ],
-        Text(
-          label,
-          style: AppTypography.labelLarge(isDark).copyWith(
-            color: color,
-            fontWeight: FontWeight.w600,
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTypography.labelLarge(isDark)
+                .copyWith(color: labelColor, fontWeight: FontWeight.w600),
           ),
         ),
       ],
@@ -53,7 +60,10 @@ class SecondaryButton extends StatelessWidget {
           )
         : OutlinedButton(
             style: OutlinedButton.styleFrom(
-              side: BorderSide(color: color, width: 1.4),
+              backgroundColor: isDark
+                  ? AppColors.darkSurface
+                  : Colors.transparent,
+              side: BorderSide(color: borderColor, width: isDark ? 1.0 : 1.4),
               shape: RoundedRectangleBorder(borderRadius: AppRadius.roundedMd),
               padding: AppSpacing.buttonPadding,
             ),
@@ -61,6 +71,8 @@ class SecondaryButton extends StatelessWidget {
             child: child,
           );
 
-    return isFullWidth ? SizedBox(width: double.infinity, child: button) : button;
+    return isFullWidth
+        ? SizedBox(width: double.infinity, child: button)
+        : button;
   }
 }

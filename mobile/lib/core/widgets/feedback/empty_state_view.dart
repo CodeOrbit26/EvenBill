@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
@@ -34,14 +35,10 @@ class EmptyStateView extends StatelessWidget {
               width: 72,
               height: 72,
               decoration: BoxDecoration(
-                color: (isDark ? AppColors.mintAccent : AppColors.forestGreen).withOpacity(0.12),
+                color: AppColors.accentSubtle(isDark),
                 shape: BoxShape.circle,
               ),
-              child: Icon(
-                icon,
-                size: 34,
-                color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
-              ),
+              child: Icon(icon, size: 34, color: AppColors.accent(isDark)),
             ),
             const SizedBox(height: AppSpacing.lg),
             Text(

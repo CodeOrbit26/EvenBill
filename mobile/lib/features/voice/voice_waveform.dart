@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../core/theme/app_colors.dart';
 
 /// Lightweight voice amplitude visualizer tuned for smooth mobile rendering and reduced-motion accessibility.
@@ -23,17 +24,21 @@ class VoiceWaveform extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final reduceMotion =
         (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
-            WidgetsBinding
-                .instance.platformDispatcher.accessibilityFeatures.disableAnimations;
+        WidgetsBinding
+            .instance
+            .platformDispatcher
+            .accessibilityFeatures
+            .disableAnimations;
 
     final Color activeColor = isMuted
-        ? (isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted)
+        ? AppColors.textMutedCol(isDark)
         : isSpeaking
-            ? (isDark ? AppColors.mintAccent : AppColors.evergreen)
-            : (isDark ? AppColors.mintAccent : AppColors.forestGreen);
+        ? (isDark ? AppColors.darkAccent : AppColors.evergreen)
+        : AppColors.accent(isDark);
 
-    final Color idleColor =
-        isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final Color idleColor = isDark
+        ? AppColors.darkBorder
+        : AppColors.lightBorder;
 
     final minBarHeight = (height * 0.16).clamp(4.0, 10.0);
     final maxDeltaHeight = (height - minBarHeight - 6.0).clamp(12.0, 52.0);
@@ -46,8 +51,10 @@ class VoiceWaveform extends StatelessWidget {
         children: List.generate(bars.length, (index) {
           final normalized = bars[index].clamp(0.08, 1.0);
           final barHeight = isActive && !isMuted
-              ? (minBarHeight + (normalized * maxDeltaHeight))
-                  .clamp(minBarHeight, height - 4.0)
+              ? (minBarHeight + (normalized * maxDeltaHeight)).clamp(
+                  minBarHeight,
+                  height - 4.0,
+                )
               : minBarHeight;
 
           return AnimatedContainer(

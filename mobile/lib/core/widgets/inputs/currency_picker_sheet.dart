@@ -35,7 +35,7 @@ Future<void> showCurrencyPickerSheet({
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                    color: AppColors.accent(isDark),
                   ),
                 ),
               ],
@@ -58,10 +58,8 @@ Future<void> showCurrencyPickerSheet({
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: isSelected
-                          ? (isDark
-                              ? AppColors.mintAccent.withOpacity(0.2)
-                              : AppColors.forestGreen.withOpacity(0.1))
-                          : (isDark ? AppColors.darkCardSubtle : Colors.grey.shade100),
+                          ? AppColors.accentSubtle(isDark)
+                          : (isDark ? AppColors.darkElevated : Colors.grey.shade100),
                       shape: BoxShape.circle,
                     ),
                     child: Text(c.flag, style: const TextStyle(fontSize: 20)),
@@ -70,16 +68,14 @@ Future<void> showCurrencyPickerSheet({
                     '${c.code} - ${c.name}',
                     style: TextStyle(
                       fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                      color: isSelected
-                          ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                          : null,
+                      color: isSelected ? AppColors.accent(isDark) : null,
                     ),
                   ),
                   subtitle: Text('Symbol: ${c.symbol.trim()}'),
                   trailing: isSelected
                       ? Icon(
                           Icons.check_circle_rounded,
-                          color: isDark ? AppColors.mintAccent : AppColors.positiveGreen,
+                          color: AppColors.accent(isDark),
                         )
                       : null,
                   onTap: () {

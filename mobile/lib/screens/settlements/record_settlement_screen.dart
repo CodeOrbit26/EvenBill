@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../../core/constants/currency_constants.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
@@ -92,9 +94,13 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
     if (widget.preselectedFriend != null) {
       _recipientId = widget.preselectedFriend!.id;
       _recipientName = widget.preselectedFriend!.name;
-      _currency = CurrencyConstants.normalize(widget.preselectedFriend!.currency);
+      _currency = CurrencyConstants.normalize(
+        widget.preselectedFriend!.currency,
+      );
       final decimals = CurrencyConstants.decimalsFor(_currency);
-      _amountController.text = widget.preselectedFriend!.netBalance.abs().toStringAsFixed(decimals);
+      _amountController.text = widget.preselectedFriend!.netBalance
+          .abs()
+          .toStringAsFixed(decimals);
       _isYouPaying = widget.preselectedFriend!.netBalance < 0;
     } else if (widget.preselectedRecipientId != null) {
       _recipientId = widget.preselectedRecipientId;
@@ -104,7 +110,9 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
       );
       final decimals = CurrencyConstants.decimalsFor(_currency);
       if (widget.preselectedAmount != null && widget.preselectedAmount! > 0) {
-        _amountController.text = widget.preselectedAmount!.toStringAsFixed(decimals);
+        _amountController.text = widget.preselectedAmount!.toStringAsFixed(
+          decimals,
+        );
       } else {
         _amountController.text = decimals == 0 ? '500' : '500.00';
       }
@@ -149,9 +157,9 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
       return cached;
     }
     try {
-      return await Injection.authRepository
-          .getMe()
-          .timeout(const Duration(seconds: 12));
+      return await Injection.authRepository.getMe().timeout(
+        const Duration(seconds: 12),
+      );
     } catch (_) {
       return null;
     }
@@ -220,8 +228,7 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
       setState(() {
         _isLoadingPartners = false;
         _isRefreshingPartners = false;
-        _partnersError =
-            'Unable to load settlement members right now. Check your connection and try again.';
+        _partnersError = 'Unable to load settlement members right now. Check your connection and try again.';
       });
     }
   }
@@ -244,7 +251,9 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
 
   Future<void> _handleRecord() async {
     final amtText = _amountController.text.trim();
-    if (amtText.isEmpty || double.tryParse(amtText) == null || double.parse(amtText) <= 0) {
+    if (amtText.isEmpty ||
+        double.tryParse(amtText) == null ||
+        double.parse(amtText) <= 0) {
       AppSnackbar.showError(context, 'Please enter a valid settlement amount');
       return;
     }
@@ -260,7 +269,9 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
     final amount = double.parse(amtText);
     final bool reverseDirection = !_isYouPaying && _currentUserId != null;
     final String? payerId = reverseDirection ? _recipientId! : null;
-    final String recipientId = reverseDirection ? _currentUserId! : _recipientId!;
+    final String recipientId = reverseDirection
+        ? _currentUserId!
+        : _recipientId!;
 
     setState(() => _isSubmitting = true);
 
@@ -317,13 +328,18 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
                 decoration: BoxDecoration(
                   color: isDark ? AppColors.darkCard : Colors.white,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                  border: Border.all(
+                    color: isDark
+                        ? AppColors.darkBorder
+                        : AppColors.lightBorder,
+                  ),
                   boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
+                    if (!isDark)
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.04),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
                   ],
                 ),
                 padding: const EdgeInsets.all(12),
@@ -335,15 +351,22 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
                         borderRadius: BorderRadius.circular(12),
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 180),
-                          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 12,
+                            horizontal: 8,
+                          ),
                           decoration: BoxDecoration(
                             color: _isYouPaying
-                                ? (isDark ? AppColors.mintAccent.withOpacity(0.2) : AppColors.forestGreen.withOpacity(0.12))
+                                ? (isDark
+                                      ? AppColors.darkAccentSubtle
+                                      : AppColors.forestGreen.withValues(
+                                          alpha: 0.12,
+                                        ))
                                 : Colors.transparent,
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
                               color: _isYouPaying
-                                  ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
+                                  ? AppColors.accent(isDark)
                                   : Colors.transparent,
                               width: 1.5,
                             ),
@@ -355,8 +378,8 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
                                 Icons.arrow_outward_rounded,
                                 size: 16,
                                 color: _isYouPaying
-                                    ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                                    : (isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted),
+                                    ? AppColors.accent(isDark)
+                                    : AppColors.textMutedCol(isDark),
                               ),
                               const SizedBox(width: 6),
                               Flexible(
@@ -365,11 +388,13 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontWeight: _isYouPaying ? FontWeight.w800 : FontWeight.w600,
+                                    fontWeight: _isYouPaying
+                                        ? FontWeight.w800
+                                        : FontWeight.w600,
                                     fontSize: 12,
                                     color: _isYouPaying
-                                        ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                                        : (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
+                                        ? AppColors.accent(isDark)
+                                        : AppColors.textPrimaryCol(isDark),
                                   ),
                                 ),
                               ),
@@ -385,15 +410,22 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
                         borderRadius: BorderRadius.circular(12),
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 180),
-                          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 12,
+                            horizontal: 8,
+                          ),
                           decoration: BoxDecoration(
                             color: !_isYouPaying
-                                ? (isDark ? AppColors.mintAccent.withOpacity(0.2) : AppColors.forestGreen.withOpacity(0.12))
+                                ? (isDark
+                                      ? AppColors.darkAccentSubtle
+                                      : AppColors.forestGreen.withValues(
+                                          alpha: 0.12,
+                                        ))
                                 : Colors.transparent,
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
                               color: !_isYouPaying
-                                  ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
+                                  ? AppColors.accent(isDark)
                                   : Colors.transparent,
                               width: 1.5,
                             ),
@@ -405,8 +437,8 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
                                 Icons.arrow_downward_rounded,
                                 size: 16,
                                 color: !_isYouPaying
-                                    ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                                    : (isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted),
+                                    ? AppColors.accent(isDark)
+                                    : AppColors.textMutedCol(isDark),
                               ),
                               const SizedBox(width: 6),
                               Flexible(
@@ -415,11 +447,13 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontWeight: !_isYouPaying ? FontWeight.w800 : FontWeight.w600,
+                                    fontWeight: !_isYouPaying
+                                        ? FontWeight.w800
+                                        : FontWeight.w600,
                                     fontSize: 12,
                                     color: !_isYouPaying
-                                        ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                                        : (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
+                                        ? AppColors.accent(isDark)
+                                        : AppColors.textPrimaryCol(isDark),
                                   ),
                                 ),
                               ),
@@ -479,7 +513,8 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
                     ActionChip(
                       avatar: const Icon(Icons.refresh_rounded, size: 14),
                       label: const Text('Clear'),
-                      onPressed: () => setState(() => _amountController.text = '0.00'),
+                      onPressed: () =>
+                          setState(() => _amountController.text = '0.00'),
                     ),
                   ],
                 ),
@@ -489,7 +524,11 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
               // Settlement Partner Selector
               Row(
                 children: [
-                  Text('Settlement Partner', style: AppTypography.labelLarge(isDark).copyWith(fontSize: 13)),
+                  Text(
+                    'Settlement Partner',
+                    style: AppTypography.labelLarge(isDark)
+                        .copyWith(fontSize: 13),
+                  ),
                   if (_isRefreshingPartners && _partners.isNotEmpty) ...[
                     const SizedBox(width: 8),
                     const SizedBox(
@@ -504,14 +543,21 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 decoration: BoxDecoration(
-                  color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+                  color: isDark
+                      ? AppColors.darkSurface
+                      : AppColors.lightSurface,
                   borderRadius: AppRadius.roundedMd,
-                  border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                  border: Border.all(
+                    color: isDark
+                        ? AppColors.darkBorder
+                        : AppColors.lightBorder,
+                  ),
                 ),
                 child: DropdownButtonHideUnderline(
                   child: DropdownButton<String?>(
                     isExpanded: true,
-                    value: (_recipientId != null &&
+                    value:
+                        (_recipientId != null &&
                             (_partners.any((f) => f.id == _recipientId) ||
                                 widget.preselectedRecipientId != null ||
                                 widget.preselectedFriend != null))
@@ -521,25 +567,35 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
                       _isLoadingPartners
                           ? 'Loading members...'
                           : (_partnersError != null && _partners.isEmpty
-                              ? 'Could not load members'
-                              : (_partners.isEmpty ? 'No members available yet' : _recipientName)),
+                                ? 'Could not load members'
+                                : (_partners.isEmpty
+                                      ? 'No members available yet'
+                                      : _recipientName)),
                     ),
                     items: [
-                      if (_recipientId != null && !_partners.any((f) => f.id == _recipientId))
+                      if (_recipientId != null &&
+                          !_partners.any((f) => f.id == _recipientId))
                         DropdownMenuItem<String?>(
                           value: _recipientId,
                           child: Text(_recipientName),
                         ),
-                      ..._partners.map((f) => DropdownMenuItem<String?>(
-                            value: f.id,
-                            child: Text(f.name),
-                          )),
+                      ..._partners.map(
+                        (f) => DropdownMenuItem<String?>(
+                          value: f.id,
+                          child: Text(f.name),
+                        ),
+                      ),
                     ],
                     onChanged: (val) {
                       if (val != null) {
                         final found = _partners.firstWhere(
                           (f) => f.id == val,
-                          orElse: () => FriendModel(id: val, name: _recipientName, email: '', netBalance: 0),
+                          orElse: () => FriendModel(
+                            id: val,
+                            name: _recipientName,
+                            email: '',
+                            netBalance: 0,
+                          ),
                         );
                         setState(() {
                           _recipientId = val;
@@ -550,24 +606,33 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
                   ),
                 ),
               ),
-              if (_partnersError != null && _partners.isEmpty && _recipientId == null) ...[
+              if (_partnersError != null &&
+                  _partners.isEmpty &&
+                  _recipientId == null) ...[
                 const SizedBox(height: AppSpacing.xs),
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: AppColors.negativeRed.withOpacity(0.08),
+                    color: AppColors.negative(isDark).withValues(alpha: 0.08),
                     borderRadius: AppRadius.roundedMd,
-                    border: Border.all(color: AppColors.negativeRed.withOpacity(0.3)),
+                    border: Border.all(
+                      color: AppColors.negative(isDark).withValues(alpha: 0.3),
+                    ),
                   ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      const Icon(Icons.error_outline_rounded, size: 18, color: AppColors.negativeRed),
+                      Icon(
+                        Icons.error_outline_rounded,
+                        size: 18,
+                        color: AppColors.negative(isDark),
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           _partnersError!,
-                          style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 12),
+                          style: AppTypography.bodyMedium(isDark)
+                              .copyWith(fontSize: 12),
                         ),
                       ),
                       TextButton.icon(
@@ -582,12 +647,17 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
                 const SizedBox(height: AppSpacing.xxs),
                 Row(
                   children: [
-                    Icon(Icons.cloud_off_rounded, size: 14, color: AppColors.warningAmber),
+                    Icon(
+                      Icons.cloud_off_rounded,
+                      size: 14,
+                      color: AppColors.warningCol(isDark),
+                    ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
                         'Showing saved members. Refresh failed.',
-                        style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 11.5),
+                        style: AppTypography.bodyMedium(isDark)
+                            .copyWith(fontSize: 11.5),
                       ),
                     ),
                     TextButton(
@@ -600,24 +670,34 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
                     ),
                   ],
                 ),
-              ] else if (!_isLoadingPartners && _partners.isEmpty && _recipientId == null) ...[
+              ] else if (!_isLoadingPartners &&
+                  _partners.isEmpty &&
+                  _recipientId == null) ...[
                 const SizedBox(height: AppSpacing.xs),
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: AppColors.warningAmber.withOpacity(0.12),
+                    color: AppColors.warningCol(isDark).withValues(alpha: 0.12),
                     borderRadius: AppRadius.roundedMd,
-                    border: Border.all(color: AppColors.warningAmber.withOpacity(0.35)),
+                    border: Border.all(
+                      color: AppColors.warningCol(isDark)
+                          .withValues(alpha: 0.35),
+                    ),
                   ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(Icons.group_add_outlined, size: 18, color: AppColors.warningAmber),
+                      Icon(
+                        Icons.group_add_outlined,
+                        size: 18,
+                        color: AppColors.warningCol(isDark),
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           'Your groups currently have no other members. Open a group and tap "+ Add Member" to add someone before recording a settlement.',
-                          style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 12),
+                          style: AppTypography.bodyMedium(isDark)
+                              .copyWith(fontSize: 12),
                         ),
                       ),
                     ],
@@ -627,7 +707,10 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
               const SizedBox(height: AppSpacing.md),
 
               // Payment Method Chooser with Icons
-              Text('Payment Method', style: AppTypography.labelLarge(isDark).copyWith(fontSize: 13)),
+              Text(
+                'Payment Method',
+                style: AppTypography.labelLarge(isDark).copyWith(fontSize: 13),
+              ),
               const SizedBox(height: AppSpacing.xs),
               Wrap(
                 spacing: 8,
@@ -661,7 +744,9 @@ class _RecordSettlementScreenState extends State<RecordSettlementScreen> {
               const SizedBox(height: AppSpacing.xl),
 
               PrimaryButton(
-                label: _isSubmitting ? 'Recording Settlement...' : 'Record Settlement',
+                label: _isSubmitting
+                    ? 'Recording Settlement...'
+                    : 'Record Settlement',
                 icon: Icons.check_circle_outline_rounded,
                 onPressed: _isSubmitting ? () {} : _handleRecord,
               ),

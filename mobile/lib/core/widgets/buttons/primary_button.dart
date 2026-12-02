@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
@@ -26,8 +27,8 @@ class PrimaryButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final defaultBg = isDark ? AppColors.mintAccent : AppColors.forestGreen;
-    final defaultFg = isDark ? AppColors.darkBackground : Colors.white;
+    final defaultBg = AppColors.accent(isDark);
+    final defaultFg = AppColors.onAccent(isDark);
 
     final child = Row(
       mainAxisSize: isFullWidth ? MainAxisSize.max : MainAxisSize.min,
@@ -39,7 +40,9 @@ class PrimaryButton extends StatelessWidget {
             height: 18,
             child: CircularProgressIndicator(
               strokeWidth: 2.2,
-              valueColor: AlwaysStoppedAnimation<Color>(foregroundColor ?? defaultFg),
+              valueColor: AlwaysStoppedAnimation<Color>(
+                foregroundColor ?? defaultFg,
+              ),
             ),
           ),
           const SizedBox(width: AppSpacing.sm),
@@ -47,11 +50,15 @@ class PrimaryButton extends StatelessWidget {
           Icon(icon, size: 18, color: foregroundColor ?? defaultFg),
           const SizedBox(width: AppSpacing.xs),
         ],
-        Text(
-          label,
-          style: AppTypography.labelLarge(isDark).copyWith(
-            color: foregroundColor ?? defaultFg,
-            fontWeight: FontWeight.w700,
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTypography.labelLarge(isDark).copyWith(
+              color: foregroundColor ?? defaultFg,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
       ],
@@ -61,8 +68,12 @@ class PrimaryButton extends StatelessWidget {
       style: ElevatedButton.styleFrom(
         backgroundColor: backgroundColor ?? defaultBg,
         foregroundColor: foregroundColor ?? defaultFg,
-        disabledBackgroundColor: (backgroundColor ?? defaultBg).withOpacity(0.4),
-        disabledForegroundColor: (foregroundColor ?? defaultFg).withOpacity(0.5),
+        disabledBackgroundColor: (backgroundColor ?? defaultBg).withOpacity(
+          0.4,
+        ),
+        disabledForegroundColor: (foregroundColor ?? defaultFg).withOpacity(
+          0.5,
+        ),
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: AppRadius.roundedMd),
         padding: AppSpacing.buttonPadding,
@@ -71,6 +82,8 @@ class PrimaryButton extends StatelessWidget {
       child: child,
     );
 
-    return isFullWidth ? SizedBox(width: double.infinity, child: button) : button;
+    return isFullWidth
+        ? SizedBox(width: double.infinity, child: button)
+        : button;
   }
 }

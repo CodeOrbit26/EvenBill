@@ -118,7 +118,7 @@ class _DataExportSheetState extends State<_DataExportSheet> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final cardBg = isDark ? AppColors.darkCard : AppColors.lightSurface;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+    final accent = AppColors.accent(isDark);
 
     final groupsCount = (_exportData?['groups'] as List?)?.length ?? 0;
     final expensesCount = (_exportData?['expenses'] as List?)?.length ?? 0;
@@ -195,16 +195,16 @@ class _DataExportSheetState extends State<_DataExportSheet> {
               width: double.infinity,
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: AppColors.negativeRed.withValues(alpha: 0.08),
+                color: AppColors.negative(isDark).withValues(alpha: 0.08),
                 borderRadius: AppRadius.roundedMd,
-                border: Border.all(color: AppColors.negativeRed.withValues(alpha: 0.3)),
+                border: Border.all(color: AppColors.negative(isDark).withValues(alpha: 0.3)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.error_outline_rounded, color: AppColors.negativeRed),
+                      Icon(Icons.error_outline_rounded, color: AppColors.negative(isDark)),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(

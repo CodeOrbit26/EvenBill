@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 import '../../core/di/injection.dart';
 import '../../core/models/group_model.dart';
 import '../../core/models/expense_model.dart';
@@ -27,7 +28,8 @@ class ScanAndPayScreen extends StatefulWidget {
   State<ScanAndPayScreen> createState() => _ScanAndPayScreenState();
 }
 
-class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerProviderStateMixin {
+class _ScanAndPayScreenState extends State<ScanAndPayScreen>
+    with SingleTickerProviderStateMixin {
   int _activeTab = 0; // 0 = UPI QR Pay & Split, 1 = Paper Bill OCR
 
   // Controllers
@@ -59,7 +61,9 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
       vsync: this,
       duration: const Duration(milliseconds: 1800),
     );
-    final isTest = WidgetsBinding.instance.runtimeType.toString().contains('Test');
+    final isTest = WidgetsBinding.instance.runtimeType.toString().contains(
+      'Test',
+    );
     if (!isTest) {
       _scanAnimController.repeat(reverse: true);
     } else {
@@ -113,7 +117,8 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
           for (final m in details.members) {
             _selectedMemberIds.add(m.userId);
           }
-          if (_currentUser != null && !_selectedMemberIds.contains(_currentUser!.id)) {
+          if (_currentUser != null &&
+              !_selectedMemberIds.contains(_currentUser!.id)) {
             _selectedMemberIds.add(_currentUser!.id);
           }
         });
@@ -139,12 +144,11 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
         _amountController.text = '';
       }
     });
-    final isTest = WidgetsBinding.instance.runtimeType.toString().contains('Test');
+    final isTest = WidgetsBinding.instance.runtimeType.toString().contains(
+      'Test',
+    );
     if (!isTest) {
-      AppSnackbar.showSuccess(
-        context,
-        'QR Scanned: $name ($vpa)',
-      );
+      AppSnackbar.showSuccess(context, 'QR Scanned: $name ($vpa)');
     }
   }
 
@@ -167,7 +171,10 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
       return;
     }
     if (payeeVpa.isEmpty || !payeeVpa.contains('@')) {
-      AppSnackbar.showError(context, 'Please enter a valid Payee UPI ID (e.g. name@upi)');
+      AppSnackbar.showError(
+        context,
+        'Please enter a valid Payee UPI ID (e.g. name@upi)',
+      );
       return;
     }
 
@@ -183,7 +190,9 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
 
     // Try to launch external UPI app (GPay, PhonePe, Paytm)
     bool launchedExternalApp = false;
-    final isTest = WidgetsBinding.instance.runtimeType.toString().contains('Test');
+    final isTest = WidgetsBinding.instance.runtimeType.toString().contains(
+      'Test',
+    );
     if (!isTest) {
       try {
         if (await canLaunchUrl(upiUri)) {
@@ -232,7 +241,8 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                 left: AppSpacing.lg,
                 right: AppSpacing.lg,
                 top: AppSpacing.lg,
-                bottom: MediaQuery.of(context).viewInsets.bottom + AppSpacing.xl,
+                bottom:
+                    MediaQuery.of(context).viewInsets.bottom + AppSpacing.xl,
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -254,10 +264,14 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                       Container(
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
-                          color: AppColors.forestGreen.withValues(alpha: 0.12),
+                          color: AppColors.accentSubtle(isDark),
                           shape: BoxShape.circle,
                         ),
-                        child: const Icon(Icons.account_balance_rounded, color: AppColors.forestGreen, size: 24),
+                        child: Icon(
+                          Icons.account_balance_rounded,
+                          color: AppColors.accent(isDark),
+                          size: 24,
+                        ),
                       ),
                       const SizedBox(width: AppSpacing.md),
                       Expanded(
@@ -266,18 +280,31 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                           children: [
                             const Text(
                               'Bank UPI Payment',
-                              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                             Text(
                               'Direct Bank Debit via UPI',
-                              style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textSecondaryCol(isDark),
+                              ),
                             ),
                           ],
                         ),
                       ),
                       Chip(
-                        backgroundColor: AppColors.mintAccent.withValues(alpha: 0.2),
-                        label: const Text('UPI 2.0', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppColors.forestGreen)),
+                        backgroundColor: AppColors.accentSubtle(isDark),
+                        label: Text(
+                          'UPI 2.0',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.accent(isDark),
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -287,32 +314,53 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: isDark ? AppColors.darkSurface : AppColors.warmBackground,
+                      color: isDark
+                          ? AppColors.darkSurface
+                          : AppColors.warmBackground,
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: AppColors.mintAccent.withValues(alpha: 0.3)),
+                      border: Border.all(color: AppColors.borderCol(isDark)),
                     ),
                     child: Column(
                       children: [
-                        Text('Total Amount to Deduct', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                        Text(
+                          'Total Amount to Deduct',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondaryCol(isDark),
+                          ),
+                        ),
                         const SizedBox(height: 4),
                         Text(
                           '₹${amount.toStringAsFixed(2)}',
-                          style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: AppColors.forestGreen),
+                          style: TextStyle(
+                            fontSize: 32,
+                            fontWeight: FontWeight.w900,
+                            color: AppColors.accent(isDark),
+                          ),
                         ),
                         const SizedBox(height: 8),
-                        Divider(height: 1, color: Colors.grey.shade300),
+                        Divider(height: 1, color: AppColors.dividerCol(isDark)),
                         const SizedBox(height: 8),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text('Paying To:', style: TextStyle(fontSize: 13, color: Colors.grey)),
+                            Text(
+                              'Paying To:',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: AppColors.textMutedCol(isDark),
+                              ),
+                            ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
                                 '$payeeName ($payeeVpa)',
                                 textAlign: TextAlign.end,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ],
@@ -321,12 +369,28 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text('Debit Account:', style: TextStyle(fontSize: 13, color: Colors.grey)),
-                            const Row(
+                            Text(
+                              'Debit Account:',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: AppColors.textMutedCol(isDark),
+                              ),
+                            ),
+                            Row(
                               children: [
-                                Icon(Icons.account_balance, size: 14, color: AppColors.forestGreen),
-                                SizedBox(width: 4),
-                                Text('HDFC Bank •• 4821', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                                Icon(
+                                  Icons.account_balance,
+                                  size: 14,
+                                  color: AppColors.accent(isDark),
+                                ),
+                                const SizedBox(width: 4),
+                                const Text(
+                                  'HDFC Bank •• 4821',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
                               ],
                             ),
                           ],
@@ -336,7 +400,10 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                   ),
                   const SizedBox(height: AppSpacing.md),
 
-                  const Text('Select UPI App:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  const Text(
+                    'Select UPI App:',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
                   const SizedBox(height: AppSpacing.xs),
                   Wrap(
                     spacing: 8,
@@ -344,22 +411,27 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                       ChoiceChip(
                         label: const Text('Google Pay'),
                         selected: selectedApp == 'Google Pay',
-                        onSelected: (_) => setSheetState(() => selectedApp = 'Google Pay'),
+                        onSelected: (_) =>
+                            setSheetState(() => selectedApp = 'Google Pay'),
                       ),
                       ChoiceChip(
                         label: const Text('Paytm UPI'),
                         selected: selectedApp == 'Paytm UPI',
-                        onSelected: (_) => setSheetState(() => selectedApp = 'Paytm UPI'),
+                        onSelected: (_) =>
+                            setSheetState(() => selectedApp = 'Paytm UPI'),
                       ),
                       ChoiceChip(
                         label: const Text('PhonePe'),
                         selected: selectedApp == 'PhonePe',
-                        onSelected: (_) => setSheetState(() => selectedApp = 'PhonePe'),
+                        onSelected: (_) =>
+                            setSheetState(() => selectedApp = 'PhonePe'),
                       ),
                       ChoiceChip(
                         label: const Text('BHIM / Bank UPI'),
                         selected: selectedApp == 'BHIM / Bank UPI',
-                        onSelected: (_) => setSheetState(() => selectedApp = 'BHIM / Bank UPI'),
+                        onSelected: (_) => setSheetState(
+                          () => selectedApp = 'BHIM / Bank UPI',
+                        ),
                       ),
                     ],
                   ),
@@ -370,17 +442,24 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: AppColors.forestGreen.withValues(alpha: 0.08),
+                        color: AppColors.accentSubtle(isDark),
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.group_outlined, size: 20, color: AppColors.forestGreen),
+                          Icon(
+                            Icons.group_outlined,
+                            size: 20,
+                            color: AppColors.accent(isDark),
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               'Splitting in "${_selectedGroup!.name}" with ${_selectedMemberIds.length} members (₹${(_selectedMemberIds.isEmpty ? amount : (amount / _selectedMemberIds.length)).toStringAsFixed(2)} each)',
-                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                              ),
                             ),
                           ),
                         ],
@@ -439,7 +518,8 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
         participantIds.add(user.id);
       }
 
-      final txnRef = 'UPI${DateTime.now().millisecondsSinceEpoch.toString().substring(5)}';
+      final txnRef =
+          'UPI${DateTime.now().millisecondsSinceEpoch.toString().substring(5)}';
 
       final expense = await Injection.expenseRepository.createExpense(
         groupId: _selectedGroup?.id,
@@ -456,7 +536,8 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
           ),
         ],
         participantIds: _splitEqually ? participantIds : [user.id],
-        notes: 'Paid ₹${amount.toStringAsFixed(2)} from Bank Account via $upiApp to $payeeVpa (Ref: $txnRef)',
+        notes:
+            'Paid ₹${amount.toStringAsFixed(2)} from Bank Account via $upiApp to $payeeVpa (Ref: $txnRef)',
       );
 
       if (mounted) setState(() => _isProcessingPayment = false);
@@ -466,95 +547,132 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
       await showDialog(
         context: context,
         barrierDismissible: false,
-        builder: (dialogCtx) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          contentPadding: const EdgeInsets.all(24),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 64,
-                height: 64,
-                decoration: const BoxDecoration(
-                  color: AppColors.forestGreen,
-                  shape: BoxShape.circle,
+        builder: (dialogCtx) {
+          final isDark = Theme.of(dialogCtx).brightness == Brightness.dark;
+          final successColor = AppColors.positive(isDark);
+          return AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            contentPadding: const EdgeInsets.all(24),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    color: successColor,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.check_rounded,
+                    color: Colors.white,
+                    size: 40,
+                  ),
                 ),
-                child: const Icon(Icons.check_rounded, color: Colors.white, size: 40),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              const Text(
-                'Payment Successful!',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '₹${amount.toStringAsFixed(2)} deducted from bank account via $upiApp',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.mintAccent.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(12),
+                const SizedBox(height: AppSpacing.md),
+                const Text(
+                  'Payment Successful!',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                 ),
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text('Transaction ID:', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                        Text(txnRef, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text('Paid To:', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            payeeName,
-                            textAlign: TextAlign.end,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (_selectedGroup != null) ...[
-                      const SizedBox(height: 4),
+                const SizedBox(height: 6),
+                Text(
+                  '₹${amount.toStringAsFixed(2)} deducted from bank account via $upiApp',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textSecondaryCol(isDark),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: successColor.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    children: [
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text('Split In Group:', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _selectedGroup!.name,
-                              textAlign: TextAlign.end,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                          const Text(
+                            'Transaction ID:',
+                            style: TextStyle(fontSize: 12, color: Colors.grey),
+                          ),
+                          Text(
+                            txnRef,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
                             ),
                           ),
                         ],
                       ),
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Paid To:',
+                            style: TextStyle(fontSize: 12, color: Colors.grey),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              payeeName,
+                              textAlign: TextAlign.end,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_selectedGroup != null) ...[
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Split In Group:',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.grey,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _selectedGroup!.name,
+                                textAlign: TextAlign.end,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: AppSpacing.lg),
-              PrimaryButton(
-                label: 'Done & Return to Overview',
-                onPressed: () {
-                  Navigator.of(dialogCtx).pop();
-                },
-              ),
-            ],
-          ),
-        ),
+                const SizedBox(height: AppSpacing.lg),
+                PrimaryButton(
+                  label: 'Done & Return to Overview',
+                  onPressed: () {
+                    Navigator.of(dialogCtx).pop();
+                  },
+                ),
+              ],
+            ),
+          );
+        },
       );
 
       if (mounted) {
@@ -563,10 +681,7 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
       }
     } catch (e) {
       if (mounted) {
-        AppSnackbar.showError(
-          context,
-          'Error recording payment: $e',
-        );
+        AppSnackbar.showError(context, 'Error recording payment: $e');
       }
     } finally {
       if (mounted) setState(() => _isProcessingPayment = false);
@@ -579,7 +694,10 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Scan & Pay (UPI)', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text(
+          'Scan & Pay (UPI)',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: widget.onBack,
@@ -598,7 +716,9 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                       decoration: BoxDecoration(
                         border: Border(
                           bottom: BorderSide(
-                            color: _activeTab == 0 ? AppColors.forestGreen : Colors.transparent,
+                            color: _activeTab == 0
+                                ? AppColors.accent(isDark)
+                                : Colors.transparent,
                             width: 3,
                           ),
                         ),
@@ -609,14 +729,20 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                           Icon(
                             Icons.qr_code_scanner_rounded,
                             size: 18,
-                            color: _activeTab == 0 ? AppColors.forestGreen : Colors.grey,
+                            color: _activeTab == 0
+                                ? AppColors.accent(isDark)
+                                : AppColors.textMutedCol(isDark),
                           ),
                           const SizedBox(width: 8),
                           Text(
                             'UPI QR & Bank Pay',
                             style: TextStyle(
-                              fontWeight: _activeTab == 0 ? FontWeight.bold : FontWeight.normal,
-                              color: _activeTab == 0 ? AppColors.forestGreen : Colors.grey,
+                              fontWeight: _activeTab == 0
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
+                              color: _activeTab == 0
+                                  ? AppColors.accent(isDark)
+                                  : AppColors.textMutedCol(isDark),
                             ),
                           ),
                         ],
@@ -632,7 +758,9 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                       decoration: BoxDecoration(
                         border: Border(
                           bottom: BorderSide(
-                            color: _activeTab == 1 ? AppColors.forestGreen : Colors.transparent,
+                            color: _activeTab == 1
+                                ? AppColors.accent(isDark)
+                                : Colors.transparent,
                             width: 3,
                           ),
                         ),
@@ -643,14 +771,20 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                           Icon(
                             Icons.receipt_long_rounded,
                             size: 18,
-                            color: _activeTab == 1 ? AppColors.forestGreen : Colors.grey,
+                            color: _activeTab == 1
+                                ? AppColors.accent(isDark)
+                                : AppColors.textMutedCol(isDark),
                           ),
                           const SizedBox(width: 8),
                           Text(
                             'Paper Bill OCR',
                             style: TextStyle(
-                              fontWeight: _activeTab == 1 ? FontWeight.bold : FontWeight.normal,
-                              color: _activeTab == 1 ? AppColors.forestGreen : Colors.grey,
+                              fontWeight: _activeTab == 1
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
+                              color: _activeTab == 1
+                                  ? AppColors.accent(isDark)
+                                  : AppColors.textMutedCol(isDark),
                             ),
                           ),
                         ],
@@ -666,8 +800,8 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : _activeTab == 1
-              ? _buildPaperBillOcrTab()
-              : _buildUpiPayTab(isDark),
+          ? _buildPaperBillOcrTab()
+          : _buildUpiPayTab(isDark),
     );
   }
 
@@ -677,7 +811,10 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
       participants.add({'id': m.userId, 'name': m.fullName});
     }
     if (participants.isEmpty && _currentUser != null) {
-      participants.add({'id': _currentUser!.id, 'name': _currentUser!.fullName});
+      participants.add({
+        'id': _currentUser!.id,
+        'name': _currentUser!.fullName,
+      });
     }
 
     return ReceiptReviewModal(
@@ -685,7 +822,8 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
       onConfirmed: (data) async {
         setState(() => _isLoading = true);
         try {
-          final user = (_currentUser != null && !isPlaceholderUserId(_currentUser!.id))
+          final user =
+              (_currentUser != null && !isPlaceholderUserId(_currentUser!.id))
               ? _currentUser
               : await resolveAuthenticatedUser();
           if (user == null || isPlaceholderUserId(user.id)) {
@@ -693,7 +831,9 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
               setState(() => _isLoading = false);
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
-                  content: Text('Session identity could not be verified. Please sign in again.'),
+                  content: Text(
+                    'Session identity could not be verified. Please sign in again.',
+                  ),
                 ),
               );
             }
@@ -748,17 +888,29 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
 
           // 2. Payee Information
           Card(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
             child: Padding(
               padding: const EdgeInsets.all(AppSpacing.md),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(
+                  Row(
                     children: [
-                      Icon(Icons.person_pin_rounded, color: AppColors.forestGreen, size: 20),
-                      SizedBox(width: 8),
-                      Text('Payee Details', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                      Icon(
+                        Icons.person_pin_rounded,
+                        color: AppColors.accent(isDark),
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'Payee Details',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: AppSpacing.sm),
@@ -767,9 +919,17 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                     decoration: InputDecoration(
                       labelText: 'Payee UPI ID (VPA)',
                       hintText: 'merchant@upi or mobile@bank',
-                      prefixIcon: const Icon(Icons.alternate_email_rounded, size: 18),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      prefixIcon: const Icon(
+                        Icons.alternate_email_rounded,
+                        size: 18,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 12,
+                      ),
                     ),
                   ),
                   const SizedBox(height: AppSpacing.xs),
@@ -791,9 +951,17 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                     decoration: InputDecoration(
                       labelText: 'Payee / Merchant Name',
                       hintText: 'e.g. Cafe Bistro, Ramesh Groceries',
-                      prefixIcon: const Icon(Icons.storefront_rounded, size: 18),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      prefixIcon: const Icon(
+                        Icons.storefront_rounded,
+                        size: 18,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 12,
+                      ),
                     ),
                   ),
                 ],
@@ -804,33 +972,66 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
 
           // 3. Amount Entry (Manual amount entry with ₹ prefix and quick add chips)
           Card(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
             child: Padding(
               padding: const EdgeInsets.all(AppSpacing.md),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(
+                  Row(
                     children: [
-                      Icon(Icons.currency_rupee_rounded, color: AppColors.forestGreen, size: 20),
-                      SizedBox(width: 8),
-                      Text('Amount to Pay & Split', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                      Icon(
+                        Icons.currency_rupee_rounded,
+                        color: AppColors.accent(isDark),
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'Amount to Pay & Split',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   TextField(
                     controller: _amountController,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: AppColors.forestGreen),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    style: TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.accent(isDark),
+                    ),
                     decoration: InputDecoration(
-                      prefixIcon: const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 12),
-                        child: Text('₹', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: AppColors.forestGreen)),
+                      prefixIcon: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          '₹',
+                          style: TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.accent(isDark),
+                          ),
+                        ),
                       ),
-                      prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+                      prefixIconConstraints: const BoxConstraints(
+                        minWidth: 0,
+                        minHeight: 0,
+                      ),
                       hintText: '0.00',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
                     ),
                   ),
                   const SizedBox(height: AppSpacing.sm),
@@ -845,7 +1046,8 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                         ActionChip(
                           avatar: const Icon(Icons.clear_rounded, size: 14),
                           label: const Text('Clear'),
-                          onPressed: () => setState(() => _amountController.clear()),
+                          onPressed: () =>
+                              setState(() => _amountController.clear()),
                         ),
                       ],
                     ),
@@ -857,13 +1059,21 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                       labelText: 'Expense Note (Optional)',
                       hintText: 'e.g. Lunch with team',
                       prefixIcon: const Icon(Icons.notes_rounded, size: 18),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 12,
+                      ),
                     ),
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   // Category chips
-                  const Text('Category:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  const Text(
+                    'Category:',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  ),
                   const SizedBox(height: 6),
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
@@ -886,29 +1096,48 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
 
           // 4. Group & Split Selection
           Card(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
             child: Padding(
               padding: const EdgeInsets.all(AppSpacing.md),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(
+                  Row(
                     children: [
-                      Icon(Icons.groups_rounded, color: AppColors.forestGreen, size: 20),
-                      SizedBox(width: 8),
-                      Text('Split With Group', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                      Icon(
+                        Icons.groups_rounded,
+                        color: AppColors.accent(isDark),
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'Split With Group',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   if (_groups.isEmpty)
-                    const Text('No groups available. Create a group to split expenses with friends.')
+                    const Text(
+                      'No groups available. Create a group to split expenses with friends.',
+                    )
                   else
                     DropdownButtonFormField<GroupModel>(
                       value: _selectedGroup,
                       isExpanded: true,
                       decoration: InputDecoration(
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
                       ),
                       items: _groups.map((g) {
                         return DropdownMenuItem<GroupModel>(
@@ -929,7 +1158,10 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                   if (_groupMembers.isNotEmpty) ...[
                     Text(
                       'Members sharing this expense (${_selectedMemberIds.length} of ${_groupMembers.length}):',
-                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                     const SizedBox(height: 6),
                     ..._groupMembers.map((m) {
@@ -938,12 +1170,20 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                         title: Text(
-                          m.fullName + (m.userId == _currentUser?.id ? ' (You - Payer)' : ''),
+                          m.fullName +
+                              (m.userId == _currentUser?.id
+                                  ? ' (You - Payer)'
+                                  : ''),
                           style: TextStyle(
-                            fontWeight: m.userId == _currentUser?.id ? FontWeight.bold : FontWeight.normal,
+                            fontWeight: m.userId == _currentUser?.id
+                                ? FontWeight.bold
+                                : FontWeight.normal,
                           ),
                         ),
-                        subtitle: Text(m.email, style: const TextStyle(fontSize: 11)),
+                        subtitle: Text(
+                          m.email,
+                          style: const TextStyle(fontSize: 11),
+                        ),
                         value: isSelected,
                         onChanged: (val) {
                           setState(() {
@@ -962,23 +1202,35 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                     // Live split calculation banner
                     Builder(
                       builder: (ctx) {
-                        final amt = double.tryParse(_amountController.text.trim()) ?? 0.0;
-                        final count = _selectedMemberIds.isNotEmpty ? _selectedMemberIds.length : 1;
+                        final amt =
+                            double.tryParse(_amountController.text.trim()) ??
+                            0.0;
+                        final count = _selectedMemberIds.isNotEmpty
+                            ? _selectedMemberIds.length
+                            : 1;
                         final perHead = amt / count;
                         return Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: AppColors.forestGreen.withValues(alpha: 0.1),
+                            color: AppColors.accentSubtle(isDark),
                             borderRadius: BorderRadius.circular(12),
                           ),
                           child: Row(
                             children: [
-                              const Icon(Icons.calculate_rounded, color: AppColors.forestGreen, size: 20),
+                              Icon(
+                                Icons.calculate_rounded,
+                                color: AppColors.accent(isDark),
+                                size: 20,
+                              ),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
                                   'Equal Split: ₹${perHead.toStringAsFixed(2)} / person ($count participants)',
-                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.forestGreen),
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.accent(isDark),
+                                  ),
                                 ),
                               ),
                             ],
@@ -1006,12 +1258,17 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
   }
 
   Widget _buildScannerViewfinder(bool isDark) {
+    final frameAccent = AppColors.accent(isDark);
+    final cornerAccent = isDark ? AppColors.darkAccent : AppColors.mintAccent;
     return Container(
       height: 200,
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkCard : Colors.black87,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.forestGreen, width: 2),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : frameAccent,
+          width: 2,
+        ),
       ),
       child: Stack(
         alignment: Alignment.center,
@@ -1023,10 +1280,10 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
             child: Container(
               width: 32,
               height: 32,
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 border: Border(
-                  top: BorderSide(color: AppColors.mintAccent, width: 3),
-                  left: BorderSide(color: AppColors.mintAccent, width: 3),
+                  top: BorderSide(color: cornerAccent, width: 3),
+                  left: BorderSide(color: cornerAccent, width: 3),
                 ),
               ),
             ),
@@ -1037,10 +1294,10 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
             child: Container(
               width: 32,
               height: 32,
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 border: Border(
-                  top: BorderSide(color: AppColors.mintAccent, width: 3),
-                  right: BorderSide(color: AppColors.mintAccent, width: 3),
+                  top: BorderSide(color: cornerAccent, width: 3),
+                  right: BorderSide(color: cornerAccent, width: 3),
                 ),
               ),
             ),
@@ -1051,10 +1308,10 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
             child: Container(
               width: 32,
               height: 32,
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 border: Border(
-                  bottom: BorderSide(color: AppColors.mintAccent, width: 3),
-                  left: BorderSide(color: AppColors.mintAccent, width: 3),
+                  bottom: BorderSide(color: cornerAccent, width: 3),
+                  left: BorderSide(color: cornerAccent, width: 3),
                 ),
               ),
             ),
@@ -1065,10 +1322,10 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
             child: Container(
               width: 32,
               height: 32,
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 border: Border(
-                  bottom: BorderSide(color: AppColors.mintAccent, width: 3),
-                  right: BorderSide(color: AppColors.mintAccent, width: 3),
+                  bottom: BorderSide(color: cornerAccent, width: 3),
+                  right: BorderSide(color: cornerAccent, width: 3),
                 ),
               ),
             ),
@@ -1085,10 +1342,10 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
                 child: Container(
                   height: 2,
                   decoration: BoxDecoration(
-                    color: AppColors.mintAccent,
+                    color: cornerAccent,
                     boxShadow: [
                       BoxShadow(
-                        color: AppColors.mintAccent.withValues(alpha: 0.8),
+                        color: cornerAccent.withValues(alpha: 0.7),
                         blurRadius: 8,
                         spreadRadius: 2,
                       ),
@@ -1103,16 +1360,27 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
           Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.qr_code_scanner_rounded, size: 48, color: Colors.white70),
+              const Icon(
+                Icons.qr_code_scanner_rounded,
+                size: 48,
+                color: Colors.white70,
+              ),
               const SizedBox(height: 8),
               const Text(
                 'Align merchant QR code in frame',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13),
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13,
+                ),
               ),
               const SizedBox(height: 4),
               Text(
                 'Supports BharatQR, Paytm, PhonePe, Google Pay',
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 11),
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.6),
+                  fontSize: 11,
+                ),
               ),
             ],
           ),
@@ -1127,7 +1395,11 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
       children: [
         const Text(
           'Simulate Scanning Merchant QR:',
-          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey),
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+            color: Colors.grey,
+          ),
         ),
         const SizedBox(height: 6),
         SingleChildScrollView(
@@ -1211,7 +1483,9 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen> with SingleTickerPr
         label: Text(suffix, style: const TextStyle(fontSize: 11)),
         onPressed: () {
           final current = _payeeVpaController.text.trim();
-          final username = current.contains('@') ? current.split('@').first : current;
+          final username = current.contains('@')
+              ? current.split('@').first
+              : current;
           _payeeVpaController.text = '$username$suffix';
         },
       ),

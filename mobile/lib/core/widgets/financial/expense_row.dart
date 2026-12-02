@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
@@ -44,13 +45,15 @@ class ExpenseRow extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isLent = netShare > 0.001;
     final isBorrowed = netShare < -0.001;
-    final involved = isUserInvolved ??
+    final involved =
+        isUserInvolved ??
         (isLent ||
             isBorrowed ||
             (userPaidAmount ?? 0).abs() >= 0.001 ||
             (userOwedAmount ?? 0).abs() >= 0.001);
     final isNotInvolved = !isLent && !isBorrowed && !involved;
-    final isSoloPersonal = !isLent &&
+    final isSoloPersonal =
+        !isLent &&
         !isBorrowed &&
         involved &&
         totalAmount != null &&
@@ -61,30 +64,29 @@ class ExpenseRow extends StatelessWidget {
     final double? neutralAmount = isSoloPersonal
         ? totalAmount
         : ((userPaidAmount ?? 0) > 0.001
-            ? userPaidAmount
-            : ((userOwedAmount ?? 0) > 0.001
-                ? userOwedAmount
-                : totalAmount));
+              ? userPaidAmount
+              : ((userOwedAmount ?? 0) > 0.001 ? userOwedAmount : totalAmount));
     final hasZeroNetInvolvedAmount = !isLent && !isBorrowed && involved;
-    final neutralColor = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+    final neutralColor = isDark
+        ? AppColors.darkTextSecondary
+        : AppColors.accent(isDark);
 
     final shareColor = isLent
-        ? (isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen)
+        ? AppColors.positive(isDark)
         : (isBorrowed
-            ? (isDark ? AppColors.negativeRedDark : AppColors.negativeRed)
-            : (involved
-                ? neutralColor
-                : (isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted)));
+              ? AppColors.negative(isDark)
+              : (involved ? neutralColor : AppColors.textMutedCol(isDark)));
 
     final shareLabel = isLent
         ? 'you lent'
         : (isBorrowed
-            ? 'you borrowed'
-            : (isSoloPersonal
-                ? 'personal'
-                : (involved ? 'even share' : 'no balance')));
+              ? 'you borrowed'
+              : (isSoloPersonal
+                    ? 'personal'
+                    : (involved ? 'even share' : 'no balance')));
 
-    final showTotalSubcaption = totalAmount != null &&
+    final showTotalSubcaption =
+        totalAmount != null &&
         totalAmount! > 0.001 &&
         (isNotInvolved ||
             ((isLent || isBorrowed) &&
@@ -100,7 +102,9 @@ class ExpenseRow extends StatelessWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(
-          color: isDark ? AppColors.darkBorder : AppColors.lightBorder.withOpacity(0.5),
+          color: isDark
+              ? AppColors.darkBorder
+              : AppColors.lightBorder.withOpacity(0.5),
           width: 1,
         ),
       ),
@@ -128,7 +132,8 @@ class ExpenseRow extends StatelessWidget {
                       '$groupName • $dateFormatted',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 12),
+                      style: AppTypography.bodyMedium(isDark)
+                          .copyWith(fontSize: 12),
                     ),
                     const SizedBox(height: 1),
                     Wrap(
@@ -138,10 +143,14 @@ class ExpenseRow extends StatelessWidget {
                       children: [
                         if (paidByCurrentUser)
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
                             decoration: BoxDecoration(
-                              color: (isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                                  .withValues(alpha: isDark ? 0.18 : 0.11),
+                              color: isDark
+                                  ? AppColors.darkElevated
+                                  : AppColors.accentSubtle(false),
                               borderRadius: BorderRadius.circular(5),
                             ),
                             child: Text(
@@ -149,7 +158,9 @@ class ExpenseRow extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w700,
-                                color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                                color: isDark
+                                    ? AppColors.darkTextSecondary
+                                    : AppColors.accent(false),
                               ),
                             ),
                           ),
@@ -159,8 +170,12 @@ class ExpenseRow extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: AppTypography.labelSmall(isDark).copyWith(
                             color: paidByCurrentUser
-                                ? (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary)
-                                : (isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted),
+                                ? (isDark
+                                      ? AppColors.darkTextSecondary
+                                      : AppColors.lightTextSecondary)
+                                : (isDark
+                                      ? AppColors.darkTextMuted
+                                      : AppColors.lightTextMuted),
                           ),
                         ),
                       ],
@@ -179,10 +194,16 @@ class ExpenseRow extends StatelessWidget {
                       if (isSettled) ...[
                         Container(
                           margin: const EdgeInsets.only(right: 4),
-                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 2,
+                          ),
                           decoration: BoxDecoration(
-                            color: (isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen)
-                                .withValues(alpha: 0.14),
+                            color: isDark
+                                ? AppColors.darkElevated
+                                : AppColors.positiveGreen.withValues(
+                                    alpha: 0.14,
+                                  ),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
@@ -190,15 +211,22 @@ class ExpenseRow extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w700,
-                              color: isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen,
+                              color: isDark
+                                  ? AppColors.darkTextSecondary
+                                  : AppColors.positiveGreen,
                             ),
                           ),
                         ),
                       ],
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
-                          color: shareColor.withValues(alpha: isDark ? 0.18 : 0.1),
+                          color: shareColor.withValues(
+                            alpha: isDark ? 0.18 : 0.1,
+                          ),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
@@ -219,7 +247,9 @@ class ExpenseRow extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                        color: isDark
+                            ? AppColors.darkTextMuted
+                            : AppColors.lightTextMuted,
                       ),
                     )
                   else if (hasZeroNetInvolvedAmount)
@@ -251,7 +281,9 @@ class ExpenseRow extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w500,
-                        color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                        color: isDark
+                            ? AppColors.darkTextMuted
+                            : AppColors.lightTextMuted,
                       ),
                     ),
                   ],

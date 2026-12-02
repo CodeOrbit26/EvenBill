@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../constants/currency_constants.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
@@ -19,7 +20,8 @@ class CurrencyAmountField extends StatelessWidget {
     this.onChanged,
   });
 
-  String _getCurrencySymbol(String code) => AmountDisplay.getCurrencySymbol(code);
+  String _getCurrencySymbol(String code) =>
+      AmountDisplay.getCurrencySymbol(code);
 
   @override
   Widget build(BuildContext context) {
@@ -39,15 +41,17 @@ class CurrencyAmountField extends StatelessWidget {
       ),
       child: Row(
         children: [
-          // Currency Selector Pill
+          // Currency Selector Chip
           InkWell(
             onTap: onCurrencyTap,
-            borderRadius: AppRadius.roundedPill,
+            borderRadius: isDark ? AppRadius.roundedSm : AppRadius.roundedPill,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
                 color: isDark ? AppColors.darkCard : AppColors.lightCardSubtle,
-                borderRadius: AppRadius.roundedPill,
+                borderRadius: isDark
+                    ? AppRadius.roundedSm
+                    : AppRadius.roundedPill,
                 border: Border.all(
                   color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
                 ),
@@ -62,7 +66,7 @@ class CurrencyAmountField extends StatelessWidget {
                     style: TextStyle(
                       fontWeight: FontWeight.w800,
                       fontSize: 15,
-                      color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                      color: AppColors.accent(isDark),
                     ),
                   ),
                   const SizedBox(width: 4),
@@ -71,14 +75,18 @@ class CurrencyAmountField extends StatelessWidget {
                     style: TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 13,
-                      color: isDark ? AppColors.darkTextPrimary : AppColors.primaryText,
+                      color: isDark
+                          ? AppColors.darkTextPrimary
+                          : AppColors.primaryText,
                     ),
                   ),
                   const SizedBox(width: 2),
                   Icon(
                     Icons.keyboard_arrow_down_rounded,
                     size: 16,
-                    color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                    color: isDark
+                        ? AppColors.darkTextMuted
+                        : AppColors.lightTextMuted,
                   ),
                 ],
               ),
@@ -89,18 +97,26 @@ class CurrencyAmountField extends StatelessWidget {
           Expanded(
             child: TextField(
               controller: controller,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               textAlign: TextAlign.end,
               style: AppTypography.numericLarge(
                 isDark,
-                color: isDark ? AppColors.darkTextPrimary : AppColors.primaryText,
+                color: isDark
+                    ? AppColors.darkTextPrimary
+                    : AppColors.primaryText,
               ),
               onChanged: onChanged,
               decoration: InputDecoration(
-                hintText: CurrencyConstants.decimalsFor(currency) == 0 ? '0' : '0.00',
+                hintText: CurrencyConstants.decimalsFor(currency) == 0
+                    ? '0'
+                    : '0.00',
                 hintStyle: AppTypography.numericLarge(
                   isDark,
-                  color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                  color: isDark
+                      ? AppColors.darkTextMuted
+                      : AppColors.lightTextMuted,
                 ),
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,

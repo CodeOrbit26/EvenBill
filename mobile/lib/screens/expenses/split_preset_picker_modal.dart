@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -41,7 +42,9 @@ class _SplitPresetPickerModalState extends State<SplitPresetPickerModal> {
     });
 
     try {
-      final list = await Injection.proRepository.getSplitTemplates(widget.groupId);
+      final list = await Injection.proRepository.getSplitTemplates(
+        widget.groupId,
+      );
       if (mounted) {
         setState(() {
           _templates = list;
@@ -68,17 +71,30 @@ class _SplitPresetPickerModalState extends State<SplitPresetPickerModal> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Preset Name', style: AppTypography.labelSmall()),
+            Text(
+              'Preset Name',
+              style: AppTypography.labelSmall(
+                Theme.of(ctx).brightness == Brightness.dark,
+              ),
+            ),
             const SizedBox(height: AppSpacing.xs),
             TextField(
               controller: nameController,
-              decoration: const InputDecoration(hintText: 'e.g. 60/40 Split or Equal 3-way'),
+              decoration: const InputDecoration(
+                hintText: 'e.g. 60/40 Split or Equal 3-way',
+              ),
             ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-          ElevatedButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Create Preset')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Create Preset'),
+          ),
         ],
       ),
     );
@@ -87,10 +103,7 @@ class _SplitPresetPickerModalState extends State<SplitPresetPickerModal> {
       try {
         final allocations = widget.members.map((m) {
           final isFirst = m == widget.members.first;
-          return {
-            'user_id': m['id']!,
-            'value': isFirst ? 60.0 : 40.0,
-          };
+          return {'user_id': m['id']!, 'value': isFirst ? 60.0 : 40.0};
         }).toList();
 
         final created = await Injection.proRepository.createSplitTemplate(
@@ -102,7 +115,10 @@ class _SplitPresetPickerModalState extends State<SplitPresetPickerModal> {
         );
 
         if (mounted) {
-          AppSnackbar.showSuccess(context, 'Split preset "${created.name}" created!');
+          AppSnackbar.showSuccess(
+            context,
+            'Split preset "${created.name}" created!',
+          );
           _loadTemplates();
         }
       } catch (e) {
@@ -130,9 +146,19 @@ class _SplitPresetPickerModalState extends State<SplitPresetPickerModal> {
             children: [
               Row(
                 children: [
-                  Icon(Icons.tune_rounded, color: AppColors.primaryForest),
+                  Icon(
+                    Icons.tune_rounded,
+                    color: AppColors.accent(
+                      Theme.of(context).brightness == Brightness.dark,
+                    ),
+                  ),
                   const SizedBox(width: AppSpacing.sm),
-                  Text('Saved Split Presets', style: AppTypography.titleMedium().copyWith(fontWeight: FontWeight.bold)),
+                  Text(
+                    'Saved Split Presets',
+                    style: AppTypography.titleMedium(
+                      Theme.of(context).brightness == Brightness.dark,
+                    ).copyWith(fontWeight: FontWeight.bold),
+                  ),
                 ],
               ),
               IconButton(
@@ -151,70 +177,118 @@ class _SplitPresetPickerModalState extends State<SplitPresetPickerModal> {
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : _error != null
-                    ? Center(child: Text(_error!, style: AppTypography.bodySmall()))
-                    : _templates.isEmpty
-                        ? Center(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(Icons.bookmarks_outlined, size: 48, color: AppColors.secondaryEvergreen.withOpacity(0.5)),
-                                const SizedBox(height: AppSpacing.sm),
-                                Text('No split presets saved yet', style: AppTypography.titleSmall()),
-                                const SizedBox(height: AppSpacing.xs),
-                                Text('Create recurring split ratios for this group', style: AppTypography.bodySmall()),
-                              ],
-                            ),
-                          )
-                        : ListView.separated(
-                            itemCount: _templates.length,
-                            separatorBuilder: (context, _) => const SizedBox(height: AppSpacing.xs),
-                            itemBuilder: (context, index) {
-                              final tmpl = _templates[index];
-                              return Card(
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                child: ListTile(
-                                  leading: CircleAvatar(
-                                    backgroundColor: tmpl.isDefault
-                                        ? AppColors.mintAccent.withOpacity(0.3)
-                                        : Theme.of(context).dividerColor.withOpacity(0.1),
-                                    child: Icon(
-                                      tmpl.isDefault ? Icons.star_rounded : Icons.splitscreen_rounded,
-                                      color: tmpl.isDefault ? AppColors.primaryForest : Colors.grey,
-                                      size: 20,
-                                    ),
-                                  ),
-                                  title: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(tmpl.name, style: AppTypography.bodyMedium().copyWith(fontWeight: FontWeight.bold)),
-                                      ),
-                                      if (tmpl.isDefault)
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: AppColors.primaryForest,
-                                            borderRadius: BorderRadius.circular(4),
-                                          ),
-                                          child: Text(
-                                            'DEFAULT',
-                                            style: AppTypography.labelSmall().copyWith(color: Colors.white, fontSize: 10),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                  subtitle: Text(
-                                    'Split Method: ${tmpl.splitType} • ${tmpl.allocations.length} members',
-                                    style: AppTypography.bodySmall(),
-                                  ),
-                                  trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
-                                  onTap: () {
-                                    widget.onTemplateSelected(tmpl);
-                                    Navigator.of(context).pop();
-                                  },
-                                ),
-                              );
-                            },
+                ? Center(
+                    child: Text(
+                      _error!,
+                      style: AppTypography.bodySmall(
+                        Theme.of(context).brightness == Brightness.dark,
+                      ),
+                    ),
+                  )
+                : _templates.isEmpty
+                ? Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.bookmarks_outlined,
+                          size: 48,
+                          color: AppColors.accent(
+                            Theme.of(context).brightness == Brightness.dark,
+                          ).withValues(alpha: 0.6),
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        Text(
+                          'No split presets saved yet',
+                          style: AppTypography.titleSmall(
+                            Theme.of(context).brightness == Brightness.dark,
                           ),
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        Text(
+                          'Create recurring split ratios for this group',
+                          style: AppTypography.bodySmall(
+                            Theme.of(context).brightness == Brightness.dark,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : ListView.separated(
+                    itemCount: _templates.length,
+                    separatorBuilder: (context, _) =>
+                        const SizedBox(height: AppSpacing.xs),
+                    itemBuilder: (context, index) {
+                      final isDark =
+                          Theme.of(context).brightness == Brightness.dark;
+                      final tmpl = _templates[index];
+                      return Card(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: tmpl.isDefault
+                                ? AppColors.accentSubtle(isDark)
+                                : Theme.of(context).dividerColor
+                                      .withValues(alpha: 0.12),
+                            child: Icon(
+                              tmpl.isDefault
+                                  ? Icons.star_rounded
+                                  : Icons.splitscreen_rounded,
+                              color: tmpl.isDefault
+                                  ? AppColors.accent(isDark)
+                                  : AppColors.textMutedCol(isDark),
+                              size: 20,
+                            ),
+                          ),
+                          title: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  tmpl.name,
+                                  style: AppTypography.bodyMedium(isDark)
+                                      .copyWith(fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                              if (tmpl.isDefault)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.accent(isDark),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text(
+                                    'DEFAULT',
+                                    style: AppTypography.labelSmall(isDark)
+                                        .copyWith(
+                                          color: AppColors.onAccent(isDark),
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          subtitle: Text(
+                            'Split Method: ${tmpl.splitType} • ${tmpl.allocations.length} members',
+                            style: AppTypography.bodySmall(isDark),
+                          ),
+                          trailing: const Icon(
+                            Icons.arrow_forward_ios_rounded,
+                            size: 14,
+                          ),
+                          onTap: () {
+                            widget.onTemplateSelected(tmpl);
+                            Navigator.of(context).pop();
+                          },
+                        ),
+                      );
+                    },
+                  ),
           ),
           const SizedBox(height: AppSpacing.sm),
           PrimaryButton(

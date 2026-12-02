@@ -12,10 +12,7 @@ import 'settings_section_widgets.dart';
 class AboutEvenBillScreen extends StatefulWidget {
   final String? fallbackVersion;
 
-  const AboutEvenBillScreen({
-    super.key,
-    this.fallbackVersion,
-  });
+  const AboutEvenBillScreen({super.key, this.fallbackVersion});
 
   @override
   State<AboutEvenBillScreen> createState() => _AboutEvenBillScreenState();
@@ -28,7 +25,8 @@ class _AboutEvenBillScreenState extends State<AboutEvenBillScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.fallbackVersion != null && widget.fallbackVersion!.contains('+')) {
+    if (widget.fallbackVersion != null &&
+        widget.fallbackVersion!.contains('+')) {
       final parts = widget.fallbackVersion!.split('+');
       _versionLabel = parts.first;
       _buildNumber = parts.last;
@@ -54,9 +52,10 @@ class _AboutEvenBillScreenState extends State<AboutEvenBillScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
-    final envLabel =
-        AppConfig.isProduction ? 'Production Build' : 'Development Build';
+    final accent = AppColors.accent(isDark);
+    final envLabel = AppConfig.isProduction
+        ? 'Production Build'
+        : 'Development Build';
 
     return SettingsSubpageScaffold(
       title: 'About EvenBill',
@@ -66,7 +65,10 @@ class _AboutEvenBillScreenState extends State<AboutEvenBillScreen> {
           SettingsSectionCard(
             children: [
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 24,
+                ),
                 child: Column(
                   children: [
                     const FittedBox(
@@ -81,10 +83,8 @@ class _AboutEvenBillScreenState extends State<AboutEvenBillScreen> {
                     Text(
                       'Shared expense clarity with transparent group ledgers and instant settlements.',
                       textAlign: TextAlign.center,
-                      style: AppTypography.bodyMedium(isDark).copyWith(
-                        fontSize: 13.5,
-                        height: 1.45,
-                      ),
+                      style: AppTypography.bodyMedium(isDark)
+                          .copyWith(fontSize: 13.5, height: 1.45),
                     ),
                     const SizedBox(height: 14),
                     Wrap(
@@ -98,7 +98,9 @@ class _AboutEvenBillScreenState extends State<AboutEvenBillScreen> {
                         ),
                         SettingsStatusPill(
                           label: envLabel,
-                          color: AppColors.positiveGreen,
+                          color: isDark
+                              ? AppColors.darkTextSecondary
+                              : AppColors.positive(isDark),
                         ),
                       ],
                     ),
@@ -163,7 +165,9 @@ class _AboutEvenBillScreenState extends State<AboutEvenBillScreen> {
             textAlign: TextAlign.center,
             style: AppTypography.bodyMedium(isDark).copyWith(
               fontWeight: FontWeight.w600,
-              color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+              color: isDark
+                  ? AppColors.darkTextMuted
+                  : AppColors.lightTextMuted,
             ),
           ),
         ],

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -30,7 +31,8 @@ class ConfirmedReceiptData {
 }
 
 class ReceiptReviewModal extends StatefulWidget {
-  final List<Map<String, String>> participants; // list of { 'id': ..., 'name': ... }
+  final List<Map<String, String>>
+  participants; // list of { 'id': ..., 'name': ... }
   final ValueChanged<ConfirmedReceiptData> onConfirmed;
 
   const ReceiptReviewModal({
@@ -76,7 +78,18 @@ class _ReceiptReviewModalState extends State<ReceiptReviewModal> {
 
     try {
       // Create valid JPEG magic bytes signature
-      final validJpegHeader = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46];
+      final validJpegHeader = [
+        0xFF,
+        0xD8,
+        0xFF,
+        0xE0,
+        0x00,
+        0x10,
+        0x4A,
+        0x46,
+        0x49,
+        0x46,
+      ];
       final dummyBody = List<int>.filled(500, 0x41);
       final receiptBytes = [...validJpegHeader, ...dummyBody];
 
@@ -89,15 +102,33 @@ class _ReceiptReviewModalState extends State<ReceiptReviewModal> {
       if (mounted) {
         setState(() {
           _receipt = receipt;
-          _merchantController.text = receipt.extractedMerchant ?? 'Trattoria Restaurant';
-          _totalController.text = (receipt.extractedTotal ?? 86.02).toStringAsFixed(2);
+          _merchantController.text =
+              receipt.extractedMerchant ?? 'Trattoria Restaurant';
+          _totalController.text = (receipt.extractedTotal ?? 86.02)
+              .toStringAsFixed(2);
           _items = receipt.items.isNotEmpty
               ? List.from(receipt.items)
               : [
-                  ReceiptItemModel(description: 'Margherita Pizza', amount: 24.50, assignedParticipantIds: []),
-                  ReceiptItemModel(description: 'Pasta Carbonara', amount: 32.00, assignedParticipantIds: []),
-                  ReceiptItemModel(description: 'Tiramisu Dessert', amount: 14.50, assignedParticipantIds: []),
-                  ReceiptItemModel(description: 'Sparkling Mineral Water', amount: 15.02, assignedParticipantIds: []),
+                  ReceiptItemModel(
+                    description: 'Margherita Pizza',
+                    amount: 24.50,
+                    assignedParticipantIds: [],
+                  ),
+                  ReceiptItemModel(
+                    description: 'Pasta Carbonara',
+                    amount: 32.00,
+                    assignedParticipantIds: [],
+                  ),
+                  ReceiptItemModel(
+                    description: 'Tiramisu Dessert',
+                    amount: 14.50,
+                    assignedParticipantIds: [],
+                  ),
+                  ReceiptItemModel(
+                    description: 'Sparkling Mineral Water',
+                    amount: 15.02,
+                    assignedParticipantIds: [],
+                  ),
                 ];
           _isUploading = false;
         });
@@ -114,7 +145,13 @@ class _ReceiptReviewModalState extends State<ReceiptReviewModal> {
 
   void _addItem() {
     setState(() {
-      _items.add(ReceiptItemModel(description: 'Custom Item', amount: 0.0, assignedParticipantIds: []));
+      _items.add(
+        ReceiptItemModel(
+          description: 'Custom Item',
+          amount: 0.0,
+          assignedParticipantIds: [],
+        ),
+      );
     });
   }
 
@@ -151,7 +188,9 @@ class _ReceiptReviewModalState extends State<ReceiptReviewModal> {
     }
 
     final data = ConfirmedReceiptData(
-      receiptId: _receipt?.id ?? 'receipt_manual_${DateTime.now().millisecondsSinceEpoch}',
+      receiptId:
+          _receipt?.id ??
+          'receipt_manual_${DateTime.now().millisecondsSinceEpoch}',
       merchant: _merchantController.text.trim(),
       totalAmount: total,
       currency: _receipt?.extractedCurrency ?? 'USD',
@@ -180,8 +219,8 @@ class _ReceiptReviewModalState extends State<ReceiptReviewModal> {
             child: _isUploading
                 ? _buildLoadingState(context)
                 : _uploadError != null
-                    ? _buildErrorState(context)
-                    : _buildReviewContent(context),
+                ? _buildErrorState(context)
+                : _buildReviewContent(context),
           ),
           if (!_isUploading && _uploadError == null) _buildFooter(context),
         ],
@@ -190,19 +229,27 @@ class _ReceiptReviewModalState extends State<ReceiptReviewModal> {
   }
 
   Widget _buildHeader(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
       decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor.withOpacity(0.1))),
+        border: Border(bottom: BorderSide(color: AppColors.dividerCol(isDark))),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Row(
             children: [
-              Icon(Icons.receipt_long_rounded, color: AppColors.primaryForest),
+              Icon(Icons.receipt_long_rounded, color: AppColors.accent(isDark)),
               const SizedBox(width: AppSpacing.sm),
-              Text('Review OCR Receipt', style: AppTypography.titleMedium().copyWith(fontWeight: FontWeight.bold)),
+              Text(
+                'Review OCR Receipt',
+                style: AppTypography.titleMedium(isDark)
+                    .copyWith(fontWeight: FontWeight.bold),
+              ),
             ],
           ),
           IconButton(
@@ -215,6 +262,7 @@ class _ReceiptReviewModalState extends State<ReceiptReviewModal> {
   }
 
   Widget _buildLoadingState(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.xl),
@@ -223,9 +271,15 @@ class _ReceiptReviewModalState extends State<ReceiptReviewModal> {
           children: [
             const CircularProgressIndicator(),
             const SizedBox(height: AppSpacing.md),
-            Text('Processing Receipt & Extracting Line Items...', style: AppTypography.titleSmall()),
+            Text(
+              'Processing Receipt & Extracting Line Items...',
+              style: AppTypography.titleSmall(isDark),
+            ),
             const SizedBox(height: AppSpacing.xs),
-            Text('Verifying cryptographic SHA-256 hash & running OCR model', style: AppTypography.bodySmall()),
+            Text(
+              'Verifying cryptographic SHA-256 hash & running OCR model',
+              style: AppTypography.bodySmall(isDark),
+            ),
           ],
         ),
       ),
@@ -233,17 +287,29 @@ class _ReceiptReviewModalState extends State<ReceiptReviewModal> {
   }
 
   Widget _buildErrorState(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.lg),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.warning_amber_rounded, size: 48, color: AppColors.error),
+            Icon(
+              Icons.warning_amber_rounded,
+              size: 48,
+              color: AppColors.negative(isDark),
+            ),
             const SizedBox(height: AppSpacing.md),
-            Text('OCR Extraction Issue', style: AppTypography.titleMedium()),
+            Text(
+              'OCR Extraction Issue',
+              style: AppTypography.titleMedium(isDark),
+            ),
             const SizedBox(height: AppSpacing.xs),
-            Text(_uploadError!, textAlign: TextAlign.center, style: AppTypography.bodySmall()),
+            Text(
+              _uploadError!,
+              textAlign: TextAlign.center,
+              style: AppTypography.bodySmall(isDark),
+            ),
             const SizedBox(height: AppSpacing.md),
             PrimaryButton(label: 'Retry Scan', onPressed: _startSimulatedScan),
           ],
@@ -253,7 +319,9 @@ class _ReceiptReviewModalState extends State<ReceiptReviewModal> {
   }
 
   Widget _buildReviewContent(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final isDup = _receipt?.isDuplicate ?? false;
+    final warnCol = AppColors.warningCol(isDark);
 
     return ListView(
       padding: const EdgeInsets.all(AppSpacing.md),
@@ -263,24 +331,25 @@ class _ReceiptReviewModalState extends State<ReceiptReviewModal> {
             margin: const EdgeInsets.only(bottom: AppSpacing.md),
             padding: const EdgeInsets.all(AppSpacing.sm),
             decoration: BoxDecoration(
-              color: AppColors.warning.withOpacity(0.15),
+              color: warnCol.withValues(alpha: 0.14),
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppColors.warning),
+              border: Border.all(color: warnCol.withValues(alpha: 0.45)),
             ),
             child: Row(
               children: [
-                Icon(Icons.info_outline_rounded, color: AppColors.warning),
+                Icon(Icons.info_outline_rounded, color: warnCol),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
                   child: Text(
                     'Duplicate receipt detected (identical SHA-256 hash). Verifying existing records.',
-                    style: AppTypography.bodySmall().copyWith(color: AppColors.warning, fontWeight: FontWeight.w600),
+                    style: AppTypography.bodySmall(isDark)
+                        .copyWith(color: warnCol, fontWeight: FontWeight.w600),
                   ),
                 ),
               ],
             ),
           ),
-        Text('Merchant / Description', style: AppTypography.labelSmall()),
+        Text('Merchant / Description', style: AppTypography.labelSmall(isDark)),
         const SizedBox(height: AppSpacing.xs),
         TextField(
           controller: _merchantController,
@@ -290,7 +359,7 @@ class _ReceiptReviewModalState extends State<ReceiptReviewModal> {
           ),
         ),
         const SizedBox(height: AppSpacing.md),
-        Text('Total Amount', style: AppTypography.labelSmall()),
+        Text('Total Amount', style: AppTypography.labelSmall(isDark)),
         const SizedBox(height: AppSpacing.xs),
         TextField(
           controller: _totalController,
@@ -305,7 +374,11 @@ class _ReceiptReviewModalState extends State<ReceiptReviewModal> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('Itemized Breakdown & Assignees', style: AppTypography.titleSmall().copyWith(fontWeight: FontWeight.bold)),
+            Text(
+              'Itemized Breakdown & Assignees',
+              style: AppTypography.titleSmall(isDark)
+                  .copyWith(fontWeight: FontWeight.bold),
+            ),
             TextButton.icon(
               onPressed: _addItem,
               icon: const Icon(Icons.add_rounded, size: 18),
@@ -314,12 +387,18 @@ class _ReceiptReviewModalState extends State<ReceiptReviewModal> {
           ],
         ),
         const SizedBox(height: AppSpacing.xs),
-        ..._items.asMap().entries.map((entry) => _buildItemCard(context, entry.key, entry.value)),
+        ..._items.asMap().entries.map(
+          (entry) => _buildItemCard(context, entry.key, entry.value),
+        ),
       ],
     );
   }
 
-  Widget _buildItemCard(BuildContext context, int index, ReceiptItemModel item) {
+  Widget _buildItemCard(
+    BuildContext context,
+    int index,
+    ReceiptItemModel item,
+  ) {
     return Card(
       margin: const EdgeInsets.only(bottom: AppSpacing.sm),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -347,7 +426,9 @@ class _ReceiptReviewModalState extends State<ReceiptReviewModal> {
                   width: 90,
                   child: TextFormField(
                     initialValue: item.amount.toStringAsFixed(2),
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                     decoration: const InputDecoration(
                       labelText: 'Price',
                       isDense: true,
@@ -360,26 +441,42 @@ class _ReceiptReviewModalState extends State<ReceiptReviewModal> {
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.delete_outline_rounded, color: AppColors.error, size: 20),
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    color: AppColors.negative(
+                      Theme.of(context).brightness == Brightness.dark,
+                    ),
+                    size: 20,
+                  ),
                   onPressed: () => _removeItem(index),
                 ),
               ],
             ),
             const SizedBox(height: AppSpacing.xs),
-            Text('Assigned Participants:', style: AppTypography.labelSmall()),
+            Text(
+              'Assigned Participants:',
+              style: AppTypography.labelSmall(
+                Theme.of(context).brightness == Brightness.dark,
+              ),
+            ),
 
             const SizedBox(height: AppSpacing.xs),
             Wrap(
               spacing: 6,
               runSpacing: 4,
               children: widget.participants.map((p) {
-                final isAssigned = item.assignedParticipantIds.contains(p['id']);
+                final isDark = Theme.of(context).brightness == Brightness.dark;
+                final isAssigned = item.assignedParticipantIds.contains(
+                  p['id'],
+                );
                 return FilterChip(
                   label: Text(p['name'] ?? 'User'),
                   selected: isAssigned,
                   onSelected: (_) => _toggleParticipantForItem(index, p['id']!),
-                  selectedColor: AppColors.mintAccent.withOpacity(0.3),
-                  checkmarkColor: AppColors.primaryForest,
+                  selectedColor: isDark
+                      ? AppColors.darkAccentSubtle
+                      : AppColors.forestGreen.withValues(alpha: 0.14),
+                  checkmarkColor: AppColors.accent(isDark),
                 );
               }).toList(),
             ),
@@ -390,11 +487,14 @@ class _ReceiptReviewModalState extends State<ReceiptReviewModal> {
   }
 
   Widget _buildFooter(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        border: Border(top: BorderSide(color: Theme.of(context).dividerColor.withOpacity(0.1))),
+        color: isDark
+            ? AppColors.darkSurface
+            : Theme.of(context).colorScheme.surface,
+        border: Border(top: BorderSide(color: AppColors.dividerCol(isDark))),
       ),
       child: PrimaryButton(
         label: 'Confirm & Use in Expense',

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../constants/group_styles.dart';
 import '../../models/group_model.dart';
 
@@ -41,30 +42,33 @@ class GroupAvatar extends StatelessWidget {
       iconKey: iconKey,
       accentColor: accentColor,
     );
-    final color = resolved.color;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final color = resolved.displayColor(isDark);
 
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            color.withValues(alpha: isDark ? 0.28 : 0.16),
-            color.withValues(alpha: isDark ? 0.16 : 0.08),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        color: isDark ? color.withValues(alpha: 0.14) : null,
+        gradient: isDark
+            ? null
+            : LinearGradient(
+                colors: [
+                  color.withValues(alpha: 0.16),
+                  color.withValues(alpha: 0.08),
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
         borderRadius: BorderRadius.circular(size * 0.28),
         border: Border.all(
-          color: color.withValues(alpha: isDark ? 0.45 : 0.28),
+          color: color.withValues(alpha: isDark ? 0.35 : 0.28),
           width: 1.2,
         ),
       ),
       child: Icon(
         resolved.icon,
-        color: isDark ? Color.lerp(color, Colors.white, 0.35)! : color,
+        color: isDark ? Color.lerp(color, Colors.white, 0.22)! : color,
         size: size * 0.52,
       ),
     );

@@ -120,7 +120,7 @@ class GroupAppearancePicker extends StatelessWidget {
                       shape: BoxShape.circle,
                       border: Border.all(
                         color: isSelected
-                            ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
+                            ? AppColors.accent(isDark)
                             : Colors.white.withValues(alpha: 0.7),
                         width: isSelected ? 3 : 1.5,
                       ),
@@ -155,12 +155,14 @@ class GroupAppearancePicker extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   decoration: BoxDecoration(
                     color: isSelected
-                        ? resolved.color.withValues(alpha: isDark ? 0.30 : 0.16)
+                        ? (isDark
+                            ? AppColors.darkAccentSubtle
+                            : resolved.color.withValues(alpha: 0.16))
                         : (isDark ? AppColors.darkCard : AppColors.lightCardSubtle),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
                       color: isSelected
-                          ? resolved.color
+                          ? (isDark ? AppColors.darkAccent : resolved.color)
                           : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
                     ),
                   ),
@@ -171,7 +173,7 @@ class GroupAppearancePicker extends StatelessWidget {
                         opt.icon,
                         size: 18,
                         color: isSelected
-                            ? (isDark ? AppColors.mintAccent : resolved.color)
+                            ? (isDark ? AppColors.darkAccent : resolved.color)
                             : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
                       ),
                       const SizedBox(width: 5),

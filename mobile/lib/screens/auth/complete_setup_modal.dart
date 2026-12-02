@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -30,13 +31,11 @@ class _CompleteSetupSheet extends ConsumerStatefulWidget {
   final UserModel user;
   final VoidCallback onComplete;
 
-  const _CompleteSetupSheet({
-    required this.user,
-    required this.onComplete,
-  });
+  const _CompleteSetupSheet({required this.user, required this.onComplete});
 
   @override
-  ConsumerState<_CompleteSetupSheet> createState() => _CompleteSetupSheetState();
+  ConsumerState<_CompleteSetupSheet> createState() =>
+      _CompleteSetupSheetState();
 }
 
 class _CompleteSetupSheetState extends ConsumerState<_CompleteSetupSheet> {
@@ -50,7 +49,9 @@ class _CompleteSetupSheetState extends ConsumerState<_CompleteSetupSheet> {
   void initState() {
     super.initState();
     _nameController = TextEditingController(text: widget.user.fullName);
-    _phoneController = TextEditingController(text: widget.user.phoneNumber ?? '');
+    _phoneController = TextEditingController(
+      text: widget.user.phoneNumber ?? '',
+    );
   }
 
   @override
@@ -77,7 +78,9 @@ class _CompleteSetupSheetState extends ConsumerState<_CompleteSetupSheet> {
     setState(() => _isLoading = true);
     try {
       try {
-        await ref.read(authProvider.notifier).setPassword(
+        await ref
+            .read(authProvider.notifier)
+            .setPassword(
               password: password,
               phoneNumber: phone.isNotEmpty ? phone : null,
               fullName: name.isNotEmpty ? name : null,
@@ -164,12 +167,12 @@ class _CompleteSetupSheetState extends ConsumerState<_CompleteSetupSheet> {
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: AppColors.forestGreen.withValues(alpha: 0.12),
+                    color: AppColors.accentSubtle(isDark),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(
+                  child: Icon(
                     Icons.security_rounded,
-                    color: AppColors.forestGreen,
+                    color: AppColors.accent(isDark),
                     size: 24,
                   ),
                 ),
@@ -180,16 +183,17 @@ class _CompleteSetupSheetState extends ConsumerState<_CompleteSetupSheet> {
                     children: [
                       Text(
                         'Set Direct Login Password',
-                        style: AppTypography.displayMedium(isDark).copyWith(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                        ),
+                        style: AppTypography.displayMedium(
+                          isDark,
+                        ).copyWith(fontSize: 18, fontWeight: FontWeight.w700),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         'Log in with Google OR by typing email/password',
                         style: AppTypography.bodySmall(isDark).copyWith(
-                          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                          color: isDark
+                              ? AppColors.darkTextSecondary
+                              : AppColors.lightTextSecondary,
                         ),
                       ),
                     ],
@@ -203,9 +207,7 @@ class _CompleteSetupSheetState extends ConsumerState<_CompleteSetupSheet> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
-                color: isDark
-                    ? AppColors.darkCard
-                    : const Color(0xFFF3F4F6),
+                color: isDark ? AppColors.darkCard : const Color(0xFFF3F4F6),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
                   color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
@@ -213,9 +215,9 @@ class _CompleteSetupSheetState extends ConsumerState<_CompleteSetupSheet> {
               ),
               child: Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.mark_email_read_rounded,
-                    color: AppColors.forestGreen,
+                    color: AppColors.accent(isDark),
                     size: 22,
                   ),
                   const SizedBox(width: 12),
@@ -229,7 +231,9 @@ class _CompleteSetupSheetState extends ConsumerState<_CompleteSetupSheet> {
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
                             letterSpacing: 0.5,
-                            color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                            color: isDark
+                                ? AppColors.darkTextSecondary
+                                : AppColors.lightTextSecondary,
                           ),
                         ),
                         const SizedBox(height: 2),
@@ -238,16 +242,18 @@ class _CompleteSetupSheetState extends ConsumerState<_CompleteSetupSheet> {
                           style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w700,
-                            color: isDark ? AppColors.darkTextPrimary : AppColors.primaryText,
+                            color: isDark
+                                ? AppColors.darkTextPrimary
+                                : AppColors.primaryText,
                           ),
                         ),
                       ],
                     ),
                   ),
-                  const Icon(
+                  Icon(
                     Icons.lock_outline_rounded,
                     size: 18,
-                    color: AppColors.forestGreen,
+                    color: AppColors.accent(isDark),
                   ),
                 ],
               ),
@@ -282,10 +288,13 @@ class _CompleteSetupSheetState extends ConsumerState<_CompleteSetupSheet> {
               prefixIcon: Icons.lock_outline_rounded,
               suffixIcon: IconButton(
                 icon: Icon(
-                  _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                  _obscurePassword
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
                   size: 20,
                 ),
-                onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                onPressed: () =>
+                    setState(() => _obscurePassword = !_obscurePassword),
               ),
             ),
             const SizedBox(height: AppSpacing.xs),
@@ -294,7 +303,9 @@ class _CompleteSetupSheetState extends ConsumerState<_CompleteSetupSheet> {
               'Setting a password lets you type in your email or phone number with this password to sign in anytime without Google.',
               style: TextStyle(
                 fontSize: 12,
-                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                color: isDark
+                    ? AppColors.darkTextSecondary
+                    : AppColors.lightTextSecondary,
               ),
             ),
             const SizedBox(height: AppSpacing.lg),
@@ -315,7 +326,9 @@ class _CompleteSetupSheetState extends ConsumerState<_CompleteSetupSheet> {
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
-                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                    color: isDark
+                        ? AppColors.darkTextSecondary
+                        : AppColors.lightTextSecondary,
                   ),
                 ),
               ),

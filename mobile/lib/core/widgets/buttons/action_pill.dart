@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
@@ -22,36 +23,46 @@ class ActionPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final primaryAccent = activeColor ?? (isDark ? AppColors.mintAccent : AppColors.forestGreen);
+    final primaryAccent = activeColor ?? AppColors.accent(isDark);
 
     final bg = isSelected
-        ? primaryAccent.withOpacity(isDark ? 0.25 : 0.15)
-        : (isDark ? AppColors.darkCard : AppColors.lightCardSubtle);
+        ? (isDark
+              ? AppColors.darkElevated
+              : (activeColor ?? AppColors.accent(isDark)).withValues(
+                  alpha: 0.12,
+                ))
+        : (isDark ? AppColors.darkSurface : AppColors.lightCardSubtle);
 
     final border = isSelected
-        ? primaryAccent
-        : (isDark ? AppColors.darkBorder : AppColors.lightBorder);
+        ? (isDark
+              ? primaryAccent.withValues(alpha: 0.65)
+              : primaryAccent.withValues(alpha: 0.9))
+        : AppColors.borderCol(isDark);
 
     final textCol = isSelected
+        ? (isDark ? AppColors.darkTextPrimary : primaryAccent)
+        : AppColors.textSecondaryCol(isDark);
+
+    final iconCol = isSelected
         ? primaryAccent
-        : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary);
+        : AppColors.textSecondaryCol(isDark);
 
     return InkWell(
       onTap: onTap,
-      borderRadius: AppRadius.roundedPill,
+      borderRadius: AppRadius.roundedMd,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
           color: bg,
-          borderRadius: AppRadius.roundedPill,
-          border: Border.all(color: border, width: isSelected ? 1.5 : 1.0),
+          borderRadius: AppRadius.roundedMd,
+          border: Border.all(color: border, width: 1.0),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (icon != null) ...[
-              Icon(icon, size: 15, color: textCol),
+              Icon(icon, size: 15, color: iconCol),
               const SizedBox(width: AppSpacing.xxs),
             ],
             Flexible(
@@ -61,12 +72,11 @@ class ActionPill extends StatelessWidget {
                 maxLines: 1,
                 style: AppTypography.labelSmall(isDark).copyWith(
                   color: textCol,
-                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
                   fontSize: 12,
                 ),
               ),
             ),
-
           ],
         ),
       ),

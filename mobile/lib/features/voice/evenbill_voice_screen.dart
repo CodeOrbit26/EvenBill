@@ -154,10 +154,15 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                     vertical: 5,
                   ),
                   decoration: BoxDecoration(
-                    color:
-                        (isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                            .withOpacity(0.12),
-                    borderRadius: AppRadius.roundedPill,
+                    color: isDark
+                        ? AppColors.darkElevated
+                        : AppColors.accentSubtle(false),
+                    borderRadius: isDark
+                        ? AppRadius.roundedSm
+                        : AppRadius.roundedPill,
+                    border: isDark
+                        ? Border.all(color: AppColors.darkBorder)
+                        : null,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -165,9 +170,7 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                       Icon(
                         Icons.shield_outlined,
                         size: 14,
-                        color: isDark
-                            ? AppColors.mintAccent
-                            : AppColors.forestGreen,
+                        color: AppColors.accent(isDark),
                       ),
                       const SizedBox(width: 4),
                       Text(
@@ -175,9 +178,7 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
-                          color: isDark
-                              ? AppColors.mintAccent
-                              : AppColors.forestGreen,
+                          color: AppColors.accent(isDark),
                         ),
                       ),
                     ],
@@ -296,14 +297,13 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
             width: 34,
             height: 34,
             decoration: BoxDecoration(
-              color: (isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                  .withOpacity(0.14),
+              color: AppColors.accentSubtle(isDark),
               shape: BoxShape.circle,
             ),
             child: Icon(
               Icons.graphic_eq_rounded,
               size: 18,
-              color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+              color: AppColors.accent(isDark),
             ),
           ),
           const SizedBox(width: 10),
@@ -344,16 +344,14 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                   ? (_) => _controller.setLanguage(lang)
                   : null,
               selectedColor: isDark
-                  ? AppColors.mintAccent.withOpacity(0.24)
-                  : AppColors.forestGreen.withOpacity(0.14),
+                  ? AppColors.darkAccentSubtle
+                  : AppColors.forestGreen.withValues(alpha: 0.14),
               labelStyle: TextStyle(
                 fontSize: 12,
                 fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                 color: selected
-                    ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                    : (isDark
-                          ? AppColors.darkTextSecondary
-                          : AppColors.lightTextSecondary),
+                    ? AppColors.accent(isDark)
+                    : AppColors.textSecondaryCol(isDark),
               ),
             ),
           );
@@ -371,9 +369,8 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
         borderRadius: AppRadius.roundedLg,
         border: Border.all(
           color: _controller.isSessionActive
-              ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                    .withOpacity(0.45)
-              : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
+              ? AppColors.accent(isDark).withValues(alpha: 0.45)
+              : AppColors.borderCol(isDark),
         ),
       ),
       child: Column(
@@ -387,8 +384,10 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                   vertical: 5,
                 ),
                 decoration: BoxDecoration(
-                  color: badge.color.withOpacity(0.14),
-                  borderRadius: AppRadius.roundedPill,
+                  color: badge.color.withValues(alpha: 0.14),
+                  borderRadius: isDark
+                      ? AppRadius.roundedSm
+                      : AppRadius.roundedPill,
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -420,7 +419,9 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                   color: isDark
                       ? AppColors.darkCardSubtle
                       : AppColors.lightCardSubtle,
-                  borderRadius: AppRadius.roundedPill,
+                  borderRadius: isDark
+                      ? AppRadius.roundedSm
+                      : AppRadius.roundedPill,
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -472,52 +473,47 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
   }
 
   ({String label, Color color}) _statusBadgeConfig(bool isDark) {
-    final activeAccent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+    final activeAccent = AppColors.accent(isDark);
+    final warnColor = AppColors.warningCol(isDark);
+    final errColor = AppColors.negative(isDark);
     switch (_controller.state) {
       case VoiceConnectionState.idle:
-        return (
-          label: 'Ready',
-          color: isDark
-              ? AppColors.darkTextSecondary
-              : AppColors.lightTextSecondary,
-        );
+        return (label: 'Ready', color: AppColors.textSecondaryCol(isDark));
       case VoiceConnectionState.checkingPermission:
-        return (label: 'Checking Mic', color: AppColors.warningAmber);
+        return (label: 'Checking Mic', color: warnColor);
       case VoiceConnectionState.permissionDenied:
-        return (label: 'Mic Denied', color: AppColors.negativeRed);
+        return (label: 'Mic Denied', color: errColor);
       case VoiceConnectionState.creatingSession:
-        return (label: 'Creating Session', color: AppColors.warningAmber);
+        return (label: 'Creating Session', color: warnColor);
       case VoiceConnectionState.connecting:
-        return (label: 'Connecting', color: AppColors.warningAmber);
+        return (label: 'Connecting', color: warnColor);
       case VoiceConnectionState.connected:
         if (_controller.isInterpretingTurn) {
-          return (label: 'Processing', color: AppColors.warningAmber);
+          return (label: 'Processing', color: warnColor);
         }
         return (
           label: _controller.isMuted ? 'Muted' : 'Connected',
-          color: _controller.isMuted ? AppColors.warningAmber : activeAccent,
+          color: _controller.isMuted ? warnColor : activeAccent,
         );
       case VoiceConnectionState.listening:
         if (_controller.isInterpretingTurn) {
-          return (label: 'Processing', color: AppColors.warningAmber);
+          return (label: 'Processing', color: warnColor);
         }
         return (
           label: _controller.isMuted ? 'Muted' : 'Listening',
-          color: _controller.isMuted ? AppColors.warningAmber : activeAccent,
+          color: _controller.isMuted ? warnColor : activeAccent,
         );
       case VoiceConnectionState.speaking:
         return (
           label: 'Assistant Speaking',
-          color: isDark ? AppColors.mintAccent : AppColors.evergreen,
+          color: isDark ? AppColors.darkAccent : AppColors.evergreen,
         );
       case VoiceConnectionState.error:
-        return (label: 'Connection Error', color: AppColors.negativeRed);
+        return (label: 'Connection Error', color: errColor);
       case VoiceConnectionState.disconnected:
         return (
           label: 'Disconnected',
-          color: isDark
-              ? AppColors.darkTextSecondary
-              : AppColors.lightTextSecondary,
+          color: AppColors.textSecondaryCol(isDark),
         );
     }
   }
@@ -561,29 +557,26 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
   }
 
   Widget _buildPermissionDeniedCard(bool isDark) {
+    final errColor = AppColors.negative(isDark);
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppColors.negativeRed.withOpacity(isDark ? 0.16 : 0.08),
+        color: errColor.withValues(alpha: isDark ? 0.14 : 0.08),
         borderRadius: AppRadius.roundedMd,
-        border: Border.all(color: AppColors.negativeRed.withOpacity(0.35)),
+        border: Border.all(color: errColor.withValues(alpha: 0.35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(
-                Icons.mic_off_rounded,
-                size: 18,
-                color: AppColors.negativeRed,
-              ),
+              Icon(Icons.mic_off_rounded, size: 18, color: errColor),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   'Microphone Permission Needed',
                   style: AppTypography.labelLarge(isDark)
-                      .copyWith(color: AppColors.negativeRed),
+                      .copyWith(color: AppColors.negative(isDark)),
                 ),
               ),
             ],
@@ -619,20 +612,17 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
   }
 
   Widget _buildErrorCard(bool isDark) {
+    final errColor = AppColors.negative(isDark);
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppColors.negativeRed.withOpacity(isDark ? 0.16 : 0.08),
+        color: errColor.withValues(alpha: isDark ? 0.14 : 0.08),
         borderRadius: AppRadius.roundedMd,
-        border: Border.all(color: AppColors.negativeRed.withOpacity(0.35)),
+        border: Border.all(color: errColor.withValues(alpha: 0.35)),
       ),
       child: Row(
         children: [
-          const Icon(
-            Icons.wifi_off_rounded,
-            size: 18,
-            color: AppColors.negativeRed,
-          ),
+          Icon(Icons.wifi_off_rounded, size: 18, color: errColor),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -654,20 +644,17 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
   }
 
   Widget _buildInfoNoteBanner(bool isDark) {
+    final warnColor = AppColors.warningCol(isDark);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: AppColors.warningAmber.withOpacity(isDark ? 0.16 : 0.1),
+        color: warnColor.withValues(alpha: isDark ? 0.14 : 0.1),
         borderRadius: AppRadius.roundedMd,
-        border: Border.all(color: AppColors.warningAmber.withOpacity(0.35)),
+        border: Border.all(color: warnColor.withValues(alpha: 0.35)),
       ),
       child: Row(
         children: [
-          const Icon(
-            Icons.info_outline_rounded,
-            size: 16,
-            color: AppColors.warningAmber,
-          ),
+          Icon(Icons.info_outline_rounded, size: 16, color: warnColor),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -717,12 +704,8 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                     Icons.keyboard_alt_outlined,
                     size: 18,
                     color: _showManualInput
-                        ? (isDark
-                              ? AppColors.mintAccent
-                              : AppColors.forestGreen)
-                        : (isDark
-                              ? AppColors.darkTextSecondary
-                              : AppColors.lightTextSecondary),
+                        ? AppColors.accent(isDark)
+                        : AppColors.textSecondaryCol(isDark),
                   ),
                   onPressed: () {
                     setState(() => _showManualInput = !_showManualInput);
@@ -801,12 +784,8 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                       final entry = entries[index];
                       final isUser = entry.speaker == VoiceSpeaker.user;
                       final bubbleColor = isUser
-                          ? (isDark
-                                ? AppColors.mintAccent.withOpacity(0.16)
-                                : AppColors.forestGreen.withOpacity(0.09))
-                          : (isDark
-                                ? AppColors.darkCardSubtle
-                                : AppColors.lightCardSubtle);
+                          ? AppColors.accentSubtle(isDark)
+                          : AppColors.elevatedBg(isDark);
 
                       return Align(
                         alignment: isUser
@@ -830,9 +809,7 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
                                 style: TextStyle(
                                   fontSize: 10.5,
                                   fontWeight: FontWeight.w700,
-                                  color: isDark
-                                      ? AppColors.mintAccent
-                                      : AppColors.forestGreen,
+                                  color: AppColors.accent(isDark),
                                 ),
                               ),
                               const SizedBox(height: 2),
@@ -923,7 +900,9 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
               child: ElevatedButton.icon(
                 key: const Key('voice_disconnect_button'),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.negativeRed,
+                  backgroundColor: AppColors.negative(
+                    Theme.of(context).brightness == Brightness.dark,
+                  ),
                   foregroundColor: Colors.white,
                 ),
                 onPressed: () => _controller.disconnect(

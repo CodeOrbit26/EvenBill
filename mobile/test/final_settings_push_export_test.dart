@@ -69,202 +69,202 @@ void main() {
     });
   }
 
-  group('Part 1: RecordSettlementScreen fast loading, filtering & error retry', () {
-    testWidgets(
-      'hydrates cached eligible partners immediately, excludes synthetic/deleted/self, and refreshes once',
-      (tester) async {
-        setSmallScreen(tester);
-        Injection.dataCache.bindOwner('user_1');
-        Injection.dataCache.setProfile(mockAuth.currentUser);
-        Injection.dataCache.setSettlementPartners([
-          const FriendModel(
-            id: 'fr_cached',
-            name: 'Priya Sharma',
-            email: 'priya@evenbill.app',
-            netBalance: 100.0,
-            currency: 'INR',
-          ),
-          FriendModel(
-            id: mockAuth.currentUser.id,
-            name: 'Self User',
-            email: mockAuth.currentUser.email,
-            netBalance: 0.0,
-          ),
-          const FriendModel(
-            id: 'fr_ghost',
-            name: 'Ghost Member',
-            email: 'ghost_99@member.evenbill.local',
-            netBalance: 0.0,
-          ),
-          const FriendModel(
-            id: 'fr_deleted',
-            name: 'Former Member',
-            email: 'deleted_12345678@anonymized.evenbill.app',
-            netBalance: 0.0,
-          ),
-        ]);
-
-        mockSettlement.customPartners = const [
-          FriendModel(
-            id: 'fr_cached',
-            name: 'Priya Sharma',
-            email: 'priya@evenbill.app',
-            netBalance: 100.0,
-            currency: 'INR',
-          ),
-          FriendModel(
-            id: 'fr_cached',
-            name: 'Priya Duplicate',
-            email: 'priya@evenbill.app',
-            netBalance: 100.0,
-            currency: 'INR',
-          ),
-          FriendModel(
-            id: 'fr_ghost',
-            name: 'Ghost Member',
-            email: 'ghost_99@member.evenbill.local',
-            netBalance: 0.0,
-          ),
-        ];
-
-        await tester.pumpWidget(
-          MaterialApp(
-            home: RecordSettlementScreen(
-              onSettled: () {},
-              onBack: () {},
+  group(
+    'Part 1: RecordSettlementScreen fast loading, filtering & error retry',
+    () {
+      testWidgets(
+        'hydrates cached eligible partners immediately, excludes synthetic/deleted/self, and refreshes once',
+        (tester) async {
+          setSmallScreen(tester);
+          Injection.dataCache.bindOwner('user_1');
+          Injection.dataCache.setProfile(mockAuth.currentUser);
+          Injection.dataCache.setSettlementPartners([
+            const FriendModel(
+              id: 'fr_cached',
+              name: 'Priya Sharma',
+              email: 'priya@evenbill.app',
+              netBalance: 100.0,
+              currency: 'INR',
             ),
-          ),
-        );
-        // Immediate frame before pumpAndSettle must already display cached partner, never stuck on "Loading members..."
-        await tester.pump();
-        expect(find.text('Loading members...'), findsNothing);
-        expect(find.text('Priya Sharma'), findsOneWidget);
-        expect(find.text('Ghost Member'), findsNothing);
-        expect(find.text('Former Member'), findsNothing);
-        expect(find.text('Self User'), findsNothing);
-
-        await tester.pumpAndSettle();
-        expect(mockSettlement.partnersFetchCount, 1);
-      },
-    );
-
-    testWidgets(
-      'surfaces retry action on fetch error and recovers cleanly when tapped',
-      (tester) async {
-        setSmallScreen(tester);
-        mockSettlement.partnersError = Exception('Network timeout');
-        mockSettlement.customPartners = const [
-          FriendModel(
-            id: 'fr_1',
-            name: 'Elena Rostova',
-            email: 'elena@example.com',
-            netBalance: 45.0,
-          ),
-        ];
-
-        await tester.pumpWidget(
-          MaterialApp(
-            home: RecordSettlementScreen(
-              onSettled: () {},
-              onBack: () {},
+            FriendModel(
+              id: mockAuth.currentUser.id,
+              name: 'Self User',
+              email: mockAuth.currentUser.email,
+              netBalance: 0.0,
             ),
-          ),
-        );
-        await tester.pumpAndSettle();
+            const FriendModel(
+              id: 'fr_ghost',
+              name: 'Ghost Member',
+              email: 'ghost_99@member.evenbill.local',
+              netBalance: 0.0,
+            ),
+            const FriendModel(
+              id: 'fr_deleted',
+              name: 'Former Member',
+              email: 'deleted_12345678@anonymized.evenbill.app',
+              netBalance: 0.0,
+            ),
+          ]);
 
-        expect(find.text('Loading members...'), findsNothing);
-        expect(find.text('Retry'), findsOneWidget);
+          mockSettlement.customPartners = const [
+            FriendModel(
+              id: 'fr_cached',
+              name: 'Priya Sharma',
+              email: 'priya@evenbill.app',
+              netBalance: 100.0,
+              currency: 'INR',
+            ),
+            FriendModel(
+              id: 'fr_cached',
+              name: 'Priya Duplicate',
+              email: 'priya@evenbill.app',
+              netBalance: 100.0,
+              currency: 'INR',
+            ),
+            FriendModel(
+              id: 'fr_ghost',
+              name: 'Ghost Member',
+              email: 'ghost_99@member.evenbill.local',
+              netBalance: 0.0,
+            ),
+          ];
 
-        mockSettlement.partnersError = null;
-        await tester.tap(find.text('Retry'));
-        await tester.pumpAndSettle();
+          await tester.pumpWidget(
+            MaterialApp(
+              home: RecordSettlementScreen(onSettled: () {}, onBack: () {}),
+            ),
+          );
+          // Immediate frame before pumpAndSettle must already display cached partner, never stuck on "Loading members..."
+          await tester.pump();
+          expect(find.text('Loading members...'), findsNothing);
+          expect(find.text('Priya Sharma'), findsOneWidget);
+          expect(find.text('Ghost Member'), findsNothing);
+          expect(find.text('Former Member'), findsNothing);
+          expect(find.text('Self User'), findsNothing);
 
-        expect(find.text('Retry'), findsNothing);
-        expect(find.text('Elena Rostova'), findsOneWidget);
-      },
-    );
-  });
+          await tester.pumpAndSettle();
+          expect(mockSettlement.partnersFetchCount, 1);
+        },
+      );
+
+      testWidgets(
+        'surfaces retry action on fetch error and recovers cleanly when tapped',
+        (tester) async {
+          setSmallScreen(tester);
+          mockSettlement.partnersError = Exception('Network timeout');
+          mockSettlement.customPartners = const [
+            FriendModel(
+              id: 'fr_1',
+              name: 'Elena Rostova',
+              email: 'elena@example.com',
+              netBalance: 45.0,
+            ),
+          ];
+
+          await tester.pumpWidget(
+            MaterialApp(
+              home: RecordSettlementScreen(onSettled: () {}, onBack: () {}),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.text('Loading members...'), findsNothing);
+          expect(find.text('Retry'), findsOneWidget);
+
+          mockSettlement.partnersError = null;
+          await tester.tap(find.text('Retry'));
+          await tester.pumpAndSettle();
+
+          expect(find.text('Retry'), findsNothing);
+          expect(find.text('Elena Rostova'), findsOneWidget);
+        },
+      );
+    },
+  );
 
   group('Part 2: Push Notification State Machine & Switch States', () {
-    test('resolveFromProbe handles all 6 distinct honest states accurately', () async {
-      // 1. Not configured
-      final sNotCfg = await PushNotificationService.resolveFromProbe(
-        clientConfigured: false,
-        backendPushConfigured: true,
-        pushEnabled: true,
-        checkPermission: () async => (true, false),
-        requestPermission: () async => (true, false),
-        fetchToken: () async => 'tok_1234567890123456',
-        registerToken: (_) async => true,
-      );
-      expect(sNotCfg.status, PushNotificationStatus.notConfigured);
-      expect(sNotCfg.status.label, 'Not configured');
+    test(
+      'resolveFromProbe handles all 6 distinct honest states accurately',
+      () async {
+        // 1. Not configured
+        final sNotCfg = await PushNotificationService.resolveFromProbe(
+          clientConfigured: false,
+          backendPushConfigured: true,
+          pushEnabled: true,
+          checkPermission: () async => (true, false),
+          requestPermission: () async => (true, false),
+          fetchToken: () async => 'tok_1234567890123456',
+          registerToken: (_) async => true,
+        );
+        expect(sNotCfg.status, PushNotificationStatus.notConfigured);
+        expect(sNotCfg.status.label, 'Not configured');
 
-      // 2. Permission required
-      final sReq = await PushNotificationService.resolveFromProbe(
-        clientConfigured: true,
-        backendPushConfigured: true,
-        pushEnabled: true,
-        checkPermission: () async => (false, false),
-        requestPermission: () async => (false, false),
-        fetchToken: () async => null,
-        registerToken: (_) async => true,
-      );
-      expect(sReq.status, PushNotificationStatus.permissionRequired);
-      expect(sReq.status.label, 'Permission required');
+        // 2. Permission required
+        final sReq = await PushNotificationService.resolveFromProbe(
+          clientConfigured: true,
+          backendPushConfigured: true,
+          pushEnabled: true,
+          checkPermission: () async => (false, false),
+          requestPermission: () async => (false, false),
+          fetchToken: () async => null,
+          registerToken: (_) async => true,
+        );
+        expect(sReq.status, PushNotificationStatus.permissionRequired);
+        expect(sReq.status.label, 'Permission required');
 
-      // 3. Permission denied
-      final sDenied = await PushNotificationService.resolveFromProbe(
-        clientConfigured: true,
-        backendPushConfigured: true,
-        pushEnabled: true,
-        checkPermission: () async => (false, true),
-        requestPermission: () async => (false, true),
-        fetchToken: () async => null,
-        registerToken: (_) async => true,
-      );
-      expect(sDenied.status, PushNotificationStatus.permissionDenied);
-      expect(sDenied.status.label, 'Permission denied');
+        // 3. Permission denied
+        final sDenied = await PushNotificationService.resolveFromProbe(
+          clientConfigured: true,
+          backendPushConfigured: true,
+          pushEnabled: true,
+          checkPermission: () async => (false, true),
+          requestPermission: () async => (false, true),
+          fetchToken: () async => null,
+          registerToken: (_) async => true,
+        );
+        expect(sDenied.status, PushNotificationStatus.permissionDenied);
+        expect(sDenied.status.label, 'Permission denied');
 
-      // 4. Device registered (push preference off)
-      final sReg = await PushNotificationService.resolveFromProbe(
-        clientConfigured: true,
-        backendPushConfigured: true,
-        pushEnabled: false,
-        checkPermission: () async => (true, false),
-        requestPermission: () async => (true, false),
-        fetchToken: () async => 'fcm_token_abcdef1234567890',
-        registerToken: (_) async => true,
-      );
-      expect(sReg.status, PushNotificationStatus.deviceRegistered);
-      expect(sReg.status.label, 'Device registered');
+        // 4. Device registered (push preference off)
+        final sReg = await PushNotificationService.resolveFromProbe(
+          clientConfigured: true,
+          backendPushConfigured: true,
+          pushEnabled: false,
+          checkPermission: () async => (true, false),
+          requestPermission: () async => (true, false),
+          fetchToken: () async => 'fcm_token_abcdef1234567890',
+          registerToken: (_) async => true,
+        );
+        expect(sReg.status, PushNotificationStatus.deviceRegistered);
+        expect(sReg.status.label, 'Device registered');
 
-      // 5. Push delivery active
-      final sActive = await PushNotificationService.resolveFromProbe(
-        clientConfigured: true,
-        backendPushConfigured: true,
-        pushEnabled: true,
-        checkPermission: () async => (true, false),
-        requestPermission: () async => (true, false),
-        fetchToken: () async => 'fcm_token_abcdef1234567890',
-        registerToken: (_) async => true,
-      );
-      expect(sActive.status, PushNotificationStatus.pushDeliveryActive);
-      expect(sActive.status.label, 'Push delivery active');
+        // 5. Push delivery active
+        final sActive = await PushNotificationService.resolveFromProbe(
+          clientConfigured: true,
+          backendPushConfigured: true,
+          pushEnabled: true,
+          checkPermission: () async => (true, false),
+          requestPermission: () async => (true, false),
+          fetchToken: () async => 'fcm_token_abcdef1234567890',
+          registerToken: (_) async => true,
+        );
+        expect(sActive.status, PushNotificationStatus.pushDeliveryActive);
+        expect(sActive.status.label, 'Push delivery active');
 
-      // 6. Temporarily unavailable
-      final sUnavail = await PushNotificationService.resolveFromProbe(
-        clientConfigured: true,
-        backendPushConfigured: true,
-        pushEnabled: true,
-        checkPermission: () async => (true, false),
-        requestPermission: () async => (true, false),
-        fetchToken: () async => null,
-        registerToken: (_) async => true,
-      );
-      expect(sUnavail.status, PushNotificationStatus.temporarilyUnavailable);
-      expect(sUnavail.status.label, 'Temporarily unavailable');
-    });
+        // 6. Temporarily unavailable
+        final sUnavail = await PushNotificationService.resolveFromProbe(
+          clientConfigured: true,
+          backendPushConfigured: true,
+          pushEnabled: true,
+          checkPermission: () async => (true, false),
+          requestPermission: () async => (true, false),
+          fetchToken: () async => null,
+          registerToken: (_) async => true,
+        );
+        expect(sUnavail.status, PushNotificationStatus.temporarilyUnavailable);
+        expect(sUnavail.status.label, 'Temporarily unavailable');
+      },
+    );
 
     testWidgets(
       'ProfileSettingsScreen displays active push status pill and accurate toggle enablement',
@@ -319,52 +319,49 @@ void main() {
       },
     );
 
-    test(
-      'buffers cold-start notification tap until handler attaches and decodes payloads',
-      () async {
-        final decodedJson =
-            PushNotificationService.decodeLocalNotificationPayload(
-              '{"deep_link":"/expenses/exp_9","expense_id":"exp_9","group_id":"grp_4"}',
-            );
-        expect(decodedJson.$1, '/expenses/exp_9');
-        expect(decodedJson.$2['expense_id'], 'exp_9');
-        expect(decodedJson.$2['group_id'], 'grp_4');
+    test('buffers cold-start notification tap until handler attaches and decodes payloads', () async {
+      final decodedJson =
+          PushNotificationService.decodeLocalNotificationPayload(
+            '{"deep_link":"/expenses/exp_9","expense_id":"exp_9","group_id":"grp_4"}',
+          );
+      expect(decodedJson.$1, '/expenses/exp_9');
+      expect(decodedJson.$2['expense_id'], 'exp_9');
+      expect(decodedJson.$2['group_id'], 'grp_4');
 
-        final decodedFallback =
-            PushNotificationService.decodeLocalNotificationPayload(
-              '/notifications',
-            );
-        expect(decodedFallback.$1, '/notifications');
-        expect(decodedFallback.$2['deep_link'], '/notifications');
+      final decodedFallback =
+          PushNotificationService.decodeLocalNotificationPayload(
+            '/notifications',
+          );
+      expect(decodedFallback.$1, '/notifications');
+      expect(decodedFallback.$2['deep_link'], '/notifications');
 
-        PushNotificationService.dispatchNotificationTap('/groups/grp_4', const {
-          'group_id': 'grp_4',
-        });
+      PushNotificationService.dispatchNotificationTap('/groups/grp_4', const {
+        'group_id': 'grp_4',
+      });
 
-        String? capturedLink;
-        Map<String, dynamic>? capturedData;
-        PushNotificationService.setOnNotificationTap((link, data) {
-          capturedLink = link;
-          capturedData = data;
-        });
-        await Future<void>.delayed(Duration.zero);
+      String? capturedLink;
+      Map<String, dynamic>? capturedData;
+      PushNotificationService.setOnNotificationTap((link, data) {
+        capturedLink = link;
+        capturedData = data;
+      });
+      await Future<void>.delayed(Duration.zero);
 
-        expect(capturedLink, '/groups/grp_4');
-        expect(capturedData?['group_id'], 'grp_4');
+      expect(capturedLink, '/groups/grp_4');
+      expect(capturedData?['group_id'], 'grp_4');
 
-        PushNotificationService.dispatchNotificationTap(
-          '/groups/grp_stale',
-          const {'group_id': 'grp_stale'},
-        );
-        await PushNotificationService.unregisterOnLogout();
-        String? postLogoutLink;
-        PushNotificationService.setOnNotificationTap((link, _) {
-          postLogoutLink = link;
-        });
-        await Future<void>.delayed(Duration.zero);
-        expect(postLogoutLink, isNull);
-      },
-    );
+      PushNotificationService.dispatchNotificationTap(
+        '/groups/grp_stale',
+        const {'group_id': 'grp_stale'},
+      );
+      await PushNotificationService.unregisterOnLogout();
+      String? postLogoutLink;
+      PushNotificationService.setOnNotificationTap((link, _) {
+        postLogoutLink = link;
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(postLogoutLink, isNull);
+    });
 
     testWidgets(
       'AppNavigationShell hydrates notification preferences on cold start and tracks one-time permission prompt',
@@ -469,7 +466,11 @@ void main() {
           required mimeType,
           required subject,
         }) async {
-          sharedFiles.add({'filename': filename, 'content': content, 'mimeType': mimeType});
+          sharedFiles.add({
+            'filename': filename,
+            'content': content,
+            'mimeType': mimeType,
+          });
         });
 
         await tester.pumpWidget(
@@ -567,7 +568,9 @@ void main() {
         expect(find.byType(HelpFaqScreen), findsOneWidget);
         expect(find.text('Getting Started'), findsOneWidget);
         expect(find.text('EvenBill Voice'), findsOneWidget);
-        await tester.tap(find.text('How do I create a group and invite people?'));
+        await tester.tap(
+          find.text('How do I create a group and invite people?'),
+        );
         await tester.pumpAndSettle();
         expect(find.textContaining('+ Add Member'), findsOneWidget);
         await tester.pageBack();
@@ -577,7 +580,10 @@ void main() {
         await tester.tap(find.text('Terms of Service'));
         await tester.pumpAndSettle();
         expect(find.byType(LegalDocumentScreen), findsOneWidget);
-        expect(find.textContaining('requires formal legal review'), findsOneWidget);
+        expect(
+          find.textContaining('requires formal legal review'),
+          findsOneWidget,
+        );
         await tester.pageBack();
         await tester.pumpAndSettle();
 
@@ -600,7 +606,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(PrivacyDataProtectionScreen), findsOneWidget);
         expect(find.text('Voice Privacy'), findsOneWidget);
-        expect(find.byKey(const Key('privacy_export_data_tile')), findsOneWidget);
+        expect(
+          find.byKey(const Key('privacy_export_data_tile')),
+          findsOneWidget,
+        );
         await tester.pageBack();
         await tester.pumpAndSettle();
 

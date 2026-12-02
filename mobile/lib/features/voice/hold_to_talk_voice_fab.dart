@@ -25,65 +25,74 @@ class HoldToTalkVoiceFab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+    final idleIconColor = isDark
+        ? AppColors.darkTextSecondary
+        : AppColors.forestGreen;
 
     return Semantics(
-      label: 'EvenBill Voice. Press and hold to speak, or tap for voice options.',
+      label:
+          'EvenBill Voice. Press and hold to speak, or tap for voice options.',
       button: true,
       child: Tooltip(
         message: 'EvenBill Voice',
         child: RawGestureDetector(
           gestures: <Type, GestureRecognizerFactory>{
-            TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
-              () => TapGestureRecognizer(),
-              (instance) {
-                instance.onTap = onQuickTap;
-              },
-            ),
+            TapGestureRecognizer:
+                GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                  () => TapGestureRecognizer(),
+                  (instance) {
+                    instance.onTap = onQuickTap;
+                  },
+                ),
             LongPressGestureRecognizer:
-                GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
-              () => LongPressGestureRecognizer(
-                duration: const Duration(milliseconds: 220),
-              ),
-              (instance) {
-                instance.onLongPressStart = (_) {
-                  HapticFeedback.mediumImpact();
-                  onHoldStart();
-                };
-                instance.onLongPressEnd = (_) => onHoldEnd();
-                instance.onLongPressCancel = () => onHoldCancel();
-              },
-            ),
+                GestureRecognizerFactoryWithHandlers<
+                  LongPressGestureRecognizer
+                >(
+                  () => LongPressGestureRecognizer(
+                    duration: const Duration(milliseconds: 220),
+                  ),
+                  (instance) {
+                    instance.onLongPressStart = (_) {
+                      HapticFeedback.mediumImpact();
+                      onHoldStart();
+                    };
+                    instance.onLongPressEnd = (_) => onHoldEnd();
+                    instance.onLongPressCancel = () => onHoldCancel();
+                  },
+                ),
           },
           child: AnimatedContainer(
             key: const Key('voice_fab'),
             duration: const Duration(milliseconds: 140),
-            width: isHolding ? 62 : 56,
-            height: isHolding ? 62 : 56,
+            width: isHolding ? 54 : 46,
+            height: isHolding ? 54 : 46,
             decoration: BoxDecoration(
               color: isHolding
-                  ? AppColors.negativeRed
+                  ? AppColors.negative(isDark)
                   : (isDark ? AppColors.darkCard : Colors.white),
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(
                 color: isHolding
-                    ? AppColors.negativeRed
-                    : accent.withValues(alpha: 0.4),
-                width: isHolding ? 2 : 1.2,
+                    ? AppColors.negative(isDark)
+                    : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                width: isHolding ? 1.5 : 1.0,
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: (isHolding ? AppColors.negativeRed : Colors.black)
-                      .withValues(alpha: isHolding ? 0.35 : 0.16),
-                  blurRadius: isHolding ? 16 : 8,
-                  offset: const Offset(0, 3),
-                ),
-              ],
+              boxShadow: isDark
+                  ? null
+                  : [
+                      BoxShadow(
+                        color:
+                            (isHolding ? AppColors.negativeRed : Colors.black)
+                                .withValues(alpha: isHolding ? 0.30 : 0.12),
+                        blurRadius: isHolding ? 14 : 8,
+                        offset: const Offset(0, 3),
+                      ),
+                    ],
             ),
             child: Icon(
               isHolding ? Icons.mic_rounded : Icons.graphic_eq_rounded,
-              size: 26,
-              color: isHolding ? Colors.white : accent,
+              size: 21,
+              color: isHolding ? Colors.white : idleIconColor,
             ),
           ),
         ),

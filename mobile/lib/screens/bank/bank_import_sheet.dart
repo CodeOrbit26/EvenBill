@@ -86,7 +86,9 @@ class _BankImportSheetState extends State<BankImportSheet> {
                   children: [
                     Icon(
                       Icons.account_balance_rounded,
-                      color: AppColors.primaryForest,
+                      color: AppColors.accent(
+                        Theme.of(context).brightness == Brightness.dark,
+                      ),
                     ),
                     const SizedBox(width: AppSpacing.sm),
                     Flexible(
@@ -94,9 +96,9 @@ class _BankImportSheetState extends State<BankImportSheet> {
                         'Bank Import (Open Banking)',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: AppTypography.titleMedium().copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
+                        style: AppTypography.titleMedium(
+                          Theme.of(context).brightness == Brightness.dark,
+                        ).copyWith(fontWeight: FontWeight.bold),
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -131,16 +133,23 @@ class _BankImportSheetState extends State<BankImportSheet> {
           const SizedBox(height: AppSpacing.md),
           Text(
             'Available Verified Transactions',
-            style: AppTypography.titleSmall().copyWith(
-              fontWeight: FontWeight.bold,
-            ),
+            style: AppTypography.titleSmall(
+              Theme.of(context).brightness == Brightness.dark,
+            ).copyWith(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: AppSpacing.xs),
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : _error != null
-                ? Center(child: Text(_error!, style: AppTypography.bodySmall()))
+                ? Center(
+                    child: Text(
+                      _error!,
+                      style: AppTypography.bodySmall(
+                        Theme.of(context).brightness == Brightness.dark,
+                      ),
+                    ),
+                  )
                 : _transactions.isEmpty
                 ? const Center(
                     child: Text(
@@ -152,6 +161,9 @@ class _BankImportSheetState extends State<BankImportSheet> {
                     separatorBuilder: (context, _) =>
                         const SizedBox(height: AppSpacing.xs),
                     itemBuilder: (context, index) {
+                      final isDark =
+                          Theme.of(context).brightness == Brightness.dark;
+                      final accent = AppColors.accent(isDark);
                       final tx = _transactions[index];
                       return Card(
                         shape: RoundedRectangleBorder(
@@ -159,24 +171,21 @@ class _BankImportSheetState extends State<BankImportSheet> {
                         ),
                         child: ListTile(
                           leading: CircleAvatar(
-                            backgroundColor: AppColors.mintAccent.withOpacity(
-                              0.3,
-                            ),
+                            backgroundColor: AppColors.accentSubtle(isDark),
                             child: Icon(
                               Icons.account_balance_wallet_rounded,
-                              color: AppColors.primaryForest,
+                              color: accent,
                               size: 20,
                             ),
                           ),
                           title: Text(
                             tx.merchantName,
-                            style: AppTypography.bodyMedium().copyWith(
-                              fontWeight: FontWeight.bold,
-                            ),
+                            style: AppTypography.bodyMedium(isDark)
+                                .copyWith(fontWeight: FontWeight.bold),
                           ),
                           subtitle: Text(
                             '${tx.category} • ${tx.date}',
-                            style: AppTypography.bodySmall(),
+                            style: AppTypography.bodySmall(isDark),
                           ),
                           trailing: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -184,16 +193,14 @@ class _BankImportSheetState extends State<BankImportSheet> {
                             children: [
                               Text(
                                 '${tx.currency} ${tx.amount.toStringAsFixed(2)}',
-                                style: AppTypography.bodyMedium().copyWith(
-                                  fontWeight: FontWeight.bold,
-                                ),
+                                style: AppTypography.bodyMedium(isDark)
+                                    .copyWith(fontWeight: FontWeight.bold),
                               ),
                               const SizedBox(height: 2),
                               Text(
                                 'Tap to import',
-                                style: AppTypography.labelSmall().copyWith(
-                                  color: AppColors.secondaryEvergreen,
-                                ),
+                                style: AppTypography.labelSmall(isDark)
+                                    .copyWith(color: accent),
                               ),
                             ],
                           ),
@@ -212,13 +219,19 @@ class _BankImportSheetState extends State<BankImportSheet> {
   }
 
   Widget _buildComplianceCard(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final badgeAccent = AppColors.accent(isDark);
     return Container(
       padding: const EdgeInsets.all(AppSpacing.sm),
       decoration: BoxDecoration(
-        color: AppColors.secondaryEvergreen.withOpacity(0.08),
+        color: isDark
+            ? AppColors.darkSurface
+            : AppColors.secondaryEvergreen.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: AppColors.secondaryEvergreen.withOpacity(0.2),
+          color: isDark
+              ? AppColors.darkBorder
+              : AppColors.secondaryEvergreen.withValues(alpha: 0.2),
         ),
       ),
       child: Column(
@@ -226,18 +239,12 @@ class _BankImportSheetState extends State<BankImportSheet> {
         children: [
           Row(
             children: [
-              Icon(
-                Icons.verified_user_rounded,
-                size: 16,
-                color: AppColors.secondaryEvergreen,
-              ),
+              Icon(Icons.verified_user_rounded, size: 16, color: badgeAccent),
               const SizedBox(width: AppSpacing.xs),
               Text(
                 'Open Banking / PSD2 Compliance Framework',
-                style: AppTypography.labelSmall().copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.secondaryEvergreen,
-                ),
+                style: AppTypography.labelSmall(isDark)
+                    .copyWith(fontWeight: FontWeight.bold, color: badgeAccent),
               ),
             ],
           ),
@@ -245,16 +252,16 @@ class _BankImportSheetState extends State<BankImportSheet> {
             const SizedBox(height: 2),
             Text(
               'Provider: ${_status!.providerName}',
-              style: AppTypography.labelSmall().copyWith(
+              style: AppTypography.labelSmall(isDark).copyWith(
                 fontSize: 10,
-                color: AppColors.secondaryEvergreen,
+                color: AppColors.textSecondaryCol(isDark),
               ),
             ),
           ],
           const SizedBox(height: 4),
           Text(
             'Read-only financial transactions are synced through approved institutional providers. Sandbox preview only: sample transactions shown until live institutional Open Banking credentials are connected.',
-            style: AppTypography.bodySmall().copyWith(fontSize: 11),
+            style: AppTypography.bodySmall(isDark).copyWith(fontSize: 11),
           ),
         ],
       ),

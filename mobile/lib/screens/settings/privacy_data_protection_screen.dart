@@ -12,7 +12,7 @@ class PrivacyDataProtectionScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+    final accent = AppColors.accent(isDark);
 
     return SettingsSubpageScaffold(
       title: 'Privacy & Data Protection',
@@ -97,12 +97,12 @@ class PrivacyDataProtectionScreen extends StatelessWidget {
                 onTap: () => showDataExportSheet(context),
               ),
               const Divider(height: 1),
-              const SettingsDetailParagraph(
+              SettingsDetailParagraph(
                 icon: Icons.delete_sweep_outlined,
                 title: 'Account Erasure & Shared Ledger Invariant',
                 body:
                     'When an account is deleted via the GDPR erasure endpoint, personal profile details and active device push tokens are scrubbed and login access is deactivated, while shared mathematical ledger totals remain consistent for remaining group members.',
-                iconColor: AppColors.warningAmber,
+                iconColor: AppColors.warningCol(isDark),
               ),
             ],
           ),

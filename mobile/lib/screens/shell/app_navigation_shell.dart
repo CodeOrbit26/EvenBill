@@ -6,6 +6,7 @@ import '../../core/di/injection.dart';
 import '../../core/services/app_data_cache.dart';
 import '../../core/services/push_notification_service.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/widgets/logo/evenbill_logo.dart';
 import '../../core/models/group_model.dart';
@@ -71,6 +72,7 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
   late String _activeCurrency;
   late GroupLoadStatus _groupLoadStatus;
   int _unreadNotifications = 0;
+  int _groupRefreshTrigger = 0;
 
   // Settlement prefill
   FriendModel? _settlementFriend;
@@ -246,25 +248,21 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
       var prefs = Injection.dataCache.cachedNotificationPreferences;
       if (prefs == null ||
           !Injection.dataCache.isNotificationPreferencesFresh()) {
-        final fetched = await Injection.dataCache
-            .deduplicate<NotificationPreferenceModel?>(
+        final fresh = await Injection.dataCache
+            .deduplicate<NotificationPreferenceModel>(
               'profile:notification_prefs',
-              () => Injection.notificationRepository
-                  .getPreferences()
-                  .timeout(const Duration(seconds: 12))
-                  .then<NotificationPreferenceModel?>((value) => value)
-                  .catchError((_) => null),
+              () => Injection.notificationRepository.getPreferences().timeout(
+                const Duration(seconds: 12),
+              ),
             );
-        if (fetched != null) {
-          prefs = fetched;
-          Injection.dataCache.setNotificationPreferences(fetched);
-        }
+        Injection.dataCache.setNotificationPreferences(fresh);
+        prefs = fresh;
       }
 
       if (!mounted) return;
 
-      final backendConfigured = prefs?.pushConfigured ?? false;
-      final pushEnabled = prefs?.pushEnabled ?? true;
+      final backendConfigured = prefs.pushConfigured;
+      final pushEnabled = prefs.pushEnabled;
       var shouldRequestPermission = false;
       if (backendConfigured && pushEnabled) {
         final alreadyPrompted = await Injection.tokenStorage
@@ -455,6 +453,130 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     });
   }
 
+  Widget _buildAddExpenseScreen() {
+    return AddEditExpenseScreen(
+      initialExpense: _selectedExpense,
+      initialVoiceDraft: _pendingVoiceDraft,
+      preselectedGroupId:
+          _selectedGroup?.id ?? _pendingVoiceDraft?.group?.groupId,
+      preselectedCurrency:
+          _selectedExpense?.currency ??
+          _pendingVoiceDraft?.currency ??
+          _activeCurrency,
+      onSaved: () {
+        Injection.dataCache.invalidateAfterMutation();
+        setState(() {
+          _groupRefreshTrigger++;
+          _isAddingExpense = false;
+          _selectedExpense = null;
+          _pendingVoiceDraft = null;
+        });
+      },
+      onBack: () => setState(() {
+        _isAddingExpense = false;
+        _selectedExpense = null;
+        _pendingVoiceDraft = null;
+      }),
+    );
+  }
+
+  Widget _buildRecordSettlementScreen() {
+    return RecordSettlementScreen(
+      preselectedFriend: _settlementFriend ?? _selectedFriend,
+      preselectedRecipientId: _settlementRecipientId,
+      preselectedRecipientName: _settlementRecipientName,
+      preselectedAmount: _settlementAmount,
+      preselectedCurrency: _settlementCurrency,
+      preselectedGroupId: _settlementGroupId,
+      onSettled: () {
+        Injection.dataCache.invalidateAfterMutation();
+        setState(() {
+          _groupRefreshTrigger++;
+          _isRecordingSettlement = false;
+          _settlementFriend = null;
+          _settlementRecipientId = null;
+          _settlementRecipientName = null;
+        });
+      },
+      onBack: () => setState(() {
+        _isRecordingSettlement = false;
+        _settlementFriend = null;
+        _settlementRecipientId = null;
+        _settlementRecipientName = null;
+      }),
+    );
+  }
+
+  Widget _buildExpenseDetailsScreen() {
+    return ExpenseDetailsScreen(
+      expense: _selectedExpense!,
+      onEdit: () => setState(() => _isAddingExpense = true),
+      onDelete: () {
+        Injection.dataCache.invalidateAfterMutation();
+        setState(() {
+          _groupRefreshTrigger++;
+          _selectedExpense = null;
+        });
+      },
+      onBack: () => setState(() => _selectedExpense = null),
+    );
+  }
+
+  Widget _buildGroupDetailsScreen() {
+    final group = _selectedGroup!;
+    return GroupDetailsScreen(
+      key: ValueKey('group_details_${group.id}'),
+      group: group,
+      refreshTrigger: _groupRefreshTrigger,
+      onAddExpense: () => _requestAddExpense(forGroup: group),
+      onExpenseTap: (exp) => setState(() => _selectedExpense = exp),
+      onSettleUp: () =>
+          _openSettlement(currency: group.currency, groupId: group.id),
+      onSettleDebt:
+          (debtorId, debtorName, creditorId, creditorName, amount, currency) {
+            final currentUid = Injection.dataCache.cachedProfile?.id;
+            if (currentUid != null && creditorId == currentUid) {
+              _openSettlement(
+                friend: FriendModel(
+                  id: debtorId,
+                  name: debtorName,
+                  email: '',
+                  netBalance: amount,
+                  currency: currency,
+                ),
+                currency: currency,
+                groupId: group.id,
+              );
+            } else {
+              _openSettlement(
+                friend: FriendModel(
+                  id: creditorId,
+                  name: creditorName,
+                  email: '',
+                  netBalance: -amount,
+                  currency: currency,
+                ),
+                recipientId: creditorId,
+                recipientName: creditorName,
+                amount: amount,
+                currency: currency,
+                groupId: group.id,
+              );
+            }
+          },
+      onGroupUpdated: (updatedGroup) {
+        if (mounted) {
+          setState(() => _selectedGroup = updatedGroup);
+        }
+      },
+      onBack: () {
+        setState(() {
+          _selectedGroup = null;
+        });
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -497,131 +619,45 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
         onPaymentRecorded: (exp) {
           Injection.dataCache.invalidateAfterMutation();
           setState(() {
+            _groupRefreshTrigger++;
             _isScanningAndPaying = false;
           });
         },
       );
     }
 
-    if (_isAddingExpense) {
-      return AddEditExpenseScreen(
-        initialExpense: _selectedExpense,
-        initialVoiceDraft: _pendingVoiceDraft,
-        preselectedGroupId:
-            _selectedGroup?.id ?? _pendingVoiceDraft?.group?.groupId,
-        preselectedCurrency:
-            _selectedExpense?.currency ??
-            _pendingVoiceDraft?.currency ??
-            _activeCurrency,
-        onSaved: () {
-          Injection.dataCache.invalidateAfterMutation();
-          setState(() {
-            _isAddingExpense = false;
-            _selectedExpense = null;
-            _pendingVoiceDraft = null;
-          });
-        },
-        onBack: () => setState(() {
-          _isAddingExpense = false;
-          _selectedExpense = null;
-          _pendingVoiceDraft = null;
-        }),
+    if (_selectedGroup != null && _selectedFriend == null) {
+      final hasChildOverlay =
+          _isAddingExpense ||
+          _isRecordingSettlement ||
+          _selectedExpense != null;
+      return Stack(
+        children: [
+          Offstage(
+            offstage: hasChildOverlay,
+            child: TickerMode(
+              enabled: !hasChildOverlay,
+              child: _buildGroupDetailsScreen(),
+            ),
+          ),
+          if (_selectedExpense != null && !_isAddingExpense)
+            _buildExpenseDetailsScreen(),
+          if (_isRecordingSettlement) _buildRecordSettlementScreen(),
+          if (_isAddingExpense) _buildAddExpenseScreen(),
+        ],
       );
+    }
+
+    if (_isAddingExpense) {
+      return _buildAddExpenseScreen();
     }
 
     if (_isRecordingSettlement) {
-      return RecordSettlementScreen(
-        preselectedFriend: _settlementFriend ?? _selectedFriend,
-        preselectedRecipientId: _settlementRecipientId,
-        preselectedRecipientName: _settlementRecipientName,
-        preselectedAmount: _settlementAmount,
-        preselectedCurrency: _settlementCurrency,
-        preselectedGroupId: _settlementGroupId,
-        onSettled: () {
-          Injection.dataCache.invalidateAfterMutation();
-          setState(() {
-            _isRecordingSettlement = false;
-            _settlementFriend = null;
-            _settlementRecipientId = null;
-            _settlementRecipientName = null;
-          });
-        },
-        onBack: () => setState(() {
-          _isRecordingSettlement = false;
-          _settlementFriend = null;
-          _settlementRecipientId = null;
-          _settlementRecipientName = null;
-        }),
-      );
+      return _buildRecordSettlementScreen();
     }
 
     if (_selectedExpense != null) {
-      return ExpenseDetailsScreen(
-        expense: _selectedExpense!,
-        onEdit: () => setState(() => _isAddingExpense = true),
-        onDelete: () {
-          Injection.dataCache.invalidateAfterMutation();
-          setState(() {
-            _selectedExpense = null;
-          });
-        },
-        onBack: () => setState(() => _selectedExpense = null),
-      );
-    }
-
-    if (_selectedGroup != null) {
-      return GroupDetailsScreen(
-        group: _selectedGroup!,
-        onAddExpense: () => _requestAddExpense(forGroup: _selectedGroup),
-        onExpenseTap: (exp) => setState(() => _selectedExpense = exp),
-        onSettleUp: () => _openSettlement(
-          currency: _selectedGroup!.currency,
-          groupId: _selectedGroup!.id,
-        ),
-        onSettleDebt:
-            (debtorId, debtorName, creditorId, creditorName, amount, currency) {
-              final currentUid = Injection.dataCache.cachedProfile?.id;
-              if (currentUid != null && creditorId == currentUid) {
-                _openSettlement(
-                  friend: FriendModel(
-                    id: debtorId,
-                    name: debtorName,
-                    email: '',
-                    netBalance: amount,
-                    currency: currency,
-                  ),
-                  currency: currency,
-                  groupId: _selectedGroup!.id,
-                );
-              } else {
-                _openSettlement(
-                  friend: FriendModel(
-                    id: creditorId,
-                    name: creditorName,
-                    email: '',
-                    netBalance: -amount,
-                    currency: currency,
-                  ),
-                  recipientId: creditorId,
-                  recipientName: creditorName,
-                  amount: amount,
-                  currency: currency,
-                  groupId: _selectedGroup!.id,
-                );
-              }
-            },
-        onGroupUpdated: (updatedGroup) {
-          if (mounted) {
-            setState(() => _selectedGroup = updatedGroup);
-          }
-        },
-        onBack: () {
-          Injection.dataCache.invalidateAfterMutation();
-          setState(() {
-            _selectedGroup = null;
-          });
-        },
-      );
+      return _buildExpenseDetailsScreen();
     }
 
     if (_selectedFriend != null) {
@@ -654,6 +690,16 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
       appBar: _currentIndex == 0
           ? AppBar(
               title: const EvenBillLogo(size: 28, showWordmark: true),
+              bottom: isDark
+                  ? const PreferredSize(
+                      preferredSize: Size.fromHeight(1),
+                      child: Divider(
+                        height: 1,
+                        thickness: 1,
+                        color: AppColors.darkDivider,
+                      ),
+                    )
+                  : null,
               actions: [
                 IconButton(
                   icon: const Icon(Icons.search_rounded),
@@ -763,13 +809,13 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
                         FloatingActionButton.extended(
                           key: const Key('add_expense_fab'),
                           heroTag: 'add_expense_fab',
-                          backgroundColor: isDark
-                              ? AppColors.mintAccent
-                              : AppColors.forestGreen,
-                          foregroundColor: isDark
-                              ? AppColors.darkBackground
-                              : Colors.white,
-                          icon: const Icon(Icons.add_rounded, size: 22),
+                          backgroundColor: AppColors.accent(isDark),
+                          foregroundColor: AppColors.onAccent(isDark),
+                          elevation: isDark ? 0 : 4,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: AppRadius.roundedMd,
+                          ),
+                          icon: const Icon(Icons.add_rounded, size: 20),
                           label: const Text(
                             'Add Expense',
                             style: TextStyle(fontWeight: FontWeight.w700),
@@ -783,26 +829,46 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
             )
           : null,
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (idx) => setState(() => _currentIndex = idx),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard_rounded),
-            label: 'Overview',
+      bottomNavigationBar: ColoredBox(
+        color: AppColors.surfaceBg(isDark),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(
+                color: isDark
+                    ? AppColors.darkBorder
+                    : AppColors.lightBorderSubtle,
+                width: 1,
+              ),
+            ),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.group_outlined),
-            selectedIcon: Icon(Icons.group_rounded),
-            label: 'Groups',
+          child: SafeArea(
+            top: false,
+            child: NavigationBar(
+              key: const Key('main_bottom_navigation_bar'),
+              selectedIndex: _currentIndex,
+              onDestinationSelected: (idx) =>
+                  setState(() => _currentIndex = idx),
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.dashboard_outlined),
+                  selectedIcon: Icon(Icons.dashboard_rounded),
+                  label: 'Overview',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.group_outlined),
+                  selectedIcon: Icon(Icons.group_rounded),
+                  label: 'Groups',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.settings_outlined),
+                  selectedIcon: Icon(Icons.settings_rounded),
+                  label: 'Settings',
+                ),
+              ],
+            ),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings_rounded),
-            label: 'Settings',
-          ),
-        ],
+        ),
       ),
     );
   }
