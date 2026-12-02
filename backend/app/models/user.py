@@ -44,6 +44,12 @@ class Profile(Base):
 
     # Relationships
     subscriptions = relationship("Subscription", back_populates="user", cascade="all, delete-orphan")
+    admin_subscription_grants = relationship(
+        "AdminSubscriptionGrant",
+        foreign_keys="AdminSubscriptionGrant.user_id",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
     group_memberships = relationship("GroupMember", back_populates="user", cascade="all, delete-orphan")
     notification_preferences = relationship("NotificationPreference", back_populates="user", uselist=False, cascade="all, delete-orphan")
 

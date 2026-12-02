@@ -19,6 +19,7 @@ class NotificationPreference(Base):
     expense_added: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     settlement_recorded: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     group_invitations: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    friend_requests: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     weekly_digest: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

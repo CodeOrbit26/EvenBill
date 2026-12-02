@@ -53,6 +53,8 @@ class NotificationType:
     EXPENSE_UPDATED = "EXPENSE_UPDATED"
     EXPENSE_DELETED = "EXPENSE_DELETED"
     SETTLEMENT_RECORDED = "SETTLEMENT_RECORDED"
+    FRIEND_REQUEST_SENT = "FRIEND_REQUEST_SENT"
+    FRIEND_REQUEST_ACCEPTED = "FRIEND_REQUEST_ACCEPTED"
 
 
 class NotificationService:
@@ -82,6 +84,7 @@ class NotificationService:
                 expense_added=True,
                 settlement_recorded=True,
                 group_invitations=True,
+                friend_requests=True,
                 weekly_digest=True,
             )
             db.add(prefs)
@@ -123,6 +126,11 @@ class NotificationService:
             return bool(prefs.expense_added), push_enabled
         if notification_type == NotificationType.SETTLEMENT_RECORDED:
             return bool(prefs.settlement_recorded), push_enabled
+        if notification_type in (
+            NotificationType.FRIEND_REQUEST_SENT,
+            NotificationType.FRIEND_REQUEST_ACCEPTED,
+        ):
+            return bool(getattr(prefs, "friend_requests", True)), push_enabled
         return True, push_enabled
 
     @staticmethod
@@ -627,4 +635,58 @@ class NotificationService:
                 "currency": currency,
             },
             dedupe_key=f"settlement:{settlement_id}:{other_uid}",
+        )
+
+    @classmethod
+    async def notify_friend_request_sent(
+        cls,
+        db: AsyncSession,
+        *,
+        friendship_id: str,
+        sender: User,
+        recipient: User,
+    ) -> Optional[Notification]:
+        if not recipient.id or recipient.id == sender.id:
+            return None
+        return await cls.create_notification(
+            db,
+            recipient_user_id=recipient.id,
+            actor_user_id=sender.id,
+            notification_type=NotificationType.FRIEND_REQUEST_SENT,
+            title="New friend request",
+            body=f"{sender.full_name} sent you a friend request on EvenBill.",
+            deep_link="/friends",
+            metadata={
+                "friendship_id": friendship_id,
+                "sender_id": sender.id,
+                "sender_name": sender.full_name,
+            },
+            dedupe_key=f"friend_req:{friendship_id}",
+        )
+
+    @classmethod
+    async def notify_friend_request_accepted(
+        cls,
+        db: AsyncSession,
+        *,
+        friendship_id: str,
+        accepter: User,
+        requester_id: str,
+    ) -> Optional[Notification]:
+        if not requester_id or requester_id == accepter.id:
+            return None
+        return await cls.create_notification(
+            db,
+            recipient_user_id=requester_id,
+            actor_user_id=accepter.id,
+            notification_type=NotificationType.FRIEND_REQUEST_ACCEPTED,
+            title="Friend request accepted",
+            body=f"{accepter.full_name} accepted your friend request.",
+            deep_link=f"/friends/{accepter.id}",
+            metadata={
+                "friendship_id": friendship_id,
+                "friend_id": accepter.id,
+                "friend_name": accepter.full_name,
+            },
+            dedupe_key=f"friend_acc:{friendship_id}",
         )

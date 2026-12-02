@@ -292,7 +292,11 @@ class AuthService:
             subject=user.id,
             secret_key=settings.SECRET_KEY,
             algorithm=settings.ALGORITHM,
-            expires_delta=access_token_expires
+            expires_delta=access_token_expires,
+            extra_claims={
+                "email": user.email.lower().strip(),
+                "email_verified": bool(user.is_verified),
+            },
         )
         refresh_token = SecurityUtils.create_refresh_token(
             subject=user.id,
@@ -366,7 +370,11 @@ class AuthService:
             subject=user.id,
             secret_key=settings.SECRET_KEY,
             algorithm=settings.ALGORITHM,
-            expires_delta=access_token_expires
+            expires_delta=access_token_expires,
+            extra_claims={
+                "email": user.email.lower().strip(),
+                "email_verified": bool(user.is_verified),
+            },
         )
         new_refresh_token = SecurityUtils.create_refresh_token(
             subject=user.id,
@@ -420,6 +428,12 @@ class AuthService:
         db: AsyncSession,
         data: OAuthLoginRequest
     ) -> Tuple[User, Token]:
+        if settings.is_production:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Unverified backend OAuth fallback is disabled in production. Sign in through Supabase OAuth.",
+            )
+
         provider = data.provider.lower().strip()
         if provider not in ("google", "apple"):
             raise HTTPException(
@@ -560,7 +574,11 @@ class AuthService:
             subject=user.id,
             secret_key=settings.SECRET_KEY,
             algorithm=settings.ALGORITHM,
-            expires_delta=access_token_expires
+            expires_delta=access_token_expires,
+            extra_claims={
+                "email": user.email.lower().strip(),
+                "email_verified": bool(user.is_verified),
+            },
         )
         refresh_token = SecurityUtils.create_refresh_token(
             subject=user.id,

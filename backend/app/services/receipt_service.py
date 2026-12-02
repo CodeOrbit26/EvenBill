@@ -22,6 +22,7 @@ from app.models.user import User
 from app.models.expense import Expense, ExpensePayer, ExpenseSplit, Receipt
 from app.models.group import GroupMember
 from app.core.money import quantize_currency
+from app.services.entitlement_service import EntitlementService
 
 
 class ReceiptService:
@@ -78,7 +79,10 @@ class ReceiptService:
         """
         cls.validate_file_content(file_name, mime_type, content)
 
-        # 1. SHA-256 Duplicate Receipt Detection
+        # Serialize per-user receipt processing so concurrent uploads cannot race monthly OCR quota
+        await EntitlementService.lock_user_allowance(db, user.id)
+
+        # 1. SHA-256 Duplicate Receipt Detection (idempotent; does not consume extra OCR quota)
         content_hash = hashlib.sha256(content).hexdigest()
         recent_cutoff = datetime.now(timezone.utc) - timedelta(days=30)
         
@@ -92,6 +96,11 @@ class ReceiptService:
         existing_receipt = dup_res.scalars().first()
         if existing_receipt:
             return existing_receipt, True
+
+        # 2. Enforce monthly OCR allowance server-side (Free limit / Pro cap / feature toggle)
+        await EntitlementService.check_receipt_ocr_allowance(
+            db, user, lock_acquired=True
+        )
 
         # 2. Store Key & Metadata
         receipt_id = str(uuid.uuid4())

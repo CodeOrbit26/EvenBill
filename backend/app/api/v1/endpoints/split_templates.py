@@ -87,7 +87,9 @@ async def create_split_template(
     await _verify_group_membership(db, group_id, current_user.id)
 
     plan = await EntitlementService.get_user_plan(db, current_user)
-    if plan != PlanTier.PRO:
+    if not await EntitlementService.is_feature_enabled(
+        db, current_user, FeatureKey.SAVED_SPLIT_TEMPLATES, plan=plan
+    ):
         raise FeatureLockedException(
             feature_key=FeatureKey.SAVED_SPLIT_TEMPLATES,
             detail="Saved default split templates are an EvenBill Pro feature.",

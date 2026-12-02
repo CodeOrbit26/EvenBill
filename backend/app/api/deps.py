@@ -3,21 +3,157 @@ EvenBill FastAPI Route Dependencies
 Handles token extraction, Supabase JWKS cryptographic verification, and user resolution.
 """
 
-from typing import AsyncGenerator
+from datetime import datetime, timezone
+from typing import AsyncGenerator, Optional
 import logging
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from sqlalchemy import select, func
+from sqlalchemy import select, func, inspect as sa_inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.supabase_jwt import SupabaseJWTVerifier
 from app.db.session import get_db
+from app.models.notification_preference import NotificationPreference
 from app.models.user import User, Subscription
+from app.models.admin import AdminSubscriptionGrant
 
 logger = logging.getLogger(__name__)
 security_scheme = HTTPBearer(auto_error=True)
+
+
+async def _load_user_with_claims(
+    db: AsyncSession,
+    user_id: str,
+    *,
+    token_has_password: Optional[bool] = None,
+    token_email: Optional[str] = None,
+    token_email_verified: Optional[bool] = None,
+) -> Optional[User]:
+    """Load User with required relationships eagerly and optionally stamp transient token claims."""
+    stmt = (
+        select(User)
+        .where(User.id == user_id)
+        .options(
+            joinedload(User.subscriptions),
+            joinedload(User.admin_subscription_grants),
+            joinedload(User.notification_preferences),
+        )
+    )
+    res = await db.execute(stmt)
+    loaded = res.unique().scalar_one_or_none()
+    if loaded is not None and token_has_password is not None:
+        setattr(loaded, "_token_has_password", token_has_password)
+        setattr(loaded, "_token_email", token_email)
+        setattr(loaded, "_token_email_verified", token_email_verified)
+    return loaded
+
+
+async def _lookup_supabase_auth_user_verified(
+    db: AsyncSession,
+    *,
+    user_id: str,
+    expected_email: str,
+) -> Optional[bool]:
+    """
+    Checks Supabase's authoritative `auth.users` table on PostgreSQL inside an
+    isolated savepoint so standard Supabase Email+Password JWTs (which omit
+    top-level `email_confirmed_at`) still verify server-side without trusting
+    user-editable `user_metadata`.
+
+    Returns:
+      - True: `auth.users` row exists, matches email, is confirmed, and is not banned
+      - False: `auth.users` exists and row is missing, unconfirmed, mismatched, or banned
+      - None: `auth.users` schema/table does not exist (non-Supabase local test DB)
+    """
+    bind = db.get_bind()
+    if bind is None or bind.dialect.name != "postgresql":
+        return None
+    try:
+        async with db.begin_nested():
+            row = (
+                await db.execute(
+                    text(
+                        "SELECT lower(btrim(email)), email_confirmed_at, banned_until "
+                        "FROM auth.users WHERE id = CAST(:uid AS uuid)"
+                    ),
+                    {"uid": user_id},
+                )
+            ).first()
+    except Exception:
+        return None
+
+    if not row:
+        return False
+    auth_email, confirmed_at, banned_until = row[0], row[1], row[2]
+    if not auth_email or auth_email != expected_email:
+        return False
+    if confirmed_at is None:
+        return False
+    if banned_until is not None:
+        now_utc = datetime.now(timezone.utc)
+        bu = (
+            banned_until.replace(tzinfo=timezone.utc)
+            if banned_until.tzinfo is None
+            else banned_until.astimezone(timezone.utc)
+        )
+        if bu > now_utc:
+            return False
+    return True
+
+
+async def _ensure_notification_preferences_exist(
+    db: AsyncSession,
+    user: User,
+    *,
+    token_has_password: bool,
+    token_email: Optional[str],
+    token_email_verified: bool,
+) -> User:
+    """
+    Idempotently initializes default notification preferences and returns a fresh
+    non-expired User instance with transient token attributes preserved.
+    """
+    if (
+        "notification_preferences" not in sa_inspect(user).unloaded
+        and user.notification_preferences is not None
+    ):
+        return user
+    pref_stmt = select(NotificationPreference.id).where(
+        NotificationPreference.user_id == user.id
+    )
+    pref_res = await db.execute(pref_stmt)
+    if pref_res.scalar_one_or_none() is not None:
+        return user
+    user_id = user.id
+    try:
+        async with db.begin_nested():
+            db.add(
+                NotificationPreference(
+                    user_id=user_id,
+                    email_enabled=True,
+                    push_enabled=True,
+                    expense_added=True,
+                    settlement_recorded=True,
+                    group_invitations=True,
+                    friend_requests=True,
+                    weekly_digest=True,
+                )
+            )
+            await db.flush()
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+
+    reloaded = await _load_user_with_claims(
+        db,
+        user_id,
+        token_has_password=token_has_password,
+        token_email=token_email,
+        token_email_verified=token_email_verified,
+    )
+    return reloaded or user
 
 
 async def get_current_user(
@@ -51,17 +187,86 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"}
         )
 
-    token_email = payload.get("email") or payload.get("user_metadata", {}).get("email")
+    user_meta = payload.get("user_metadata")
+    if not isinstance(user_meta, dict):
+        user_meta = {}
+    app_meta = payload.get("app_metadata") or {}
+    if not isinstance(app_meta, dict):
+        app_meta = {}
+    raw_primary_email = payload.get("email")
+    clean_primary_token_email = (
+        str(raw_primary_email).lower().strip()
+        if isinstance(raw_primary_email, str) and raw_primary_email.strip()
+        else None
+    )
+    raw_meta_email = user_meta.get("email")
+    clean_meta_email = (
+        str(raw_meta_email).lower().strip()
+        if isinstance(raw_meta_email, str) and raw_meta_email.strip()
+        else None
+    )
+    identity_email = None
+    identities = payload.get("identities")
+    if isinstance(identities, list):
+        for item in identities:
+            if isinstance(item, dict):
+                id_data = item.get("identity_data")
+                if isinstance(id_data, dict):
+                    cand = id_data.get("email")
+                    if isinstance(cand, str) and cand.strip():
+                        identity_email = cand.lower().strip()
+                        break
+
+    token_provider = app_meta.get("provider")
+    token_email = clean_primary_token_email or clean_meta_email or identity_email
+    raw_meta_name = (
+        user_meta.get("full_name")
+        or user_meta.get("name")
+        or payload.get("name")
+    )
+    clean_meta_name = (
+        str(raw_meta_name).strip()[:120]
+        if isinstance(raw_meta_name, str) and raw_meta_name.strip()
+        else None
+    )
+    raw_meta_avatar = user_meta.get("avatar_url") or user_meta.get("picture")
+    clean_meta_avatar = (
+        str(raw_meta_avatar).strip()[:512]
+        if isinstance(raw_meta_avatar, str) and raw_meta_avatar.strip()
+        else None
+    )
+    is_admin_candidate = bool(
+        clean_primary_token_email
+        and clean_primary_token_email in settings.super_admin_emails
+    )
     is_email_verified = bool(
         payload.get("email_confirmed_at")
         or payload.get("email_verified") is True
-        or payload.get("user_metadata", {}).get("email_verified") is True
-        or (payload.get("app_metadata") or {}).get("provider") in {"google", "apple"}
+        or (not is_admin_candidate and user_meta.get("email_verified") is True)
+        or token_provider in {"google", "apple"}
     )
+    # Fail-closed email verification specifically for elevated Super Admin checks:
+    # never allow user-editable user_metadata alone to satisfy admin verification.
+    admin_token_email_verified = (
+        payload.get("email_verified") is not False
+        and bool(
+            payload.get("email_confirmed_at")
+            or payload.get("email_verified") is True
+            or token_provider in {"google", "apple"}
+        )
+    )
+    if is_admin_candidate and payload.get("email_verified") is not False:
+        auth_users_verified = await _lookup_supabase_auth_user_verified(
+            db,
+            user_id=user_id,
+            expected_email=clean_primary_token_email,
+        )
+        if auth_users_verified is not None:
+            admin_token_email_verified = bool(auth_users_verified)
+            if auth_users_verified:
+                is_email_verified = True
 
-    stmt = select(User).where(User.id == user_id).options(joinedload(User.subscriptions))
-    result = await db.execute(stmt)
-    user = result.unique().scalar_one_or_none()
+    user = await _load_user_with_claims(db, user_id)
 
     # Auto-synchronize profile from verified Supabase token if not yet present
     if not user:
@@ -69,7 +274,15 @@ async def get_current_user(
         if email:
             clean_email = email.lower().strip()
             # Security check: verify if an account already exists under this email with a different UUID
-            stmt_email = select(User).where(func.lower(User.email) == clean_email).options(joinedload(User.subscriptions))
+            stmt_email = (
+                select(User)
+                .where(func.lower(User.email) == clean_email)
+                .options(
+                    joinedload(User.subscriptions),
+                    joinedload(User.admin_subscription_grants),
+                    joinedload(User.notification_preferences),
+                )
+            )
             result_email = await db.execute(stmt_email)
             user_by_email = result_email.unique().scalar_one_or_none()
 
@@ -85,17 +298,18 @@ async def get_current_user(
                     detail="An account with this email address already exists. Please sign in with your original authentication provider."
                 )
 
-            full_name = payload.get("user_metadata", {}).get("full_name") or clean_email.split("@")[0]
-            default_currency = payload.get("user_metadata", {}).get("default_currency") or "USD"
-            default_timezone = payload.get("user_metadata", {}).get("timezone") or "Asia/Kolkata"
+            full_name = clean_meta_name or clean_email.split("@")[0]
+            default_currency = user_meta.get("default_currency") or "USD"
+            default_timezone = user_meta.get("timezone") or "Asia/Kolkata"
             new_user = User(
                 id=user_id,
                 email=clean_email,
                 full_name=full_name,
+                avatar_url=clean_meta_avatar,
                 default_currency=default_currency,
                 timezone=default_timezone,
                 is_active=True,
-                is_verified=is_email_verified
+                is_verified=admin_token_email_verified if is_admin_candidate else is_email_verified,
             )
             try:
                 async with db.begin_nested():
@@ -113,9 +327,7 @@ async def get_current_user(
                         status_code=status.HTTP_409_CONFLICT,
                         detail="An account with this email address already exists. Please sign in with your original authentication provider."
                     )
-            stmt = select(User).where(User.id == user_id).options(joinedload(User.subscriptions))
-            result = await db.execute(stmt)
-            user = result.unique().scalar_one_or_none()
+            user = await _load_user_with_claims(db, user_id)
 
     if not user:
         raise HTTPException(
@@ -128,22 +340,32 @@ async def get_current_user(
             detail="User account is deactivated"
         )
 
-    # Synchronize verification flag & normalized email if Supabase trigger pre-created profile row
+    # Synchronize verification flag, name, avatar & normalized email if Supabase trigger pre-created profile row
     if token_email:
         clean_token_email = token_email.lower().strip()
         needs_sync = False
         if user.email != clean_token_email and user.email.lower().strip() == clean_token_email:
             user.email = clean_token_email
             needs_sync = True
-        if is_email_verified and not user.is_verified and user.email.lower().strip() == clean_token_email:
+        verified_for_sync = (
+            admin_token_email_verified if is_admin_candidate else is_email_verified
+        )
+        if verified_for_sync and not user.is_verified and user.email.lower().strip() == clean_token_email:
             user.is_verified = True
+            needs_sync = True
+        if clean_meta_avatar and not user.avatar_url:
+            user.avatar_url = clean_meta_avatar
+            needs_sync = True
+        if clean_meta_name and (not user.full_name or user.full_name == clean_token_email.split("@")[0]):
+            user.full_name = clean_meta_name
             needs_sync = True
         if needs_sync:
             await db.commit()
-            await db.refresh(user)
+            reloaded = await _load_user_with_claims(db, user_id)
+            if reloaded is not None:
+                user = reloaded
 
     # Derive password-auth capability from verified JWT metadata without modifying DB schema
-    app_meta = payload.get("app_metadata") or {}
     providers = app_meta.get("providers") or []
     if isinstance(providers, str):
         providers = [providers]
@@ -152,6 +374,8 @@ async def get_current_user(
         or app_meta.get("provider") == "email"
     )
     setattr(user, "_token_has_password", token_has_email_auth)
+    setattr(user, "_token_email", clean_primary_token_email)
+    setattr(user, "_token_email_verified", admin_token_email_verified)
 
     # Ensure Free tier subscription exists for authenticated user
     if not user.subscriptions:
@@ -165,19 +389,77 @@ async def get_current_user(
                 await db.commit()
             except IntegrityError:
                 await db.rollback()
-            stmt = select(User).where(User.id == user.id).options(joinedload(User.subscriptions))
-            result = await db.execute(stmt)
-            user = result.unique().scalar_one_or_none() or user
+            reloaded_user = await _load_user_with_claims(
+                db,
+                user_id,
+                token_has_password=token_has_email_auth,
+                token_email=clean_primary_token_email,
+                token_email_verified=admin_token_email_verified,
+            )
+            if reloaded_user is not None:
+                user = reloaded_user
 
+    user = await _ensure_notification_preferences_exist(
+        db,
+        user,
+        token_has_password=token_has_email_auth,
+        token_email=clean_primary_token_email,
+        token_email_verified=admin_token_email_verified,
+    )
+    setattr(user, "_is_super_admin", is_user_super_admin(user))
     return user
+
+
+def is_user_super_admin(user: Optional[User]) -> bool:
+    """
+    Fail-closed server-side Super Admin authorization check.
+    Requires:
+      1. Active, verified account in PostgreSQL
+      2. Verified profile email inside settings.super_admin_emails allowlist
+      3. Cryptographically signed JWT carrying matching top-level email & verified state
+    """
+    if user is None:
+        return False
+    if not bool(getattr(user, "is_active", False)):
+        return False
+    if not bool(getattr(user, "is_verified", False)):
+        return False
+
+    profile_email = (getattr(user, "email", None) or "").strip().lower()
+    if not profile_email or profile_email not in settings.super_admin_emails:
+        return False
+
+    token_email = getattr(user, "_token_email", None)
+    token_email_verified = getattr(user, "_token_email_verified", None)
+    if not token_email or token_email != profile_email:
+        return False
+    if token_email_verified is not True:
+        return False
+
+    return True
+
+
+async def require_super_admin(
+    current_user: User = Depends(get_current_user),
+) -> User:
+    """Strictly restricts endpoint access to verified designated Super Admin(s)."""
+    if not is_user_super_admin(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Super Admin privileges are required to access this resource.",
+        )
+    return current_user
 
 
 async def require_pro_user(
     current_user: User = Depends(get_current_user)
 ) -> User:
-    """Enforces server-side Pro subscription entitlement."""
-    has_active_pro = any(sub.is_pro for sub in current_user.subscriptions)
-    if not has_active_pro:
+    """Enforces server-side Pro subscription entitlement across paid & manual grants."""
+    has_active_paid = any(sub.is_pro for sub in getattr(current_user, "subscriptions", []))
+    has_active_grant = any(
+        grant.is_active for grant in getattr(current_user, "admin_subscription_grants", [])
+    )
+    if not (has_active_paid or has_active_grant):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This feature requires an active EvenBill Pro subscription"

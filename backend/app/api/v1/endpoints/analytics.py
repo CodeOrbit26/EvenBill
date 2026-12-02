@@ -69,7 +69,9 @@ async def get_spending_insights(
     Available to Pro users (or returns basic summary for free users with upgrade flag).
     """
     plan = await EntitlementService.get_user_plan(db, current_user)
-    is_pro = (plan == PlanTier.PRO)
+    is_pro = (plan == PlanTier.PRO) and await EntitlementService.is_feature_enabled(
+        db, current_user, FeatureKey.ADVANCED_ANALYTICS_EXPORT, plan=plan
+    )
 
     # Base query for expenses the user participated in (either as payer or split participant)
     target_currency = currency.upper().strip()

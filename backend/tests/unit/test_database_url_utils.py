@@ -2,16 +2,20 @@
 Unit Tests for asyncpg/PostgreSQL URL & Pooler Normalization + Async JWKS Verification
 """
 
+import base64
+import json
 import ssl
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 import pytest
 
 from app.core.config import Settings
 from app.core.supabase_jwt import SupabaseJWTVerifier
 from app.db.url_utils import normalize_async_database_url, prepare_async_database_config
-from app.services.push_service import PushService
+from app.services.push_service import PendingPushDispatch, PushService
 
 
 def test_normalize_async_database_url_schemes_and_quotes():
@@ -115,3 +119,140 @@ def test_push_service_degrades_gracefully_when_disabled_or_malformed():
         patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_JSON", "{not-json"),
     ):
         assert PushService.is_push_configured() is False
+
+
+def _ephemeral_sa_dict(project_id: str = "evenbill-5728f") -> dict:
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode("ascii")
+    return {
+        "type": "service_account",
+        "project_id": project_id,
+        "client_email": f"firebase-adminsdk@{project_id}.iam.gserviceaccount.com",
+        "private_key": pem,
+        "token_uri": "https://oauth2.googleapis.com/token",
+    }
+
+
+def test_push_service_loads_raw_multiline_base64_and_path_credentials(tmp_path):
+    sa = _ephemeral_sa_dict("evenbill-5728f")
+    sa_json = json.dumps(sa)
+
+    # 1. Base64-encoded service-account JSON
+    b64_payload = base64.b64encode(sa_json.encode("utf-8")).decode("ascii")
+    PushService.reset_for_testing()
+    PushService._cached_oauth_token = "stale-token"
+    PushService._cached_oauth_expiry = 9999999999.0
+    with (
+        patch("app.services.push_service.settings.PUSH_NOTIFICATIONS_ENABLED", True),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_JSON", b64_payload),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_PATH", None),
+        patch("app.services.push_service.settings.FCM_PROJECT_ID", None),
+    ):
+        creds = PushService._load_credentials()
+        assert creds is not None
+        assert creds["project_id"] == "evenbill-5728f"
+        assert PushService._cached_oauth_token is None
+
+    # 2. Raw multiline JSON with literal newlines inside PEM private_key
+    multiline_json = (
+        '{\n'
+        '  "type": "service_account",\n'
+        '  "project_id": "evenbill-5728f",\n'
+        '  "client_email": "' + sa["client_email"] + '",\n'
+        '  "private_key": "' + sa["private_key"] + '"\n'
+        '}'
+    )
+    PushService.reset_for_testing()
+    with (
+        patch("app.services.push_service.settings.PUSH_NOTIFICATIONS_ENABLED", None),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_JSON", multiline_json),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_PATH", None),
+        patch("app.services.push_service.settings.FCM_PROJECT_ID", "evenbill-5728f"),
+    ):
+        assert PushService.is_push_configured() is True
+
+    # 3. File path loading + invalid type rejection
+    sa_file = tmp_path / "sa.json"
+    sa_file.write_text(sa_json, encoding="utf-8")
+    PushService.reset_for_testing()
+    with (
+        patch("app.services.push_service.settings.PUSH_NOTIFICATIONS_ENABLED", True),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_JSON", None),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_PATH", str(sa_file)),
+        patch("app.services.push_service.settings.FCM_PROJECT_ID", None),
+    ):
+        assert PushService.is_push_configured() is True
+
+    bad_file = tmp_path / "oauth_client.json"
+    bad_file.write_text(json.dumps({**sa, "type": "authorized_user"}), encoding="utf-8")
+    PushService.reset_for_testing()
+    with (
+        patch("app.services.push_service.settings.PUSH_NOTIFICATIONS_ENABLED", True),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_JSON", None),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_PATH", str(bad_file)),
+    ):
+        assert PushService.is_push_configured() is False
+
+
+@pytest.mark.asyncio
+async def test_push_service_retries_on_401_and_extracts_fcm_error_codes():
+    sa = _ephemeral_sa_dict("evenbill-5728f")
+    sa_json = json.dumps(sa)
+    post_calls = []
+
+    class _FakeResp:
+        def __init__(self, status_code: int, body: dict):
+            self.status_code = status_code
+            self.text = json.dumps(body)
+            self._body = body
+
+        def json(self):
+            return self._body
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, **kwargs):
+            post_calls.append(url)
+            if "oauth2.googleapis.com" in url:
+                tok = "fresh_tok_2" if any("messages:send" in u for u in post_calls) else "initial_tok_1"
+                return _FakeResp(200, {"access_token": tok, "expires_in": 3600})
+            if len([u for u in post_calls if "messages:send" in u]) == 1:
+                return _FakeResp(401, {"error": {"status": "UNAUTHENTICATED"}})
+            return _FakeResp(200, {"name": "projects/evenbill-5728f/messages/123"})
+
+    PushService.reset_for_testing()
+    dispatch = PendingPushDispatch(
+        notification_id="n_1",
+        recipient_user_id="u_2",
+        notification_type="EXPENSE_ADDED",
+        title="Test",
+        body="Body",
+        deep_link="/notifications",
+        group_id="g_1",
+        invitation_id=None,
+        tokens=(("fcm_token_valid_device_123456", "android"),),
+    )
+
+    with (
+        patch("app.services.push_service.settings.PUSH_NOTIFICATIONS_ENABLED", True),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_JSON", sa_json),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_PATH", None),
+        patch("app.services.push_service.settings.FCM_PROJECT_ID", "evenbill-5728f"),
+        patch("app.services.push_service.httpx.AsyncClient", _FakeAsyncClient),
+    ):
+        await PushService.deliver_batch([dispatch])
+
+    assert len([u for u in post_calls if "oauth2.googleapis.com" in u]) == 2
+    assert len([u for u in post_calls if "evenbill-5728f/messages:send" in u]) == 2

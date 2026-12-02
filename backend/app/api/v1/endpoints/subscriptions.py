@@ -12,7 +12,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Header, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.api.deps import get_current_user
+from app.core.config import settings
+from app.api.deps import get_current_user, is_user_super_admin, require_super_admin
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.services.entitlement_service import EntitlementService, PlanTier
@@ -59,8 +60,15 @@ async def mock_upgrade_tier(
 ):
     """
     Switch or upgrade subscription tier in mock/sandbox mode without real payment billing.
-    Enables testing and verifying Pro vs Free behaviors.
+    Enables testing and verifying Pro vs Free behaviors in non-production environments.
+    Blocked in production/staging for ordinary users to preserve billing integrity.
     """
+    if settings.is_production and not is_user_super_admin(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Sandbox mock upgrades are disabled in production.",
+        )
+
     target_tier = data.tier.upper().strip()
     if target_tier not in ("FREE", "PRO", "PRO_MONTHLY", "PRO_ANNUAL"):
         raise HTTPException(
@@ -82,11 +90,11 @@ async def mock_upgrade_tier(
 @router.post("/override", response_model=APIResponse[Dict[str, Any]])
 async def override_user_subscription(
     data: SubscriptionOverrideRequest,
-    current_user: User = Depends(get_current_user),
+    admin_user: User = Depends(require_super_admin),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Administrative / testing endpoint to override any user's subscription tier.
+    Super-Admin-only legacy compatibility endpoint to override a user's subscription tier.
     """
     target_tier = data.tier.upper().strip()
     await EntitlementService.override_subscription(

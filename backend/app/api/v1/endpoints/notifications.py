@@ -179,6 +179,7 @@ async def get_notification_preferences(
             expense_added=prefs.expense_added,
             settlement_recorded=prefs.settlement_recorded,
             group_invitations=prefs.group_invitations,
+            friend_requests=prefs.friend_requests,
             weekly_digest=prefs.weekly_digest,
             push_configured=NotificationService.is_push_configured(),
             updated_at=prefs.updated_at,
@@ -203,6 +204,8 @@ async def update_notification_preferences(
         prefs.settlement_recorded = data.settlement_recorded
     if data.group_invitations is not None:
         prefs.group_invitations = data.group_invitations
+    if data.friend_requests is not None:
+        prefs.friend_requests = data.friend_requests
     if data.weekly_digest is not None:
         prefs.weekly_digest = data.weekly_digest
 
@@ -216,6 +219,7 @@ async def update_notification_preferences(
             expense_added=prefs.expense_added,
             settlement_recorded=prefs.settlement_recorded,
             group_invitations=prefs.group_invitations,
+            friend_requests=prefs.friend_requests,
             weekly_digest=prefs.weekly_digest,
             push_configured=NotificationService.is_push_configured(),
             updated_at=prefs.updated_at,

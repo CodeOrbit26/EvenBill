@@ -59,7 +59,10 @@ class PrivacyService:
             "avatar_url": user.avatar_url,
             "default_currency": user.default_currency,
             "is_verified": bool(user.is_verified),
-            "is_pro": any(getattr(sub, "is_pro", False) for sub in (getattr(user, "subscriptions", None) or [])),
+            "is_pro": bool(
+                any(getattr(sub, "is_pro", False) for sub in (getattr(user, "subscriptions", None) or []))
+                or any(getattr(grant, "is_active", False) for grant in (getattr(user, "admin_subscription_grants", None) or []))
+            ),
             "created_at": _iso(user.created_at),
             "updated_at": _iso(user.updated_at),
         }

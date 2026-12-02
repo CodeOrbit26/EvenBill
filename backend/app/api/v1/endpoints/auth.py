@@ -38,20 +38,7 @@ async def register(
     db: AsyncSession = Depends(get_db)
 ):
     user = await AuthService.register_user(db, data)
-    user_response = UserResponse(
-        id=user.id,
-        email=user.email,
-        full_name=user.full_name,
-        phone_number=user.phone_number,
-        avatar_url=user.avatar_url,
-        default_currency=user.default_currency,
-        is_active=user.is_active,
-        is_verified=user.is_verified,
-        has_password=bool(user.hashed_password),
-        is_pro=False,
-        created_at=user.created_at
-    )
-    return APIResponse(data=user_response)
+    return APIResponse(data=build_user_response(user))
 
 
 @router.post(
@@ -102,21 +89,7 @@ async def logout(
 async def get_me(
     current_user: User = Depends(get_current_user)
 ):
-    is_pro = any(sub.is_pro for sub in current_user.subscriptions)
-    user_response = UserResponse(
-        id=current_user.id,
-        email=current_user.email,
-        full_name=current_user.full_name,
-        phone_number=current_user.phone_number,
-        avatar_url=current_user.avatar_url,
-        default_currency=current_user.default_currency,
-        is_active=current_user.is_active,
-        is_verified=current_user.is_verified,
-        has_password=bool(current_user.hashed_password or getattr(current_user, "_token_has_password", False)),
-        is_pro=is_pro,
-        created_at=current_user.created_at
-    )
-    return APIResponse(data=user_response)
+    return APIResponse(data=build_user_response(current_user))
 
 
 @router.put("/me", response_model=APIResponse[UserResponse])
@@ -150,18 +123,5 @@ async def set_password(
         phone_number=data.phone_number,
         full_name=data.full_name
     )
-    is_pro = any(sub.is_pro for sub in updated_user.subscriptions)
-    return APIResponse(data=UserResponse(
-        id=updated_user.id,
-        email=updated_user.email,
-        full_name=updated_user.full_name,
-        phone_number=updated_user.phone_number,
-        avatar_url=updated_user.avatar_url,
-        default_currency=updated_user.default_currency,
-        is_active=updated_user.is_active,
-        is_verified=updated_user.is_verified,
-        has_password=True,
-        is_pro=is_pro,
-        created_at=updated_user.created_at
-    ))
+    return APIResponse(data=build_user_response(updated_user))
 

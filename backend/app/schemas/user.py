@@ -115,6 +115,7 @@ class UserResponse(BaseModel):
     is_verified: bool
     has_password: bool = False
     is_pro: bool = False
+    is_super_admin: bool = False
     created_at: datetime
 
 
@@ -133,8 +134,18 @@ def apply_user_profile_update(user: object, data: UserUpdate) -> None:
 
 
 def build_user_response(user: object) -> UserResponse:
-    """Serialize ORM User + token-derived password presence into UserResponse."""
-    is_pro = any(sub.is_pro for sub in getattr(user, "subscriptions", []))
+    """Serialize ORM User + authoritative entitlement & Super Admin capability into UserResponse."""
+    from sqlalchemy import inspect as sa_inspect
+    from app.api.deps import is_user_super_admin
+
+    unloaded = sa_inspect(user).unloaded if hasattr(user, "_sa_instance_state") else set()
+    subs = [] if "subscriptions" in unloaded else (getattr(user, "subscriptions", None) or [])
+    grants = (
+        []
+        if "admin_subscription_grants" in unloaded
+        else (getattr(user, "admin_subscription_grants", None) or [])
+    )
+    is_pro = any(sub.is_pro for sub in subs) or any(grant.is_active for grant in grants)
     return UserResponse(
         id=user.id,
         email=user.email,
@@ -147,6 +158,7 @@ def build_user_response(user: object) -> UserResponse:
         is_verified=user.is_verified,
         has_password=bool(user.hashed_password or getattr(user, "_token_has_password", False)),
         is_pro=is_pro,
+        is_super_admin=is_user_super_admin(user),
         created_at=user.created_at,
     )
 

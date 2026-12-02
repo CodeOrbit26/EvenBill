@@ -41,6 +41,38 @@ async def test_openapi_json_endpoint(client: AsyncClient):
     assert "/api/v1/expenses/" in schema["paths"]
     assert "/api/v1/settlements/" in schema["paths"]
     assert "/health" in schema["paths"]
+    assert "/health/live" in schema["paths"]
+    assert "/api/v1/notifications/" in schema["paths"]
+    assert "/api/v1/notifications/unread-count" in schema["paths"]
+    assert "/api/v1/notifications/{notification_id}/read" in schema["paths"]
+    assert "/api/v1/notifications/read-all" in schema["paths"]
+    assert "/api/v1/notifications/preferences" in schema["paths"]
+    assert "/api/v1/notifications/push-status" in schema["paths"]
+    assert "/api/v1/notifications/devices" in schema["paths"]
+
+    assert "get" in schema["paths"]["/api/v1/notifications/"]
+    assert "get" in schema["paths"]["/api/v1/notifications/unread-count"]
+    assert "get" in schema["paths"]["/api/v1/notifications/preferences"]
+    assert "put" in schema["paths"]["/api/v1/notifications/preferences"]
+    assert "get" in schema["paths"]["/api/v1/notifications/push-status"]
+    assert "post" in schema["paths"]["/api/v1/notifications/devices"]
+    assert "delete" in schema["paths"]["/api/v1/notifications/devices"]
+
+
+@pytest.mark.asyncio
+async def test_notification_routes_registered_and_fail_closed_unauthenticated(client: AsyncClient):
+    """Verify notification endpoints are mounted under /api/v1 (not 404) and enforce auth."""
+    assert (await client.get("/health/live")).status_code == 200
+    assert (await client.get("/api/v1/notifications/")).status_code == 401
+    assert (await client.get("/api/v1/notifications/push-status")).status_code == 401
+    assert (await client.get("/api/v1/notifications/preferences")).status_code == 401
+    assert (
+        await client.post(
+            "/api/v1/notifications/devices",
+            json={"token": "t" * 24, "platform": "android"},
+        )
+    ).status_code == 401
+    assert (await client.delete("/api/v1/notifications/devices")).status_code == 401
 
 
 @pytest.mark.asyncio

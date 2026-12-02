@@ -47,6 +47,7 @@ class NotificationPreferenceResponse(BaseModel):
     expense_added: bool
     settlement_recorded: bool
     group_invitations: bool
+    friend_requests: bool = True
     weekly_digest: bool
     push_configured: bool = False
     updated_at: datetime
@@ -58,6 +59,7 @@ class NotificationPreferenceUpdate(BaseModel):
     expense_added: Optional[bool] = None
     settlement_recorded: Optional[bool] = None
     group_invitations: Optional[bool] = None
+    friend_requests: Optional[bool] = None
     weekly_digest: Optional[bool] = None
 
 

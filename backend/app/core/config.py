@@ -22,6 +22,24 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+    DESIGNATED_SUPER_ADMIN_EMAIL: str = "abhaygupta26nov11@gmail.com"
+    SUPER_ADMIN_EMAILS: Annotated[List[str], NoDecode] = Field(
+        default=["abhaygupta26nov11@gmail.com"],
+        validation_alias="SUPER_ADMIN_EMAILS",
+    )
+
+    @property
+    def is_production(self) -> bool:
+        return (self.ENVIRONMENT or "").strip().lower() in ("production", "staging")
+
+    @property
+    def super_admin_emails(self) -> set[str]:
+        emails = {
+            str(item).strip().lower()
+            for item in (self.SUPER_ADMIN_EMAILS or [])
+            if str(item).strip()
+        }
+        return emails or {self.DESIGNATED_SUPER_ADMIN_EMAIL.strip().lower()}
 
     # OAuth Credentials
     GOOGLE_CLIENT_ID: Optional[str] = Field(default="34497581041-m4kcf9orlm764lq0bh60l46rgjjamo1f.apps.googleusercontent.com", validation_alias="GOOGLE_CLIENT_ID")
@@ -181,7 +199,7 @@ class Settings(BaseSettings):
         extra="ignore"
     )
 
-    @field_validator("CORS_ORIGINS", mode="before")
+    @field_validator("CORS_ORIGINS", "SUPER_ADMIN_EMAILS", mode="before")
     @classmethod
     def _parse_cors_origins(cls, v: Any) -> Any:
         if isinstance(v, list):

@@ -107,6 +107,45 @@ class PushService:
         cls._test_sender = sender
         cls._session_factory = session_factory
 
+    @staticmethod
+    def _parse_service_account_json(raw_json: str) -> Optional[Dict[str, Any]]:
+        """Parses raw, quoted, double-encoded, multiline, or base64 service-account JSON cleanly."""
+        cleaned = raw_json.strip()
+        if (cleaned.startswith("'") and cleaned.endswith("'")) or (
+            cleaned.startswith('"') and cleaned.endswith('"')
+        ):
+            unwrapped = cleaned[1:-1].strip()
+            if unwrapped.startswith("{") or unwrapped.startswith("eyJ"):
+                cleaned = unwrapped
+
+        def _try_loads(candidate: str) -> Optional[Dict[str, Any]]:
+            try:
+                parsed = json.loads(candidate, strict=False)
+                if isinstance(parsed, str):
+                    inner = parsed.strip()
+                    if inner.startswith("{"):
+                        parsed = json.loads(inner, strict=False)
+                if isinstance(parsed, dict):
+                    return parsed
+            except Exception:
+                return None
+            return None
+
+        parsed_dict = _try_loads(cleaned)
+        if parsed_dict is not None:
+            return parsed_dict
+
+        if not cleaned.startswith("{"):
+            try:
+                padded = cleaned + ("=" * ((4 - len(cleaned) % 4) % 4))
+                decoded = base64.b64decode(padded.encode("ascii"), validate=False).decode(
+                    "utf-8", errors="strict"
+                )
+                return _try_loads(decoded.strip())
+            except Exception:
+                return None
+        return None
+
     @classmethod
     def _load_credentials(cls) -> Optional[Dict[str, str]]:
         if settings.PUSH_NOTIFICATIONS_ENABLED is False:
@@ -117,43 +156,79 @@ class PushService:
         project_override = (settings.FCM_PROJECT_ID or "").strip()
 
         fingerprint = f"{raw_json}|{raw_path}|{project_override}"
-        if cls._cached_creds_fingerprint == fingerprint and cls._cached_creds is not None:
+        if cls._cached_creds_fingerprint != fingerprint:
+            cls._cached_creds_fingerprint = fingerprint
+            cls._cached_creds = None
+            cls._cached_oauth_token = None
+            cls._cached_oauth_expiry = 0.0
+        elif cls._cached_creds is not None:
             return cls._cached_creds
 
         payload: Optional[Dict[str, Any]] = None
         if raw_json:
-            cleaned_json = raw_json.strip()
-            if (cleaned_json.startswith("'") and cleaned_json.endswith("'")) or (
-                cleaned_json.startswith('"') and cleaned_json.endswith('"')
-            ):
-                unwrapped = cleaned_json[1:-1].strip()
-                if unwrapped.startswith("{"):
-                    cleaned_json = unwrapped
-            try:
-                parsed = json.loads(cleaned_json)
-                if isinstance(parsed, dict):
-                    payload = parsed
-            except Exception:
+            payload = cls._parse_service_account_json(raw_json)
+            if payload is None:
+                logger.warning(
+                    "[PushService] FIREBASE_SERVICE_ACCOUNT_JSON could not be parsed as a JSON object."
+                )
                 return None
         elif raw_path:
+            file_obj = Path(raw_path)
+            if not file_obj.is_file():
+                logger.warning(
+                    "[PushService] FIREBASE_SERVICE_ACCOUNT_PATH file was not found."
+                )
+                return None
             try:
-                file_obj = Path(raw_path)
-                if file_obj.is_file():
-                    parsed = json.loads(file_obj.read_text(encoding="utf-8"))
-                    if isinstance(parsed, dict):
-                        payload = parsed
+                parsed = json.loads(
+                    file_obj.read_text(encoding="utf-8"), strict=False
+                )
+                if isinstance(parsed, dict):
+                    payload = parsed
+                else:
+                    logger.warning(
+                        "[PushService] FIREBASE_SERVICE_ACCOUNT_PATH does not contain a JSON object."
+                    )
+                    return None
             except Exception:
+                logger.warning(
+                    "[PushService] FIREBASE_SERVICE_ACCOUNT_PATH could not be read as valid JSON."
+                )
                 return None
 
         if not payload:
             return None
 
+        cred_type = str(payload.get("type") or "").strip()
+        if cred_type and cred_type != "service_account":
+            logger.warning(
+                "[PushService] Firebase credential type '%s' is not 'service_account'.",
+                cred_type,
+            )
+            return None
+
         client_email = str(payload.get("client_email") or "").strip()
-        private_key = str(payload.get("private_key") or "").replace("\\n", "\n").strip()
-        project_id = project_override or str(payload.get("project_id") or "").strip()
+        private_key = (
+            str(payload.get("private_key") or "")
+            .replace("\\r\\n", "\n")
+            .replace("\\n", "\n")
+            .replace("\r\n", "\n")
+            .strip()
+        )
+        cred_project_id = str(payload.get("project_id") or "").strip()
+        if project_override and cred_project_id and project_override != cred_project_id:
+            logger.warning(
+                "[PushService] FCM_PROJECT_ID (%s) differs from credential project_id (%s).",
+                project_override,
+                cred_project_id,
+            )
+        project_id = project_override or cred_project_id
         token_uri = str(payload.get("token_uri") or _GOOGLE_TOKEN_URL).strip()
 
         if not client_email or not private_key or not project_id:
+            logger.warning(
+                "[PushService] Push credentials missing required client_email, private_key, or project_id."
+            )
             return None
 
         try:
@@ -161,6 +236,9 @@ class PushService:
                 private_key.encode("utf-8"), password=None
             )
         except Exception:
+            logger.warning(
+                "[PushService] Firebase service-account private_key is not a valid PEM key."
+            )
             return None
 
         creds = {
@@ -169,7 +247,6 @@ class PushService:
             "project_id": project_id,
             "token_uri": token_uri or _GOOGLE_TOKEN_URL,
         }
-        cls._cached_creds_fingerprint = fingerprint
         cls._cached_creds = creds
         return creds
 
@@ -346,7 +423,7 @@ class PushService:
         platform: str,
         dispatch: PendingPushDispatch,
     ) -> Dict[str, Any]:
-        data_payload = {
+        data_payload: Dict[str, str] = {
             "notification_id": dispatch.notification_id,
             "notification_type": dispatch.notification_type,
             "deep_link": dispatch.deep_link or "/notifications",
@@ -365,42 +442,63 @@ class PushService:
             "data": data_payload,
             "android": {
                 "priority": "HIGH",
+                "ttl": "86400s",
                 "notification": {
                     "channel_id": "evenbill_alerts",
                     "click_action": "FLUTTER_NOTIFICATION_CLICK",
+                    "sound": "default",
                 },
             },
             "apns": {
+                "headers": {
+                    "apns-priority": "10",
+                    "apns-push-type": "alert",
+                },
                 "payload": {
                     "aps": {
                         "sound": "default",
                     }
-                }
+                },
             },
         }
         return {"message": message}
 
     @classmethod
-    def _extract_permanent_failure(cls, status_code: int, body_text: str) -> Optional[str]:
+    def _extract_fcm_error_summary(
+        cls, status_code: int, body_text: str
+    ) -> Tuple[Optional[str], Optional[str], Optional[str]]:
         if status_code == 404:
-            return "UNREGISTERED"
-        if status_code not in (400, 403):
-            return None
+            return "UNREGISTERED", "NOT_FOUND", "UNREGISTERED"
+        err_status: Optional[str] = None
+        err_code: Optional[str] = None
         try:
             parsed = json.loads(body_text or "{}")
-            details = parsed.get("error", {}).get("details", [])
-            for item in details:
-                code = str(item.get("errorCode") or "").upper()
-                if code in _PERMANENT_FCM_ERROR_CODES or (
-                    code == "INVALID_ARGUMENT" and "registration token" in str(parsed).lower()
-                ):
-                    return code
-            status_val = str(parsed.get("error", {}).get("status") or "").upper()
-            if status_val == "NOT_FOUND":
-                return "UNREGISTERED"
+            err_obj = parsed.get("error", {}) if isinstance(parsed, dict) else {}
+            raw_status = str(err_obj.get("status") or "").strip().upper()
+            err_status = raw_status or None
+            details = err_obj.get("details", [])
+            if isinstance(details, list):
+                for item in details:
+                    if not isinstance(item, dict):
+                        continue
+                    code = str(item.get("errorCode") or "").strip().upper()
+                    if code:
+                        err_code = code
+                    if code in _PERMANENT_FCM_ERROR_CODES or (
+                        code == "INVALID_ARGUMENT"
+                        and "registration token" in str(parsed).lower()
+                    ):
+                        return code, err_status, code
+            if err_status == "NOT_FOUND":
+                return "UNREGISTERED", err_status, err_code or "UNREGISTERED"
         except Exception:
             pass
-        return None
+        return None, err_status, err_code
+
+    @classmethod
+    def _extract_permanent_failure(cls, status_code: int, body_text: str) -> Optional[str]:
+        reason, _, _ = cls._extract_fcm_error_summary(status_code, body_text)
+        return reason
 
     @classmethod
     async def deliver_batch(cls, dispatches: List[PendingPushDispatch]) -> None:
@@ -442,9 +540,27 @@ class PushService:
                             )
                             try:
                                 resp = await client.post(url, headers=headers, json=payload)
+                                if resp.status_code == 401:
+                                    cls._cached_oauth_token = None
+                                    cls._cached_oauth_expiry = 0.0
+                                    fresh_token = await cls._get_access_token(client, creds)
+                                    if fresh_token:
+                                        headers["Authorization"] = f"Bearer {fresh_token}"
+                                        resp = await client.post(
+                                            url, headers=headers, json=payload
+                                        )
                                 if resp.status_code >= 400:
-                                    reason = cls._extract_permanent_failure(
-                                        resp.status_code, resp.text
+                                    reason, err_status, err_code = (
+                                        cls._extract_fcm_error_summary(
+                                            resp.status_code, resp.text
+                                        )
+                                    )
+                                    logger.warning(
+                                        "[PushService] FCM delivery failed (http=%s status=%s code=%s token=%s)",
+                                        resp.status_code,
+                                        err_status or "UNKNOWN",
+                                        err_code or "NONE",
+                                        _mask_token(tok),
                                     )
                                     if reason:
                                         invalidated_tokens.append((tok, reason))

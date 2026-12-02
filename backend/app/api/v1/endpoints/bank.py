@@ -50,7 +50,9 @@ async def sync_bank_transactions(
     Requires EvenBill Pro entitlement, user consent, approved provider, and approved jurisdiction.
     """
     plan = await EntitlementService.get_user_plan(db, current_user)
-    if plan != PlanTier.PRO:
+    if not await EntitlementService.is_feature_enabled(
+        db, current_user, FeatureKey.BANK_IMPORT, plan=plan
+    ):
         raise FeatureLockedException(
             feature_key=FeatureKey.BANK_IMPORT,
             detail="Bank transaction import is an EvenBill Pro feature.",
