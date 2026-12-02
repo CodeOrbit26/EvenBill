@@ -71,11 +71,20 @@ class PushService:
     _cached_oauth_token: Optional[str] = None
     _cached_oauth_expiry: float = 0.0
     _oauth_lock: Optional[asyncio.Lock] = None
+    _last_load_source: Optional[str] = None
+    _last_load_issue: Optional[str] = None
+    _last_project_id: Optional[str] = None
 
     _active_tasks: set[asyncio.Task[Any]] = set()
     _test_configured_override: Optional[bool] = None
     _test_sender: Optional[TestPushSender] = None
     _session_factory: Optional[Any] = None
+
+    _WELL_KNOWN_SECRET_FILES: Tuple[str, ...] = (
+        "/etc/secrets/firebase-service-account.json",
+        "/app/firebase-service-account.json",
+        "firebase-service-account.json",
+    )
 
     @classmethod
     def _get_lock(cls) -> asyncio.Lock:
@@ -90,6 +99,9 @@ class PushService:
         cls._cached_oauth_token = None
         cls._cached_oauth_expiry = 0.0
         cls._oauth_lock = None
+        cls._last_load_source = None
+        cls._last_load_issue = None
+        cls._last_project_id = None
         cls._test_configured_override = None
         cls._test_sender = None
         cls._session_factory = None
@@ -108,21 +120,49 @@ class PushService:
         cls._session_factory = session_factory
 
     @staticmethod
+    def _normalize_private_key(raw_key: str) -> str:
+        pem = (
+            raw_key.replace("\\r\\n", "\n")
+            .replace("\\n", "\n")
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .replace("\\\n", "\n")
+            .strip()
+        )
+        # Re-wrap single-line or space-separated PKCS#8/RSA PEM keys cleanly.
+        for label in ("PRIVATE KEY", "RSA PRIVATE KEY"):
+            begin_marker = f"-----BEGIN {label}-----"
+            end_marker = f"-----END {label}-----"
+            if begin_marker in pem and end_marker in pem:
+                inner = pem.split(begin_marker, 1)[1].split(end_marker, 1)[0]
+                compact = "".join(inner.split())
+                if compact and "\n" not in inner.strip():
+                    wrapped = "\n".join(
+                        compact[i : i + 64] for i in range(0, len(compact), 64)
+                    )
+                    return f"{begin_marker}\n{wrapped}\n{end_marker}"
+        return pem
+
+    @staticmethod
     def _parse_service_account_json(raw_json: str) -> Optional[Dict[str, Any]]:
-        """Parses raw, quoted, double-encoded, multiline, or base64 service-account JSON cleanly."""
-        cleaned = raw_json.strip()
+        """Parses raw, BOM-prefixed, quoted, escaped, multiline, base64, or file-path JSON cleanly."""
+        cleaned = raw_json.lstrip("\ufeff").strip()
         if (cleaned.startswith("'") and cleaned.endswith("'")) or (
             cleaned.startswith('"') and cleaned.endswith('"')
         ):
             unwrapped = cleaned[1:-1].strip()
-            if unwrapped.startswith("{") or unwrapped.startswith("eyJ"):
+            if (
+                unwrapped.startswith("{")
+                or unwrapped.startswith('{\\"')
+                or unwrapped.startswith("eyJ")
+            ):
                 cleaned = unwrapped
 
         def _try_loads(candidate: str) -> Optional[Dict[str, Any]]:
             try:
                 parsed = json.loads(candidate, strict=False)
                 if isinstance(parsed, str):
-                    inner = parsed.strip()
+                    inner = parsed.lstrip("\ufeff").strip()
                     if inner.startswith("{"):
                         parsed = json.loads(inner, strict=False)
                 if isinstance(parsed, dict):
@@ -135,27 +175,115 @@ class PushService:
         if parsed_dict is not None:
             return parsed_dict
 
+        # Handle backslash-escaped JSON pasted without surrounding quotes.
+        if '\\"' in cleaned:
+            unescaped = cleaned.replace('\\"', '"')
+            parsed_dict = _try_loads(unescaped)
+            if parsed_dict is not None:
+                return parsed_dict
+
+        # Handle operator accidentally entering a Secret File path inside FIREBASE_SERVICE_ACCOUNT_JSON.
+        if cleaned.endswith(".json") and ("/" in cleaned or "\\" in cleaned):
+            try:
+                file_obj = Path(cleaned)
+                if file_obj.is_file():
+                    return _try_loads(
+                        file_obj.read_text(encoding="utf-8-sig").strip()
+                    )
+            except Exception:
+                return None
+
         if not cleaned.startswith("{"):
             try:
                 padded = cleaned + ("=" * ((4 - len(cleaned) % 4) % 4))
                 decoded = base64.b64decode(padded.encode("ascii"), validate=False).decode(
                     "utf-8", errors="strict"
                 )
-                return _try_loads(decoded.strip())
+                return _try_loads(decoded.lstrip("\ufeff").strip())
             except Exception:
                 return None
         return None
 
     @classmethod
+    def _validate_candidate_payload(
+        cls,
+        payload: Dict[str, Any],
+        *,
+        source_label: str,
+        project_override: str,
+    ) -> Tuple[Optional[Dict[str, str]], Optional[str], bool]:
+        cred_type = str(payload.get("type") or "").strip()
+        if cred_type and cred_type != "service_account":
+            return (
+                None,
+                f"{source_label}: credential type '{cred_type}' is not 'service_account'.",
+                False,
+            )
+
+        client_email = str(payload.get("client_email") or "").strip()
+        private_key = cls._normalize_private_key(str(payload.get("private_key") or ""))
+        cred_project_id = str(payload.get("project_id") or "").strip()
+        project_mismatch = bool(
+            project_override and cred_project_id and project_override != cred_project_id
+        )
+        project_id = project_override or cred_project_id
+        token_uri = str(payload.get("token_uri") or _GOOGLE_TOKEN_URL).strip()
+
+        if not client_email or not private_key or not project_id:
+            return (
+                None,
+                f"{source_label}: missing required client_email, private_key, or project_id.",
+                False,
+            )
+
+        try:
+            serialization.load_pem_private_key(
+                private_key.encode("utf-8"), password=None
+            )
+        except Exception:
+            return (
+                None,
+                f"{source_label}: private_key is not a valid PEM key.",
+                False,
+            )
+
+        return (
+            {
+                "client_email": client_email,
+                "private_key": private_key,
+                "project_id": project_id,
+                "cred_project_id": cred_project_id,
+                "token_uri": token_uri or _GOOGLE_TOKEN_URL,
+            },
+            None,
+            project_mismatch,
+        )
+
+    @classmethod
     def _load_credentials(cls) -> Optional[Dict[str, str]]:
         if settings.PUSH_NOTIFICATIONS_ENABLED is False:
+            cls._last_load_source = None
+            cls._last_project_id = None
+            cls._last_load_issue = "PUSH_NOTIFICATIONS_ENABLED is false."
             return None
 
         raw_json = (settings.FIREBASE_SERVICE_ACCOUNT_JSON or "").strip()
         raw_path = (settings.FIREBASE_SERVICE_ACCOUNT_PATH or "").strip()
         project_override = (settings.FCM_PROJECT_ID or "").strip()
+        discovered_files = [
+            path_str
+            for path_str in cls._WELL_KNOWN_SECRET_FILES
+            if path_str != raw_path and Path(path_str).is_file()
+        ]
 
-        fingerprint = f"{raw_json}|{raw_path}|{project_override}"
+        fingerprint = "|".join(
+            [
+                raw_json,
+                raw_path,
+                project_override,
+                ",".join(discovered_files),
+            ]
+        )
         if cls._cached_creds_fingerprint != fingerprint:
             cls._cached_creds_fingerprint = fingerprint
             cls._cached_creds = None
@@ -164,91 +292,143 @@ class PushService:
         elif cls._cached_creds is not None:
             return cls._cached_creds
 
-        payload: Optional[Dict[str, Any]] = None
+        candidates: List[Tuple[str, str, str]] = []
+        # Explicit Secret File path takes precedence over inline JSON to avoid env-var escaping issues,
+        # while invalid/unreadable sources cleanly fall through to remaining candidates.
+        if raw_path:
+            candidates.append(("FIREBASE_SERVICE_ACCOUNT_PATH", "path", raw_path))
         if raw_json:
-            payload = cls._parse_service_account_json(raw_json)
-            if payload is None:
-                logger.warning(
-                    "[PushService] FIREBASE_SERVICE_ACCOUNT_JSON could not be parsed as a JSON object."
-                )
-                return None
-        elif raw_path:
-            file_obj = Path(raw_path)
-            if not file_obj.is_file():
-                logger.warning(
-                    "[PushService] FIREBASE_SERVICE_ACCOUNT_PATH file was not found."
-                )
-                return None
-            try:
-                parsed = json.loads(
-                    file_obj.read_text(encoding="utf-8"), strict=False
-                )
-                if isinstance(parsed, dict):
-                    payload = parsed
-                else:
-                    logger.warning(
-                        "[PushService] FIREBASE_SERVICE_ACCOUNT_PATH does not contain a JSON object."
+            candidates.append(("FIREBASE_SERVICE_ACCOUNT_JSON", "json", raw_json))
+        for secret_path in discovered_files:
+            candidates.append((f"SECRET_FILE({secret_path})", "path", secret_path))
+
+        if not candidates:
+            cls._last_load_source = None
+            cls._last_project_id = project_override or None
+            cls._last_load_issue = "No Firebase service-account path, JSON env var, or Secret File found."
+            return None
+
+        failure_reasons: List[str] = []
+        mismatched_fallback: Optional[Tuple[Dict[str, str], str]] = None
+
+        for source_label, kind, value in candidates:
+            payload: Optional[Dict[str, Any]] = None
+            if kind == "path":
+                file_obj = Path(value)
+                if not file_obj.is_file():
+                    msg = f"{source_label}: file was not found."
+                    failure_reasons.append(msg)
+                    logger.warning("[PushService] %s", msg)
+                    continue
+                try:
+                    parsed = json.loads(
+                        file_obj.read_text(encoding="utf-8-sig"), strict=False
                     )
-                    return None
-            except Exception:
-                logger.warning(
-                    "[PushService] FIREBASE_SERVICE_ACCOUNT_PATH could not be read as valid JSON."
+                    if isinstance(parsed, dict):
+                        payload = parsed
+                    else:
+                        msg = f"{source_label}: file does not contain a JSON object."
+                        failure_reasons.append(msg)
+                        logger.warning("[PushService] %s", msg)
+                        continue
+                except Exception:
+                    msg = f"{source_label}: file could not be read as valid JSON."
+                    failure_reasons.append(msg)
+                    logger.warning("[PushService] %s", msg)
+                    continue
+            else:
+                payload = cls._parse_service_account_json(value)
+                if payload is None:
+                    msg = f"{source_label}: could not be parsed as a JSON object."
+                    failure_reasons.append(msg)
+                    logger.warning("[PushService] %s", msg)
+                    continue
+
+            creds, validation_error, project_mismatch = cls._validate_candidate_payload(
+                payload,
+                source_label=source_label,
+                project_override=project_override,
+            )
+            if validation_error or creds is None:
+                if validation_error:
+                    failure_reasons.append(validation_error)
+                    logger.warning("[PushService] %s", validation_error)
+                continue
+
+            if project_mismatch:
+                mismatch_msg = (
+                    f"{source_label}: project_id '{creds['cred_project_id']}' differs from FCM_PROJECT_ID '{project_override}'."
                 )
-                return None
+                logger.warning("[PushService] %s", mismatch_msg)
+                failure_reasons.append(mismatch_msg)
+                if mismatched_fallback is None:
+                    mismatched_fallback = (creds, source_label)
+                continue
 
-        if not payload:
-            return None
+            selected = {
+                "client_email": creds["client_email"],
+                "private_key": creds["private_key"],
+                "project_id": creds["project_id"],
+                "token_uri": creds["token_uri"],
+            }
+            cls._cached_creds = selected
+            cls._last_load_source = source_label
+            cls._last_project_id = selected["project_id"]
+            cls._last_load_issue = None
+            return selected
 
-        cred_type = str(payload.get("type") or "").strip()
-        if cred_type and cred_type != "service_account":
-            logger.warning(
-                "[PushService] Firebase credential type '%s' is not 'service_account'.",
-                cred_type,
-            )
-            return None
+        if mismatched_fallback is not None:
+            creds, source_label = mismatched_fallback
+            selected = {
+                "client_email": creds["client_email"],
+                "private_key": creds["private_key"],
+                "project_id": creds["project_id"],
+                "token_uri": creds["token_uri"],
+            }
+            cls._cached_creds = selected
+            cls._last_load_source = source_label
+            cls._last_project_id = selected["project_id"]
+            cls._last_load_issue = None
+            return selected
 
-        client_email = str(payload.get("client_email") or "").strip()
-        private_key = (
-            str(payload.get("private_key") or "")
-            .replace("\\r\\n", "\n")
-            .replace("\\n", "\n")
-            .replace("\r\n", "\n")
-            .strip()
-        )
-        cred_project_id = str(payload.get("project_id") or "").strip()
-        if project_override and cred_project_id and project_override != cred_project_id:
-            logger.warning(
-                "[PushService] FCM_PROJECT_ID (%s) differs from credential project_id (%s).",
-                project_override,
-                cred_project_id,
-            )
-        project_id = project_override or cred_project_id
-        token_uri = str(payload.get("token_uri") or _GOOGLE_TOKEN_URL).strip()
+        cls._last_load_source = None
+        cls._last_project_id = project_override or None
+        cls._last_load_issue = "; ".join(failure_reasons) if failure_reasons else "Invalid push credentials."
+        return None
 
-        if not client_email or not private_key or not project_id:
-            logger.warning(
-                "[PushService] Push credentials missing required client_email, private_key, or project_id."
-            )
-            return None
-
-        try:
-            serialization.load_pem_private_key(
-                private_key.encode("utf-8"), password=None
-            )
-        except Exception:
-            logger.warning(
-                "[PushService] Firebase service-account private_key is not a valid PEM key."
-            )
-            return None
-
-        creds = {
-            "client_email": client_email,
-            "private_key": private_key,
-            "project_id": project_id,
-            "token_uri": token_uri or _GOOGLE_TOKEN_URL,
+    @classmethod
+    def diagnose_configuration(cls) -> Dict[str, Any]:
+        """Logs safe, zero-secret Firebase FCM configuration diagnostics at startup."""
+        active = cls.is_push_configured()
+        info = {
+            "active": active,
+            "push_notifications_enabled": settings.PUSH_NOTIFICATIONS_ENABLED,
+            "fcm_project_id": (settings.FCM_PROJECT_ID or "").strip() or None,
+            "has_service_account_json_env": bool(
+                (settings.FIREBASE_SERVICE_ACCOUNT_JSON or "").strip()
+            ),
+            "has_service_account_path_env": bool(
+                (settings.FIREBASE_SERVICE_ACCOUNT_PATH or "").strip()
+            ),
+            "render_secret_file_present": Path(
+                "/etc/secrets/firebase-service-account.json"
+            ).is_file(),
+            "loaded_source": cls._last_load_source,
+            "resolved_project_id": cls._last_project_id,
+            "issue": cls._last_load_issue,
         }
-        cls._cached_creds = creds
-        return creds
+        logger.info(
+            "[PushService] Config diagnostic: active=%s enabled=%s source=%s project_id=%s json_env=%s path_env=%s render_secret=%s issue=%s",
+            info["active"],
+            info["push_notifications_enabled"],
+            info["loaded_source"] or "none",
+            info["resolved_project_id"] or "unset",
+            info["has_service_account_json_env"],
+            info["has_service_account_path_env"],
+            info["render_secret_file_present"],
+            info["issue"] or "none",
+        )
+        return info
 
     @classmethod
     def is_push_configured(cls) -> bool:

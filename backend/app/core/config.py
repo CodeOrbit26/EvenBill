@@ -231,9 +231,13 @@ class Settings(BaseSettings):
         mode="before",
     )
     @classmethod
-    def _empty_string_to_none(cls, v: Any) -> Any:
-        if isinstance(v, str) and not v.strip():
-            return None
+    def _empty_string_to_none(cls, v: Any, info: Any) -> Any:
+        if isinstance(v, str):
+            stripped = v.strip()
+            if not stripped:
+                return None
+            if info.field_name == "PUSH_NOTIFICATIONS_ENABLED":
+                return stripped
         return v
 
     @field_validator(

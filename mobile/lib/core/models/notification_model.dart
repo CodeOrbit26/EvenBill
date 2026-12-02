@@ -151,6 +151,7 @@ class NotificationPreferenceModel {
     bool? groupInvitations,
     bool? friendRequests,
     bool? weeklyDigest,
+    bool? pushConfigured,
   }) {
     return NotificationPreferenceModel(
       userId: userId,
@@ -161,7 +162,7 @@ class NotificationPreferenceModel {
       groupInvitations: groupInvitations ?? this.groupInvitations,
       friendRequests: friendRequests ?? this.friendRequests,
       weeklyDigest: weeklyDigest ?? this.weeklyDigest,
-      pushConfigured: pushConfigured,
+      pushConfigured: pushConfigured ?? this.pushConfigured,
     );
   }
 }

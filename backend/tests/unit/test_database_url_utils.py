@@ -104,6 +104,14 @@ def test_settings_accepts_csv_cors_and_blank_optional_env_strings(monkeypatch):
     assert parsed.FIREBASE_SERVICE_ACCOUNT_JSON is None
     assert parsed.REDIS_REQUIRED is False
 
+    monkeypatch.setenv("PUSH_NOTIFICATIONS_ENABLED", " true ")
+    parsed_true = Settings(_env_file=None)
+    assert parsed_true.PUSH_NOTIFICATIONS_ENABLED is True
+
+    monkeypatch.setenv("PUSH_NOTIFICATIONS_ENABLED", " false ")
+    parsed_false = Settings(_env_file=None)
+    assert parsed_false.PUSH_NOTIFICATIONS_ENABLED is False
+
 
 def test_push_service_degrades_gracefully_when_disabled_or_malformed():
     PushService.reset_for_testing()
@@ -256,3 +264,74 @@ async def test_push_service_retries_on_401_and_extracts_fcm_error_codes():
 
     assert len([u for u in post_calls if "oauth2.googleapis.com" in u]) == 2
     assert len([u for u in post_calls if "evenbill-5728f/messages:send" in u]) == 2
+
+
+def test_push_service_precedence_secret_file_fallback_and_safe_diagnostics(tmp_path):
+    sa_primary = _ephemeral_sa_dict("evenbill-5728f")
+    sa_wrong = _ephemeral_sa_dict("other-project-123")
+
+    # 1. Explicit FIREBASE_SERVICE_ACCOUNT_PATH takes precedence over broken OR mismatched JSON
+    secret_file = tmp_path / "firebase-service-account.json"
+    secret_file.write_text(json.dumps(sa_primary), encoding="utf-8")
+
+    PushService.reset_for_testing()
+    with (
+        patch("app.services.push_service.settings.PUSH_NOTIFICATIONS_ENABLED", True),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_JSON", "{corrupted-json"),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_PATH", str(secret_file)),
+        patch("app.services.push_service.settings.FCM_PROJECT_ID", "evenbill-5728f"),
+        patch.object(PushService, "_WELL_KNOWN_SECRET_FILES", ()),
+    ):
+        diag = PushService.diagnose_configuration()
+        assert diag["active"] is True
+        assert diag["loaded_source"] == "FIREBASE_SERVICE_ACCOUNT_PATH"
+        assert diag["resolved_project_id"] == "evenbill-5728f"
+        assert "BEGIN" not in json.dumps(diag)
+        assert "client_email" not in json.dumps(diag)
+
+    # 2. Render Secret File fallback works even when FIREBASE_SERVICE_ACCOUNT_PATH is unset
+    #    and FIREBASE_SERVICE_ACCOUNT_JSON is malformed, placeholder, or BOM/escaped.
+    render_secret = tmp_path / "render-secret.json"
+    render_secret.write_text("\ufeff" + json.dumps(sa_primary), encoding="utf-8")
+    PushService.reset_for_testing()
+    with (
+        patch("app.services.push_service.settings.PUSH_NOTIFICATIONS_ENABLED", True),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_JSON", '{"type":"service_account",...}'),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_PATH", None),
+        patch("app.services.push_service.settings.FCM_PROJECT_ID", "evenbill-5728f"),
+        patch.object(PushService, "_WELL_KNOWN_SECRET_FILES", (str(render_secret),)),
+    ):
+        diag2 = PushService.diagnose_configuration()
+        assert diag2["active"] is True
+        assert diag2["loaded_source"] == f"SECRET_FILE({render_secret})"
+        assert diag2["resolved_project_id"] == "evenbill-5728f"
+
+    # 3. Single-line space-separated PEM private key + escaped JSON string parses cleanly
+    sa_spaced = dict(sa_primary)
+    sa_spaced["private_key"] = sa_primary["private_key"].replace("\n", " ")
+    escaped_json = json.dumps(sa_spaced).replace('"', '\\"')
+    PushService.reset_for_testing()
+    with (
+        patch("app.services.push_service.settings.PUSH_NOTIFICATIONS_ENABLED", True),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_JSON", escaped_json),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_PATH", None),
+        patch("app.services.push_service.settings.FCM_PROJECT_ID", "evenbill-5728f"),
+        patch.object(PushService, "_WELL_KNOWN_SECRET_FILES", ()),
+    ):
+        creds = PushService._load_credentials()
+        assert creds is not None
+        assert creds["project_id"] == "evenbill-5728f"
+
+    # 4. Matching project credential preferred over mismatched project credential
+    PushService.reset_for_testing()
+    with (
+        patch("app.services.push_service.settings.PUSH_NOTIFICATIONS_ENABLED", True),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_JSON", json.dumps(sa_wrong)),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_PATH", None),
+        patch("app.services.push_service.settings.FCM_PROJECT_ID", "evenbill-5728f"),
+        patch.object(PushService, "_WELL_KNOWN_SECRET_FILES", (str(render_secret),)),
+    ):
+        diag4 = PushService.diagnose_configuration()
+        assert diag4["active"] is True
+        assert diag4["loaded_source"] == f"SECRET_FILE({render_secret})"
+        assert diag4["resolved_project_id"] == "evenbill-5728f"

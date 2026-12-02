@@ -39,6 +39,7 @@ class MobileQrScannerSession implements QrScannerSession {
   MobileQrScannerSession()
     : _controller = MobileScannerController(
         autoStart: false,
+        facing: CameraFacing.back,
         detectionSpeed: DetectionSpeed.normal,
         formats: const [BarcodeFormat.qrCode],
       ) {

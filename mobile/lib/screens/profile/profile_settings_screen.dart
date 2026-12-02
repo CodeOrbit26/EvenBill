@@ -284,11 +284,47 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
               .then<NotificationPreferenceModel?>((value) => value)
               .catchError((_) => null),
         ),
+        Injection.dataCache.deduplicate(
+          'profile:push_status',
+          () => Injection.notificationRepository
+              .getPushStatus()
+              .timeout(timeout)
+              .then<Map<String, dynamic>?>((value) => value)
+              .catchError((_) => null),
+        ),
       ]);
 
       final user = results[0] as UserModel;
       final ent = results[1] as EntitlementModel?;
-      final prefs = results[2] as NotificationPreferenceModel?;
+      var prefs = results[2] as NotificationPreferenceModel?;
+      final pushStatus = results[3] as Map<String, dynamic>?;
+      if (pushStatus != null) {
+        final backendConfigured =
+            pushStatus['push_configured'] as bool? ?? prefs?.pushConfigured ?? false;
+        final backendPushEnabled =
+            pushStatus['push_enabled'] as bool? ?? prefs?.pushEnabled ?? true;
+        final regCount =
+            (pushStatus['registered_devices_count'] as num?)?.toInt() ?? 0;
+        final activeCount =
+            (pushStatus['active_devices_count'] as num?)?.toInt() ?? 0;
+        final provider = pushStatus['provider']?.toString() ?? 'none';
+        debugPrint(
+          '[PushStatus] push_configured=$backendConfigured push_enabled=$backendPushEnabled registered=$regCount active=$activeCount provider=$provider',
+        );
+        if (prefs == null) {
+          prefs = NotificationPreferenceModel(
+            userId: user.id,
+            pushConfigured: backendConfigured,
+            pushEnabled: backendPushEnabled,
+          );
+        } else if (prefs.pushConfigured != backendConfigured ||
+            prefs.pushEnabled != backendPushEnabled) {
+          prefs = prefs.copyWith(
+            pushConfigured: backendConfigured,
+            pushEnabled: backendPushEnabled,
+          );
+        }
+      }
       Injection.currencyPreference.syncFromUser(user);
       Injection.dataCache.setProfile(user, entitlement: ent);
       if (prefs != null) {
