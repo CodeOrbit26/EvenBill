@@ -15,6 +15,7 @@ class ApiConstants {
   static const String setPassword = '/auth/set-password';
 
   static const String groups = '/groups/';
+  static String groupDashboard(String groupId) => '/groups/$groupId/dashboard';
   static const String joinGroup = '/groups/join';
   static const String pendingInvitations = '/groups/invitations/pending';
   static String resolveGroupMember(String groupId) => '/groups/$groupId/members/resolve';

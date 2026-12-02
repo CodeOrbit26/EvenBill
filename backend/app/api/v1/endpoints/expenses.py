@@ -4,13 +4,13 @@ Comprehensive support for creation, updates, soft-deletions, group and personal 
 1-on-1 bilateral friend balances, and multi-currency snapshots.
 """
 
-from typing import List, Optional
+from typing import Dict, List, Optional
 from decimal import Decimal
 from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import select, or_, and_
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.api.deps import get_current_user
@@ -36,31 +36,63 @@ class FriendBalanceResponse(BaseModel):
     amount: Decimal
 
 
-def serialize_expense(exp: Expense) -> ExpenseResponse:
+def _resolve_display_name(
+    user_id: str,
+    loaded_user: Optional[User],
+    user_names: Optional[Dict[str, str]],
+) -> str:
+    if user_names is not None:
+        mapped = user_names.get(user_id)
+        if mapped:
+            return mapped
+    return loaded_user.full_name if loaded_user else "User"
+
+
+def serialize_expense(
+    exp: Expense,
+    *,
+    user_names: Optional[Dict[str, str]] = None,
+    has_receipt_override: Optional[bool] = None,
+) -> ExpenseResponse:
     """Serializes an ORM Expense into a strictly typed ExpenseResponse."""
     payers_resp = [
         PayerResponse(
             user_id=p.user_id,
-            full_name=p.user.full_name if p.user else "User",
-            amount_paid=p.amount_paid
+            full_name=_resolve_display_name(
+                p.user_id,
+                p.__dict__.get("user"),
+                user_names,
+            ),
+            amount_paid=p.amount_paid,
         )
         for p in (exp.payers or [])
     ]
     splits_resp = [
         SplitResponse(
             user_id=s.user_id,
-            full_name=s.user.full_name if s.user else "User",
+            full_name=_resolve_display_name(
+                s.user_id,
+                s.__dict__.get("user"),
+                user_names,
+            ),
             owed_amount=s.owed_amount,
-            share_quantity=s.share_quantity
+            share_quantity=s.share_quantity,
         )
         for s in (exp.splits or [])
     ]
-    creator_name = exp.creator.full_name if exp.creator else "User"
+    creator_name = _resolve_display_name(
+        exp.created_by,
+        exp.__dict__.get("creator"),
+        user_names,
+    )
 
-    has_receipt = False
-    receipts_list = exp.__dict__.get("receipts")
-    if receipts_list:
-        has_receipt = any(not r.is_deleted for r in receipts_list)
+    if has_receipt_override is not None:
+        has_receipt = bool(has_receipt_override)
+    else:
+        has_receipt = False
+        receipts_list = exp.__dict__.get("receipts")
+        if receipts_list:
+            has_receipt = any(not r.is_deleted for r in receipts_list)
 
     return ExpenseResponse(
         id=exp.id,
@@ -209,14 +241,18 @@ async def list_group_expenses(
     if not mem_res.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to group expenses")
 
+    has_receipt_expr = (
+        select(Receipt.id)
+        .where(Receipt.expense_id == Expense.id, Receipt.is_deleted == False)
+        .exists()
+    )
     stmt = (
-        select(Expense)
+        select(Expense, has_receipt_expr.label("has_receipt"))
         .where(Expense.group_id == group_id, Expense.is_deleted == False)
         .options(
-            selectinload(Expense.payers).selectinload(ExpensePayer.user),
-            selectinload(Expense.splits).selectinload(ExpenseSplit.user),
-            selectinload(Expense.creator),
-            selectinload(Expense.receipts)
+            joinedload(Expense.creator),
+            selectinload(Expense.payers).joinedload(ExpensePayer.user),
+            selectinload(Expense.splits).joinedload(ExpenseSplit.user),
         )
     )
     stmt = _apply_expense_filters_and_sort(
@@ -229,8 +265,13 @@ async def list_group_expenses(
         sort_by=sort_by,
     )
     res = await db.execute(stmt.offset(offset).limit(limit))
-    expenses = res.scalars().all()
-    return APIResponse(data=[serialize_expense(exp) for exp in expenses])
+    rows = res.unique().all()
+    return APIResponse(
+        data=[
+            serialize_expense(exp, has_receipt_override=bool(has_rcpt))
+            for exp, has_rcpt in rows
+        ]
+    )
 
 
 @router.get("/personal", response_model=APIResponse[List[ExpenseResponse]])

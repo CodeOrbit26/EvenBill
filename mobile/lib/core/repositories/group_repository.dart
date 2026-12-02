@@ -19,6 +19,17 @@ class GroupRepository {
     return GroupDetailModel.fromJson(res as Map<String, dynamic>);
   }
 
+  Future<GroupDashboardModel> getGroupDashboard(
+    String groupId, {
+    int expenseLimit = 20,
+  }) async {
+    final res = await apiClient.get(
+      ApiConstants.groupDashboard(groupId),
+      queryParameters: {'expense_limit': expenseLimit},
+    );
+    return GroupDashboardModel.fromJson(Map<String, dynamic>.from(res as Map));
+  }
+
   Future<GroupModel> createGroup({
     required String name,
     String groupType = 'OTHER',

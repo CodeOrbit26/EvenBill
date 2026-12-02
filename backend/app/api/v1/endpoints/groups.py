@@ -4,17 +4,19 @@ EvenBill Group Management REST Endpoints
 
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Dict, List, Optional, Set
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, DBAPIError
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
+from app.api.v1.endpoints.expenses import serialize_expense
 from app.core.rate_limit import rate_limit
 from app.core.security import SecurityUtils
 from app.db.session import get_db
+from app.models.expense import Expense, Receipt
 from app.models.group import Group, GroupInvitation, GroupMember
 from app.models.notification import Notification
 from app.models.user import User
@@ -22,6 +24,7 @@ from app.schemas.common import APIResponse
 from app.schemas.group import (
     BilateralDebtItem,
     GroupCreate,
+    GroupDashboardResponse,
     GroupDetailResponse,
     GroupInvitationCreate,
     GroupInvitationResponse,
@@ -245,20 +248,19 @@ async def list_my_pending_invitations(
     return APIResponse(data=pending_list)
 
 
-@router.get("/{group_id}", response_model=APIResponse[GroupDetailResponse])
-async def get_group_details(
+async def _load_authorized_group(
+    db: AsyncSession,
     group_id: str,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """Fetch group details, members, and computed balances for an active member."""
+    current_user: User,
+) -> Group:
+    """Loads [group_id] with member profiles in one query and verifies active membership."""
     stmt = (
         select(Group)
         .where(Group.id == group_id)
-        .options(selectinload(Group.members).selectinload(GroupMember.user))
+        .options(joinedload(Group.members).joinedload(GroupMember.user))
     )
     result = await db.execute(stmt)
-    group = result.scalar_one_or_none()
+    group = result.unique().scalar_one_or_none()
 
     is_active_member = bool(
         group
@@ -269,21 +271,37 @@ async def get_group_details(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied: Not an active member of this group",
         )
+    return group
 
-    (
-        net_balances,
-        simplified_debts,
-        bilateral_debts,
-        currency,
-        total_expenses_amount,
-        expense_count,
-    ) = await LedgerService.get_group_dashboard_summary(
-        db,
-        group_id,
-        preloaded_group=group,
+
+async def _resolve_missing_user_names(
+    db: AsyncSession,
+    user_names: Dict[str, str],
+    required_uids: Set[str],
+) -> None:
+    """Populates display names for non-member historical UIDs only when missing."""
+    missing = [uid for uid in required_uids if uid and uid not in user_names]
+    if not missing:
+        return
+    u_res = await db.execute(
+        select(User.id, User.full_name).where(User.id.in_(missing))
     )
+    for uid, full_name in u_res.fetchall():
+        user_names[uid] = full_name
 
-    members_dict = {m.user.id: m.user.full_name for m in group.members if m.user}
+
+def _build_group_detail_response(
+    group: Group,
+    *,
+    current_user_id: str,
+    user_names: Dict[str, str],
+    net_balances: Dict[str, Decimal],
+    simplified_debts,
+    bilateral_debts,
+    currency: str,
+    total_expenses_amount: Decimal,
+    expense_count: int,
+) -> GroupDetailResponse:
     active_members = [m for m in group.members if m.is_active and m.user]
 
     member_responses = [
@@ -303,7 +321,7 @@ async def get_group_details(
     net_balance_items = [
         NetBalanceItem(
             user_id=uid,
-            full_name=members_dict.get(uid, "Unknown User"),
+            full_name=user_names.get(uid, "Unknown User"),
             net_balance=amt,
             currency=currency,
         )
@@ -313,9 +331,9 @@ async def get_group_details(
     simplified_items = [
         SimplifiedDebtItem(
             debtor_id=d.debtor_id,
-            debtor_name=members_dict.get(d.debtor_id, "Unknown User"),
+            debtor_name=user_names.get(d.debtor_id, "Unknown User"),
             creditor_id=d.creditor_id,
-            creditor_name=members_dict.get(d.creditor_id, "Unknown User"),
+            creditor_name=user_names.get(d.creditor_id, "Unknown User"),
             amount=d.amount,
             currency=d.currency,
         )
@@ -325,9 +343,9 @@ async def get_group_details(
     bilateral_items = [
         BilateralDebtItem(
             debtor_id=b.debtor_id,
-            debtor_name=members_dict.get(b.debtor_id, "Unknown User"),
+            debtor_name=user_names.get(b.debtor_id, "Unknown User"),
             creditor_id=b.creditor_id,
-            creditor_name=members_dict.get(b.creditor_id, "Unknown User"),
+            creditor_name=user_names.get(b.creditor_id, "Unknown User"),
             amount=b.amount,
             currency=b.currency,
         )
@@ -337,16 +355,161 @@ async def get_group_details(
     group_resp = _build_group_response(
         group,
         member_count=len(active_members),
-        net_balance=net_balances.get(current_user.id, Decimal("0")),
+        net_balance=net_balances.get(current_user_id, Decimal("0")),
     )
 
+    return GroupDetailResponse(
+        group=group_resp,
+        members=member_responses,
+        net_balances=net_balance_items,
+        simplified_debts=simplified_items,
+        bilateral_debts=bilateral_items,
+        total_expenses_amount=total_expenses_amount,
+        expense_count=expense_count,
+    )
+
+
+@router.get("/{group_id}/dashboard", response_model=APIResponse[GroupDashboardResponse])
+async def get_group_dashboard(
+    group_id: str,
+    expense_limit: int = Query(20, ge=1, le=200),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Composite Group Details bootstrap returning authoritative group balances,
+    first-page expenses, pagination flag, and active pending invitations in one request.
+    """
+    group = await _load_authorized_group(db, group_id, current_user)
+    (
+        net_balances,
+        simplified_debts,
+        bilateral_debts,
+        currency,
+        total_expenses_amount,
+        expense_count,
+        page_expenses,
+        has_more_expenses,
+    ) = await LedgerService.get_group_dashboard_bundle(
+        db,
+        group_id,
+        preloaded_group=group,
+        expense_limit=expense_limit,
+    )
+
+    receipt_expense_ids: Set[str] = set()
+    if page_expenses:
+        page_ids = [e.id for e in page_expenses]
+        rcpt_res = await db.execute(
+            select(Receipt.expense_id)
+            .where(Receipt.expense_id.in_(page_ids), Receipt.is_deleted == False)
+            .distinct()
+        )
+        receipt_expense_ids = {row[0] for row in rcpt_res.fetchall()}
+
+    now = datetime.now(timezone.utc)
+    inv_res = await db.execute(
+        select(GroupInvitation)
+        .where(
+            GroupInvitation.group_id == group_id,
+            GroupInvitation.status == "PENDING",
+        )
+        .order_by(GroupInvitation.created_at.desc())
+    )
+    pending_invitations = [
+        inv
+        for inv in inv_res.scalars().all()
+        if not _is_invitation_expired(inv, now)
+    ]
+
+    user_names: Dict[str, str] = {
+        m.user.id: m.user.full_name for m in group.members if m.user
+    }
+    required_uids: Set[str] = set()
+    for exp in page_expenses:
+        required_uids.add(exp.created_by)
+        for p in exp.payers or []:
+            required_uids.add(p.user_id)
+        for s in exp.splits or []:
+            required_uids.add(s.user_id)
+    for inv in pending_invitations:
+        required_uids.add(inv.invited_by)
+    await _resolve_missing_user_names(db, user_names, required_uids)
+
+    detail = _build_group_detail_response(
+        group,
+        current_user_id=current_user.id,
+        user_names=user_names,
+        net_balances=net_balances,
+        simplified_debts=simplified_debts,
+        bilateral_debts=bilateral_debts,
+        currency=currency,
+        total_expenses_amount=total_expenses_amount,
+        expense_count=expense_count,
+    )
+
+    expense_items = [
+        serialize_expense(
+            exp,
+            user_names=user_names,
+            has_receipt_override=exp.id in receipt_expense_ids,
+        )
+        for exp in page_expenses
+    ]
+
+    invitation_items = [
+        _serialize_invitation(
+            inv,
+            inviter_name=user_names.get(inv.invited_by),
+            group_name=group.name,
+            group_type=group.group_type,
+            base_currency=group.base_currency,
+        )
+        for inv in pending_invitations
+    ]
+
     return APIResponse(
-        data=GroupDetailResponse(
-            group=group_resp,
-            members=member_responses,
-            net_balances=net_balance_items,
-            simplified_debts=simplified_items,
-            bilateral_debts=bilateral_items,
+        data=GroupDashboardResponse(
+            detail=detail,
+            expenses=expense_items,
+            has_more_expenses=has_more_expenses,
+            pending_invitations=invitation_items,
+        )
+    )
+
+
+@router.get("/{group_id}", response_model=APIResponse[GroupDetailResponse])
+async def get_group_details(
+    group_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Fetch group details, members, and computed balances for an active member."""
+    group = await _load_authorized_group(db, group_id, current_user)
+
+    (
+        net_balances,
+        simplified_debts,
+        bilateral_debts,
+        currency,
+        total_expenses_amount,
+        expense_count,
+    ) = await LedgerService.get_group_dashboard_summary(
+        db,
+        group_id,
+        preloaded_group=group,
+    )
+
+    user_names = {m.user.id: m.user.full_name for m in group.members if m.user}
+    return APIResponse(
+        data=_build_group_detail_response(
+            group,
+            current_user_id=current_user.id,
+            user_names=user_names,
+            net_balances=net_balances,
+            simplified_debts=simplified_debts,
+            bilateral_debts=bilateral_debts,
+            currency=currency,
             total_expenses_amount=total_expenses_amount,
             expense_count=expense_count,
         )
@@ -920,7 +1083,7 @@ async def list_invitations(
     inv_stmt = (
         select(GroupInvitation)
         .where(GroupInvitation.group_id == group_id)
-        .options(selectinload(GroupInvitation.inviter), selectinload(GroupInvitation.group))
+        .options(joinedload(GroupInvitation.inviter), joinedload(GroupInvitation.group))
         .order_by(GroupInvitation.created_at.desc())
     )
     inv_res = await db.execute(inv_stmt)

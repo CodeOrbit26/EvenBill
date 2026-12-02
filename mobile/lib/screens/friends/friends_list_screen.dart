@@ -1,16 +1,18 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/avatars/user_avatar.dart';
+import '../../core/widgets/dialogs/add_friend_dialog.dart';
 import '../../core/widgets/financial/debt_indicator_badge.dart';
 import '../../core/widgets/financial/amount_display.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/widgets/feedback/empty_state_view.dart';
 import '../../core/widgets/feedback/error_state_view.dart';
 import '../../core/widgets/feedback/loading_skeleton.dart';
-import '../../core/widgets/inputs/app_text_field.dart';
 import '../../core/di/injection.dart';
 import '../../core/models/friend_model.dart';
 
@@ -76,14 +78,14 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
 
     try {
       final friends = forceRefresh
-          ? await Injection.friendRepository
-              .listFriends()
-              .timeout(const Duration(seconds: 22))
+          ? await Injection.friendRepository.listFriends().timeout(
+              const Duration(seconds: 22),
+            )
           : await Injection.dataCache.deduplicate(
               'friends:list',
-              () => Injection.friendRepository
-                  .listFriends()
-                  .timeout(const Duration(seconds: 22)),
+              () => Injection.friendRepository.listFriends().timeout(
+                const Duration(seconds: 22),
+              ),
             );
       Injection.dataCache.setFriends(friends);
       if (mounted) {
@@ -109,97 +111,18 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
   }
 
   void _showAddFriendDialog(BuildContext context) {
-    final emailController = TextEditingController();
-    bool isAdding = false;
-
-    showDialog(
+    showAddFriendDialog(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (dialogCtx, setDialogState) {
-          final isDark = Theme.of(dialogCtx).brightness == Brightness.dark;
-
-          return AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-            title: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: (isDark ? AppColors.mintAccent : AppColors.forestGreen).withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(
-                    Icons.person_add_rounded,
-                    color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                const Text('Add Friend', style: TextStyle(fontWeight: FontWeight.w700)),
-              ],
-            ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Enter the email address of the person you want to split bills with directly.',
-                  style: TextStyle(fontSize: 13),
-                ),
-                const SizedBox(height: 14),
-                AppTextField(
-                  label: 'Friend\'s Email',
-                  hintText: 'alex@example.com',
-                  controller: emailController,
-                  prefixIcon: Icons.email_outlined,
-                  keyboardType: TextInputType.emailAddress,
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: isDark ? AppColors.mintAccent : AppColors.forestGreen,
-                  foregroundColor: isDark ? AppColors.darkBackground : Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                ),
-                onPressed: isAdding
-                    ? null
-                    : () async {
-                        final email = emailController.text.trim();
-                        if (email.isEmpty || !email.contains('@')) {
-                          AppSnackbar.showError(ctx, 'Please enter a valid email address');
-                          return;
-                        }
-
-                        setDialogState(() => isAdding = true);
-                        try {
-                          final friend = await Injection.friendRepository.addFriend(email);
-                          if (ctx.mounted) Navigator.pop(ctx);
-                          if (mounted) {
-                            AppSnackbar.showSuccess(context, 'Friend ${friend.name} added!');
-                            _loadFriends();
-                          }
-                        } catch (e) {
-                          setDialogState(() => isAdding = false);
-                          if (ctx.mounted) {
-                            AppSnackbar.showError(ctx, 'Failed to add friend: $e');
-                          }
-                        }
-                      },
-                child: isAdding
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                    : const Text('Add Friend', style: TextStyle(fontWeight: FontWeight.w700)),
-              ),
-            ],
-          );
-        },
-      ),
+      onSubmit: (email) async {
+        final friend = await Injection.friendRepository
+            .addFriend(email)
+            .timeout(const Duration(seconds: 25));
+        if (mounted) {
+          AppSnackbar.showSuccess(context, 'Friend ${friend.name} added!');
+          _loadFriends();
+        }
+        return friend;
+      },
     );
   }
 
@@ -220,7 +143,7 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: _loadFriends,
-        color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+        color: AppColors.accent(isDark),
         child: _buildBody(isDark),
       ),
     );
@@ -235,11 +158,23 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
           children: const [
             SyncingProgressStrip(label: 'Loading friends...'),
             SizedBox(height: AppSpacing.sm),
-            LoadingSkeleton(width: double.infinity, height: 70, borderRadius: AppRadius.roundedMd),
+            LoadingSkeleton(
+              width: double.infinity,
+              height: 70,
+              borderRadius: AppRadius.roundedMd,
+            ),
             SizedBox(height: AppSpacing.md),
-            LoadingSkeleton(width: double.infinity, height: 60, borderRadius: AppRadius.roundedMd),
+            LoadingSkeleton(
+              width: double.infinity,
+              height: 60,
+              borderRadius: AppRadius.roundedMd,
+            ),
             SizedBox(height: AppSpacing.sm),
-            LoadingSkeleton(width: double.infinity, height: 60, borderRadius: AppRadius.roundedMd),
+            LoadingSkeleton(
+              width: double.infinity,
+              height: 60,
+              borderRadius: AppRadius.roundedMd,
+            ),
           ],
         ),
       );
@@ -284,13 +219,16 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
             decoration: BoxDecoration(
               color: isDark ? AppColors.darkCard : Colors.white,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+              border: Border.all(
+                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+              ),
               boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-                  blurRadius: 10,
-                  offset: const Offset(0, 2),
-                ),
+                if (!isDark)
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.04),
+                    blurRadius: 10,
+                    offset: const Offset(0, 2),
+                  ),
               ],
             ),
             padding: const EdgeInsets.all(16),
@@ -305,7 +243,9 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
                           Icon(
                             Icons.arrow_downward_rounded,
                             size: 14,
-                            color: isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen,
+                            color: isDark
+                                ? AppColors.positiveGreenDark
+                                : AppColors.positiveGreen,
                           ),
                           const SizedBox(width: 4),
                           Text(
@@ -313,7 +253,9 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
-                              color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                              color: isDark
+                                  ? AppColors.darkTextMuted
+                                  : AppColors.lightTextMuted,
                             ),
                           ),
                         ],
@@ -322,7 +264,9 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
                       AmountDisplay(
                         amount: totalOwedToMe,
                         currency: currency,
-                        overrideColor: isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen,
+                        overrideColor: isDark
+                            ? AppColors.positiveGreenDark
+                            : AppColors.positiveGreen,
                       ),
                     ],
                   ),
@@ -342,7 +286,9 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
                           Icon(
                             Icons.arrow_upward_rounded,
                             size: 14,
-                            color: isDark ? AppColors.negativeRedDark : AppColors.negativeRed,
+                            color: isDark
+                                ? AppColors.negativeRedDark
+                                : AppColors.negativeRed,
                           ),
                           const SizedBox(width: 4),
                           Text(
@@ -350,7 +296,9 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
-                              color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                              color: isDark
+                                  ? AppColors.darkTextMuted
+                                  : AppColors.lightTextMuted,
                             ),
                           ),
                         ],
@@ -359,7 +307,9 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
                       AmountDisplay(
                         amount: totalIOwe,
                         currency: currency,
-                        overrideColor: isDark ? AppColors.negativeRedDark : AppColors.negativeRed,
+                        overrideColor: isDark
+                            ? AppColors.negativeRedDark
+                            : AppColors.negativeRed,
                       ),
                     ],
                   ),
@@ -373,10 +323,16 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('All Friends (${_friends.length})', style: AppTypography.labelLarge(isDark)),
+            Text(
+              'All Friends (${_friends.length})',
+              style: AppTypography.labelLarge(isDark),
+            ),
             TextButton.icon(
               icon: const Icon(Icons.person_add_alt_1, size: 16),
-              label: const Text('Add Friend', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+              label: const Text(
+                'Add Friend',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              ),
               onPressed: () => _showAddFriendDialog(context),
             ),
           ],
@@ -405,11 +361,12 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
                   color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
                 ),
                 boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-                    blurRadius: 6,
-                    offset: const Offset(0, 2),
-                  ),
+                  if (!isDark)
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.04),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
                 ],
               ),
               child: Material(
@@ -418,7 +375,10 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
                   borderRadius: BorderRadius.circular(16),
                   onTap: () => widget.onFriendTap(fr),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
                     child: Row(
                       children: [
                         UserAvatar(name: fr.name, size: 46),
@@ -429,18 +389,22 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
                             children: [
                               Text(
                                 fr.name,
-                                style: AppTypography.titleMedium(isDark).copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 15,
-                                ),
+                                style: AppTypography.titleMedium(isDark)
+                                    .copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 15,
+                                    ),
                               ),
                               const SizedBox(height: 2),
                               Text(
                                 fr.email,
-                                style: AppTypography.bodyMedium(isDark).copyWith(
-                                  fontSize: 12,
-                                  color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
-                                ),
+                                style: AppTypography.bodyMedium(isDark)
+                                    .copyWith(
+                                      fontSize: 12,
+                                      color: isDark
+                                          ? AppColors.darkTextMuted
+                                          : AppColors.lightTextMuted,
+                                    ),
                               ),
                             ],
                           ),
@@ -453,7 +417,9 @@ class _FriendsListScreenState extends State<FriendsListScreen> {
                         Icon(
                           Icons.chevron_right_rounded,
                           size: 18,
-                          color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                          color: isDark
+                              ? AppColors.darkTextMuted
+                              : AppColors.lightTextMuted,
                         ),
                       ],
                     ),

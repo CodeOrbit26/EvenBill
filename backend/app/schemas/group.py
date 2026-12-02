@@ -8,6 +8,8 @@ from datetime import datetime
 from decimal import Decimal
 from pydantic import BaseModel, Field, ConfigDict, EmailStr, field_validator
 
+from app.schemas.expense import ExpenseResponse
+
 
 ALLOWED_GROUP_ICON_KEYS = {
     "home",
@@ -224,4 +226,12 @@ class GroupInvitationResponse(BaseModel):
     expires_at: datetime
 
 
+class GroupDashboardResponse(BaseModel):
+    detail: GroupDetailResponse
+    expenses: List[ExpenseResponse] = []
+    has_more_expenses: bool = False
+    pending_invitations: List[GroupInvitationResponse] = []
+
+
 GroupMemberResponse.model_rebuild()
+GroupDashboardResponse.model_rebuild()

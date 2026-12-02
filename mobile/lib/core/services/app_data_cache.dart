@@ -14,15 +14,17 @@ import '../network/token_storage.dart';
 class GroupDashboardSnapshot {
   final GroupDetailModel detail;
   final List<ExpenseModel> firstPageExpenses;
+  final bool hasMoreExpenses;
   final List<GroupInvitationModel> pendingInvitations;
   final DateTime fetchedAt;
 
   const GroupDashboardSnapshot({
     required this.detail,
     required this.firstPageExpenses,
+    bool? hasMoreExpenses,
     required this.pendingInvitations,
     required this.fetchedAt,
-  });
+  }) : hasMoreExpenses = hasMoreExpenses ?? (firstPageExpenses.length >= 20);
 }
 
 /// Lifecycle states for loading group availability without confusing loading/errors with 0 groups.
@@ -114,6 +116,7 @@ class AppDataCache {
     _ownerKey = normalized;
   }
 
+  String? get ownerKey => _ownerKey;
   OverviewCacheSnapshot? get overviewSnapshot => _overview;
   List<GroupModel>? get cachedGroups => _groups;
   bool get hasResolvedGroups => _groupsResolved;
@@ -424,6 +427,7 @@ class AppDataCache {
       (_, snap) => GroupDashboardSnapshot(
         detail: snap.detail,
         firstPageExpenses: snap.firstPageExpenses,
+        hasMoreExpenses: snap.hasMoreExpenses,
         pendingInvitations: snap.pendingInvitations,
         fetchedAt: DateTime.fromMillisecondsSinceEpoch(0),
       ),

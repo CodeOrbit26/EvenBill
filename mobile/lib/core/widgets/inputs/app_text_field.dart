@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
@@ -13,7 +14,11 @@ class AppTextField extends StatelessWidget {
   final Widget? suffixIcon;
   final String? errorText;
   final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
   final int maxLines;
+  final bool enabled;
+  final bool autofocus;
+  final TextInputAction? textInputAction;
 
   const AppTextField({
     super.key,
@@ -26,7 +31,11 @@ class AppTextField extends StatelessWidget {
     this.suffixIcon,
     this.errorText,
     this.onChanged,
+    this.onSubmitted,
     this.maxLines = 1,
+    this.enabled = true,
+    this.autofocus = false,
+    this.textInputAction,
   });
 
   @override
@@ -49,13 +58,23 @@ class AppTextField extends StatelessWidget {
           keyboardType: keyboardType,
           obscureText: obscureText,
           maxLines: maxLines,
+          enabled: enabled,
+          autofocus: autofocus,
+          textInputAction: textInputAction,
           onChanged: onChanged,
+          onSubmitted: onSubmitted,
           style: AppTypography.bodyLarge(isDark),
           decoration: InputDecoration(
             hintText: hintText,
             errorText: errorText,
             prefixIcon: prefixIcon != null
-                ? Icon(prefixIcon, size: 20, color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted)
+                ? Icon(
+                    prefixIcon,
+                    size: 20,
+                    color: isDark
+                        ? AppColors.darkTextMuted
+                        : AppColors.lightTextMuted,
+                  )
                 : null,
             suffixIcon: suffixIcon,
           ),

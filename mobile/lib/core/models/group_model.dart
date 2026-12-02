@@ -1,3 +1,4 @@
+import 'expense_model.dart';
 import 'group_invitation_model.dart';
 
 class GroupModel {
@@ -325,6 +326,43 @@ class GroupDetailModel {
       expenseCount: json['expense_count'] is int
           ? json['expense_count'] as int
           : int.tryParse(json['expense_count']?.toString() ?? ''),
+    );
+  }
+}
+
+class GroupDashboardModel {
+  final GroupDetailModel detail;
+  final List<ExpenseModel> expenses;
+  final bool hasMoreExpenses;
+  final List<GroupInvitationModel> pendingInvitations;
+
+  const GroupDashboardModel({
+    required this.detail,
+    required this.expenses,
+    required this.hasMoreExpenses,
+    required this.pendingInvitations,
+  });
+
+  factory GroupDashboardModel.fromJson(Map<String, dynamic> json) {
+    final detailJson = Map<String, dynamic>.from(json['detail'] as Map);
+    final rawExpenses = json['expenses'] as List<dynamic>? ?? const [];
+    final rawInvites =
+        json['pending_invitations'] as List<dynamic>? ?? const [];
+    return GroupDashboardModel(
+      detail: GroupDetailModel.fromJson(detailJson),
+      expenses: rawExpenses
+          .map(
+            (e) => ExpenseModel.fromJson(Map<String, dynamic>.from(e as Map)),
+          )
+          .toList(),
+      hasMoreExpenses: json['has_more_expenses'] as bool? ?? false,
+      pendingInvitations: rawInvites
+          .map(
+            (i) => GroupInvitationModel.fromJson(
+              Map<String, dynamic>.from(i as Map),
+            ),
+          )
+          .toList(),
     );
   }
 }
