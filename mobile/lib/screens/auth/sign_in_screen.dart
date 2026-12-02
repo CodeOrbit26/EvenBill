@@ -13,7 +13,7 @@ import '../../core/network/api_client.dart';
 import '../../core/models/user_model.dart';
 import '../../core/di/injection.dart';
 import '../../core/providers/auth_provider.dart';
-import '../../core/services/google_auth_service.dart';
+import '../../core/utils/google_auth_ui_helper.dart';
 
 class SignInScreen extends ConsumerStatefulWidget {
   final VoidCallback onSignInSuccess;
@@ -145,49 +145,17 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     if (_isLoading || _isSocialLoading) return;
     setState(() => _isSocialLoading = true);
     try {
-      final googleResult = await GoogleAuthService.signIn();
-      if (googleResult == null) {
-        // User dismissed or cancelled the Google prompt
-        if (mounted) setState(() => _isSocialLoading = false);
-        return;
-      }
-
-      UserModel user;
-      try {
-        user = await ref
-            .read(authProvider.notifier)
-            .loginWithOAuth(
-              provider: 'google',
-              idToken: googleResult.idToken,
-              nonce: googleResult.nonce,
-              email: googleResult.email,
-              fullName: googleResult.fullName,
-              avatarUrl: googleResult.avatarUrl,
-            );
-      } catch (e) {
-        if (e.toString().contains('ProviderScope')) {
-          user = await Injection.authRepository.loginWithOAuth(
-            provider: 'google',
-            idToken: googleResult.idToken,
-            nonce: googleResult.nonce,
-            email: googleResult.email,
-            fullName: googleResult.fullName,
-            avatarUrl: googleResult.avatarUrl,
-          );
-        } else {
-          rethrow;
-        }
-      }
-      if (mounted) {
-        setState(() => _isSocialLoading = false);
-        AppSnackbar.showSuccess(context, 'Welcome, ${user.fullName}!');
+      final user = await performGoogleAuthFlow(
+        context: context,
+        ref: ref,
+        welcomePrefix: 'Welcome',
+      );
+      if (mounted && user != null) {
         widget.onSignInSuccess();
       }
-    } catch (e) {
+    } finally {
       if (mounted) {
         setState(() => _isSocialLoading = false);
-        final msg = e is ApiException ? e.message : e.toString();
-        AppSnackbar.showError(context, 'Google Sign In failed: $msg');
       }
     }
   }

@@ -7,7 +7,6 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/avatars/user_avatar.dart';
-import '../../core/widgets/financial/debt_indicator_badge.dart';
 import '../../core/widgets/financial/expense_row.dart';
 import '../../core/widgets/financial/amount_display.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
@@ -25,6 +24,7 @@ import '../../core/utils/identity_utils.dart';
 import '../expenses/split_preset_picker_modal.dart';
 import '../analytics/spending_insights_screen.dart';
 import 'group_appearance_picker.dart';
+import 'group_members_screen.dart';
 import 'widgets/group_dashboard_widgets.dart';
 import 'widgets/group_settings_sheet.dart';
 
@@ -1500,7 +1500,6 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
       isSummaryLoading: _isLoadingDetail && _groupDetail == null,
       pendingInvitations: _pendingInvitations,
       onEditGroup: () => _showEditGroupDialog(context),
-      onViewMembers: () => _showAllMembersSheet(context),
       onInviteMembers: () => _showInviteSheet(context),
       onOpenSplitPresets: () => _showSplitPresetsSheet(context),
       onLeaveGroup: () => _confirmLeaveGroup(context),
@@ -1569,311 +1568,32 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     );
   }
 
-  void _showAllMembersSheet(BuildContext context) {
+  void _openMembersScreen(BuildContext context) {
     final activeGroup = _groupDetail?.group ?? widget.group;
     final members = _groupDetail?.members ?? const <GroupMemberModel>[];
     final netBalances = _groupDetail?.netBalances ?? const <NetBalanceModel>[];
     final debts = _effectiveDebts;
     final canManage = _canManageGroup;
 
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: AppRadius.roundedTopSheet,
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => GroupMembersScreen(
+          group: activeGroup,
+          initialMembers: members,
+          initialNetBalances: netBalances,
+          effectiveDebts: debts,
+          initialPendingInvitations: _pendingInvitations,
+          currentUserId: _currentUserId,
+          canManageGroup: canManage,
+          onAddMember: canManage ? () => _showAddMemberSheet(context) : null,
+          onInviteMembers: canManage ? () => _showInviteSheet(context) : null,
+          onSettleMember: widget.onSettleDebt != null
+              ? _triggerMemberSettlement
+              : null,
+          onLeaveGroup: () => _confirmLeaveGroup(context),
+          onMembersChanged: () => _loadData(forceRefresh: true),
+        ),
       ),
-      builder: (ctx) {
-        final isDark = Theme.of(ctx).brightness == Brightness.dark;
-        final accent = AppColors.accent(isDark);
-        final positiveColor = AppColors.positive(isDark);
-        final negativeColor = AppColors.negative(isDark);
-
-        return DraggableScrollableSheet(
-          expand: false,
-          initialChildSize: 0.72,
-          minChildSize: 0.45,
-          maxChildSize: 0.92,
-          builder: (_, scrollCtrl) => Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Group Members (${members.length})',
-                            style: AppTypography.titleLarge(isDark),
-                          ),
-                          Text(
-                            activeGroup.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppTypography.bodySmall(isDark),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (canManage)
-                      TextButton.icon(
-                        icon: const Icon(Icons.person_add_rounded, size: 16),
-                        label: const Text('Add'),
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          _showAddMemberSheet(context);
-                        },
-                      ),
-                    IconButton(
-                      icon: const Icon(Icons.close_rounded),
-                      onPressed: () => Navigator.pop(ctx),
-                    ),
-                  ],
-                ),
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: ListView(
-                  controller: scrollCtrl,
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                  children: [
-                    ...members.map((m) {
-                      final isMe =
-                          _currentUserId != null && m.userId == _currentUserId;
-                      final netBal = netBalances.firstWhere(
-                        (nb) => nb.userId == m.userId,
-                        orElse: () => NetBalanceModel(
-                          userId: m.userId,
-                          fullName: m.fullName,
-                          netBalance: 0.0,
-                          currency: activeGroup.currency,
-                        ),
-                      );
-                      double memberOwesMe = 0.0;
-                      double iOweMember = 0.0;
-                      for (final d in debts) {
-                        if (d.debtorId == m.userId &&
-                            d.creditorId == _currentUserId) {
-                          memberOwesMe += d.amount;
-                        } else if (d.debtorId == _currentUserId &&
-                            d.creditorId == m.userId) {
-                          iOweMember += d.amount;
-                        }
-                      }
-                      final relativeNet = isMe
-                          ? netBal.netBalance
-                          : (memberOwesMe - iOweMember);
-                      final isSettled = relativeNet.abs() < 0.01;
-                      final displayContact = sanitizeMemberContact(m.email);
-                      final canRemove =
-                          _currentUserId != null &&
-                          (canManage || isMe) &&
-                          m.role != 'OWNER';
-
-                      final String relativeLabel;
-                      if (isMe) {
-                        relativeLabel = isSettled
-                            ? 'Settled overall'
-                            : (relativeNet > 0
-                                  ? 'Overall +${AmountDisplay.format(relativeNet, activeGroup.currency)}'
-                                  : 'Overall -${AmountDisplay.format(-relativeNet, activeGroup.currency)}');
-                      } else if (isSettled) {
-                        relativeLabel = 'Settled';
-                      } else if (relativeNet > 0) {
-                        relativeLabel =
-                            'Owes you ${AmountDisplay.format(relativeNet, activeGroup.currency)}';
-                      } else {
-                        relativeLabel =
-                            'You owe ${AmountDisplay.format(-relativeNet, activeGroup.currency)}';
-                      }
-
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        child: ListTile(
-                          leading: UserAvatar(
-                            name: m.fullName,
-                            imageUrl: m.avatarUrl,
-                          ),
-                          title: Text(
-                            isMe ? '${m.fullName} (You)' : m.fullName,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                          subtitle: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${m.role} • $displayContact',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.grey,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                relativeLabel,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: isSettled
-                                      ? FontWeight.w500
-                                      : FontWeight.w700,
-                                  color: isSettled
-                                      ? Colors.grey
-                                      : (relativeNet > 0
-                                            ? positiveColor
-                                            : negativeColor),
-                                ),
-                              ),
-                            ],
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (!isMe &&
-                                  !isSettled &&
-                                  widget.onSettleDebt != null)
-                                OutlinedButton(
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: accent,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
-                                    ),
-                                    minimumSize: Size.zero,
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                  onPressed: () {
-                                    Navigator.pop(ctx);
-                                    _triggerMemberSettlement(m, relativeNet);
-                                  },
-                                  child: const Text(
-                                    'Settle',
-                                    style: TextStyle(fontSize: 11),
-                                  ),
-                                )
-                              else
-                                DebtIndicatorBadge(
-                                  netAmount: netBal.netBalance,
-                                  currency: netBal.currency,
-                                ),
-                              if (canRemove)
-                                IconButton(
-                                  icon: const Icon(
-                                    Icons.person_remove_outlined,
-                                    size: 18,
-                                  ),
-                                  tooltip: isMe
-                                      ? 'Leave Group'
-                                      : 'Remove Member',
-                                  onPressed: () async {
-                                    Navigator.pop(ctx);
-                                    if (isMe) {
-                                      _confirmLeaveGroup(context);
-                                      return;
-                                    }
-                                    try {
-                                      await Injection.groupRepository
-                                          .removeGroupMember(
-                                            groupId: activeGroup.id,
-                                            userId: m.userId,
-                                          );
-                                      Injection.dataCache
-                                          .invalidateAfterMutation();
-                                      if (!context.mounted) return;
-                                      AppSnackbar.showSuccess(
-                                        context,
-                                        'Removed ${m.fullName} from group.',
-                                      );
-                                      await _loadData(forceRefresh: true);
-                                    } catch (e) {
-                                      if (context.mounted) {
-                                        AppSnackbar.showError(
-                                          context,
-                                          'Failed to update member: $e',
-                                        );
-                                      }
-                                    }
-                                  },
-                                ),
-                            ],
-                          ),
-                        ),
-                      );
-                    }),
-                    if (_pendingInvitations.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        'Pending Email Invitations (${_pendingInvitations.length})',
-                        style: AppTypography.labelLarge(isDark),
-                      ),
-                      const SizedBox(height: 6),
-                      ..._pendingInvitations.map(
-                        (inv) => Card(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          child: ListTile(
-                            leading: const CircleAvatar(
-                              child: Icon(Icons.mail_outline_rounded, size: 18),
-                            ),
-                            title: Text(
-                              inv.email,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 14,
-                              ),
-                            ),
-                            subtitle: const Text(
-                              'Awaiting sign-up / verification to auto-join',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.grey,
-                              ),
-                            ),
-                            trailing: canManage
-                                ? TextButton(
-                                    onPressed: () async {
-                                      try {
-                                        await Injection.groupRepository
-                                            .revokeInvitation(inv.id);
-                                        if (!ctx.mounted) return;
-                                        Navigator.pop(ctx);
-                                        if (context.mounted) {
-                                          Injection.dataCache
-                                              .invalidateAfterMutation();
-                                          AppSnackbar.showInfo(
-                                            context,
-                                            'Revoked invite for ${inv.email}',
-                                          );
-                                          await _loadData(forceRefresh: true);
-                                        }
-                                      } catch (e) {
-                                        if (context.mounted) {
-                                          AppSnackbar.showError(
-                                            context,
-                                            'Failed to revoke invite: $e',
-                                          );
-                                        }
-                                      }
-                                    },
-                                    child: Text(
-                                      'Revoke',
-                                      style: TextStyle(color: negativeColor),
-                                    ),
-                                  )
-                                : null,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-        );
-      },
     );
   }
 
@@ -2507,14 +2227,6 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     required List<GroupMemberModel> members,
     required bool canManage,
   }) {
-    final hasServerTotal = _groupDetail?.totalExpensesAmount != null;
-    final totalExpenses = hasServerTotal
-        ? _groupDetail!.totalExpensesAmount!
-        : _totalLoadedExpensesFor(activeGroup);
-    final hasUnconvertedFallback =
-        !hasServerTotal && _hasUnconvertedFallbackExpenses(activeGroup);
-    final totalIsPartial =
-        (!hasServerTotal && _hasMoreExpenses) || hasUnconvertedFallback;
     final totalExpenseCount = _groupDetail?.expenseCount ?? _expenses.length;
     final isGroupSettled =
         _effectiveDebts.isEmpty && _currentUserNetBalance.abs() < 0.01;
@@ -2547,23 +2259,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
           ),
         ),
 
-        // 2. Compact Financial Summary (Total Group Spend + Your Net Balance)
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-          sliver: SliverToBoxAdapter(
-            child: GroupFinancialSummaryCard(
-              currency: activeGroup.currency,
-              totalExpenses: totalExpenses,
-              expenseCount: totalExpenseCount,
-              totalIsPartial: totalIsPartial,
-              hasUnconvertedCurrencies: hasUnconvertedFallback,
-              netBalance: _currentUserNetBalance,
-              isLoading: _isLoadingDetail && _groupDetail == null,
-            ),
-          ),
-        ),
-
-        // 3. Compact Primary Actions
+        // 2. Compact Primary Actions
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
           sliver: SliverToBoxAdapter(
@@ -2575,21 +2271,17 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
           ),
         ),
 
-        // 4. Compact Members Section
+        // 3. Dedicated Members Row
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
           sliver: SliverToBoxAdapter(
-            child: GroupMemberBalanceSection(
-              group: activeGroup,
-              members: members,
-              netBalances: _groupDetail?.netBalances ?? const [],
-              effectiveDebts: _effectiveDebts,
-              currentUserId: _currentUserId,
+            child: GroupMembersActionRow(
+              memberCount: members.isNotEmpty
+                  ? members.length
+                  : activeGroup.memberCount,
+              pendingInviteCount: _pendingInvitations.length,
               isLoading: _isLoadingDetail && _groupDetail == null,
-              errorMessage: _detailErrorMessage,
-              onRetry: () => _loadData(forceRefresh: true),
-              onViewAllMembers: () => _showAllMembersSheet(context),
-              onSettleMember: _triggerMemberSettlement,
+              onTap: () => _openMembersScreen(context),
             ),
           ),
         ),

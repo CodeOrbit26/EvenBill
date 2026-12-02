@@ -69,30 +69,34 @@ class GoogleSignInButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return OutlinedButton(
-      onPressed: isLoading ? null : onPressed,
-      style: OutlinedButton.styleFrom(
-        foregroundColor: isDark
-            ? AppColors.darkTextPrimary
-            : AppColors.primaryText,
-        backgroundColor: isDark ? AppColors.darkElevated : Colors.white,
-        side: BorderSide(
-          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-          width: 1.2,
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton(
+        onPressed: isLoading ? null : onPressed,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: isDark
+              ? AppColors.darkTextPrimary
+              : AppColors.primaryText,
+          backgroundColor: isDark ? AppColors.darkElevated : Colors.white,
+          side: BorderSide(
+            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+            width: 1.2,
+          ),
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          elevation: isDark ? 0 : 0.5,
         ),
-        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        elevation: isDark ? 0 : 0.5,
-      ),
-      child: isLoading
-          ? const SizedBox(
-              height: 20,
-              width: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
+        child: isLoading
+            ? const SizedBox(
+                height: 20,
+                width: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
                 SizedBox(
                   width: 20,
                   height: 20,
@@ -112,6 +116,7 @@ class GoogleSignInButton extends StatelessWidget {
                 ),
               ],
             ),
+      ),
     );
   }
 }
@@ -132,8 +137,10 @@ class AppleSignInButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return ElevatedButton(
-      onPressed: isLoading ? null : onPressed,
+    return SizedBox(
+      width: double.infinity,
+      child: ElevatedButton(
+        onPressed: isLoading ? null : onPressed,
       style: ElevatedButton.styleFrom(
         foregroundColor: isDark ? Colors.black : Colors.white,
         backgroundColor: isDark ? Colors.white : Colors.black,
@@ -170,6 +177,7 @@ class AppleSignInButton extends StatelessWidget {
                 ),
               ],
             ),
+      ),
     );
   }
 }

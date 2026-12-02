@@ -145,34 +145,40 @@ void main() {
 
       // Fake client MFA removed cleanly
       expect(find.textContaining('Two-Factor Authentication'), findsNothing);
-      expect(find.text('Follow System'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('System'),
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('System'), findsOneWidget);
 
       // Notification toggles map directly to backend preference flags
       await tester.scrollUntilVisible(
-        find.text('Expense Alerts'),
+        find.text('Expense Updates'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(SwitchListTile, 'Expense Alerts'));
+      await tester.tap(find.widgetWithText(SwitchListTile, 'Expense Updates'));
       await tester.pumpAndSettle();
       expect(mockNotification.prefs.expenseAdded, isFalse);
 
       await tester.scrollUntilVisible(
-        find.text('Settlement Alerts'),
+        find.text('Settlement Updates'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
       await tester.tap(
-        find.widgetWithText(SwitchListTile, 'Settlement Alerts'),
+        find.widgetWithText(SwitchListTile, 'Settlement Updates'),
       );
       await tester.pumpAndSettle();
       expect(mockNotification.prefs.settlementRecorded, isFalse);
 
       await tester.scrollUntilVisible(
         find.text('Sandbox'),
-        200,
+        -200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
@@ -185,7 +191,7 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      expect(find.text('Help & FAQ'), findsOneWidget);
+      expect(find.text('Help Center'), findsOneWidget);
     },
   );
 

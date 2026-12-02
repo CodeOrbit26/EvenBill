@@ -11,6 +11,7 @@ import 'package:evenbill/core/network/token_storage.dart';
 import 'package:evenbill/screens/expenses/add_edit_expense_screen.dart';
 import 'package:evenbill/screens/groups/group_details_screen.dart';
 import 'package:evenbill/screens/shell/app_navigation_shell.dart';
+
 import 'mocks/mock_repositories.dart';
 
 class _StatefulLedgerBackend {
@@ -40,7 +41,9 @@ class _StatefulLedgerBackend {
       youAreOwedTotal: net > 0 ? net : 0.0,
       youOweTotal: net < 0 ? net.abs() : 0.0,
       monthlySpending: expenses.fold(0.0, (sum, e) {
-        final s = e.splits.where((x) => x.userId == userId).fold(0.0, (a, x) => a + x.owedAmount);
+        final s = e.splits
+            .where((x) => x.userId == userId)
+            .fold(0.0, (a, x) => a + x.owedAmount);
         return sum + s;
       }),
       currency: 'INR',
@@ -57,15 +60,15 @@ class _LiveGroupRepo extends MockGroupRepository {
   _LiveGroupRepo(this.backend, this.activeUserId);
 
   GroupModel _groupModel() => GroupModel(
-        id: backend.groupId,
-        name: 'Goa Crew',
-        groupType: 'TRIP',
-        baseCurrency: 'INR',
-        inviteCode: 'GOA12345',
-        createdBy: backend.user1Id,
-        memberCount: 2,
-        netBalance: backend.netBalanceFor(activeUserId),
-      );
+    id: backend.groupId,
+    name: 'Goa Crew',
+    groupType: 'TRIP',
+    baseCurrency: 'INR',
+    inviteCode: 'GOA12345',
+    createdBy: backend.user1Id,
+    memberCount: 2,
+    netBalance: backend.netBalanceFor(activeUserId),
+  );
 
   @override
   Future<List<GroupModel>> listGroups() async => [_groupModel()];
@@ -78,12 +81,34 @@ class _LiveGroupRepo extends MockGroupRepository {
     return GroupDetailModel(
       group: g,
       members: [
-        GroupMemberModel(id: 'm1', userId: backend.user1Id, fullName: 'Alice', email: 'alice@test.com', role: 'OWNER'),
-        GroupMemberModel(id: 'm2', userId: backend.user2Id, fullName: 'Bob', email: 'bob@test.com', role: 'MEMBER'),
+        GroupMemberModel(
+          id: 'm1',
+          userId: backend.user1Id,
+          fullName: 'Alice',
+          email: 'alice@test.com',
+          role: 'OWNER',
+        ),
+        GroupMemberModel(
+          id: 'm2',
+          userId: backend.user2Id,
+          fullName: 'Bob',
+          email: 'bob@test.com',
+          role: 'MEMBER',
+        ),
       ],
       netBalances: [
-        NetBalanceModel(userId: backend.user1Id, fullName: 'Alice', netBalance: u1Net, currency: 'INR'),
-        NetBalanceModel(userId: backend.user2Id, fullName: 'Bob', netBalance: u2Net, currency: 'INR'),
+        NetBalanceModel(
+          userId: backend.user1Id,
+          fullName: 'Alice',
+          netBalance: u1Net,
+          currency: 'INR',
+        ),
+        NetBalanceModel(
+          userId: backend.user2Id,
+          fullName: 'Bob',
+          netBalance: u2Net,
+          currency: 'INR',
+        ),
       ],
       simplifiedDebts: const [],
       bilateralDebts: const [],
@@ -96,15 +121,15 @@ class _SoloGroupRepo extends MockGroupRepository {
   _SoloGroupRepo(this.backend);
 
   GroupModel _soloGroup() => GroupModel(
-        id: backend.groupId,
-        name: 'Solo Trip',
-        groupType: 'TRIP',
-        baseCurrency: 'INR',
-        inviteCode: 'SOLO1234',
-        createdBy: backend.user1Id,
-        memberCount: 1,
-        netBalance: 0.0,
-      );
+    id: backend.groupId,
+    name: 'Solo Trip',
+    groupType: 'TRIP',
+    baseCurrency: 'INR',
+    inviteCode: 'SOLO1234',
+    createdBy: backend.user1Id,
+    memberCount: 1,
+    netBalance: 0.0,
+  );
 
   @override
   Future<List<GroupModel>> listGroups() async => [_soloGroup()];
@@ -187,8 +212,11 @@ class _LiveExpenseRepo extends MockExpenseRepository {
     String groupId, {
     int limit = 50,
     int offset = 0,
-  }) async =>
-      backend.expenses.where((e) => e.groupId == groupId).skip(offset).take(limit).toList();
+  }) async => backend.expenses
+      .where((e) => e.groupId == groupId)
+      .skip(offset)
+      .take(limit)
+      .toList();
 
   @override
   Future<ExpenseModel> getExpense(String expenseId) async =>
@@ -244,13 +272,23 @@ class _LiveExpenseRepo extends MockExpenseRepository {
       category: category,
       expenseDate: DateTime.now(),
       createdAt: DateTime.now(),
-      payers: payers ?? [PayerModel(userId: activeUserId, fullName: 'Alice', amountPaid: totalAmount)],
+      payers:
+          payers ??
+          [
+            PayerModel(
+              userId: activeUserId,
+              fullName: 'Alice',
+              amountPaid: totalAmount,
+            ),
+          ],
       splits: ids
-          .map((uid) => SplitModel(
-                userId: uid,
-                fullName: uid == backend.user1Id ? 'Alice' : 'Bob',
-                owedAmount: perPerson,
-              ))
+          .map(
+            (uid) => SplitModel(
+              userId: uid,
+              fullName: uid == backend.user1Id ? 'Alice' : 'Bob',
+              owedAmount: perPerson,
+            ),
+          )
           .toList(),
     );
     backend.expenses.add(exp);
@@ -293,11 +331,16 @@ void main() {
       isVerified: true,
     );
     await tokens.saveUser(user);
-    await tokens.saveTokens(accessToken: 'jwt_$userId', refreshToken: 'ref_$userId');
+    await tokens.saveTokens(
+      accessToken: 'jwt_$userId',
+      refreshToken: 'ref_$userId',
+    );
     final mockAuth = MockAuthRepository(tokenStorage: tokens)
       ..currentUser = user
       ..authenticated = true;
-    final otherId = userId == backend.user1Id ? backend.user2Id : backend.user1Id;
+    final otherId = userId == backend.user1Id
+        ? backend.user2Id
+        : backend.user1Id;
     final otherName = userId == backend.user1Id ? 'Bob' : 'Alice';
 
     Injection.setMockRepositories(
@@ -308,13 +351,15 @@ void main() {
       settlement: MockSettlementRepository(),
       friend: MockFriendRepository()
         ..friends.clear()
-        ..friends.add(FriendModel(
-          id: otherId,
-          name: otherName,
-          email: '$otherName@test.com',
-          netBalance: backend.netBalanceFor(userId),
-          currency: 'INR',
-        )),
+        ..friends.add(
+          FriendModel(
+            id: otherId,
+            name: otherName,
+            email: '$otherName@test.com',
+            netBalance: backend.netBalanceFor(userId),
+            currency: 'INR',
+          ),
+        ),
       activity: _LiveActivityRepo(backend, userId),
       subscription: MockSubscriptionRepository(),
       pro: MockProRepository(),
@@ -328,15 +373,22 @@ void main() {
       final backend = _StatefulLedgerBackend();
 
       // 1. User 1 opens app on Device 1 -> initially 0.00
-      await configureMocksForUser(backend, backend.user1Id, 'Alice', 'alice@test.com');
-      await tester.pumpWidget(MaterialApp(
-        key: const ValueKey('device_1_boot_1'),
-        home: AppNavigationShell(
-          currentThemeMode: ThemeMode.light,
-          onThemeChanged: (_) {},
-          onSignOut: () {},
+      await configureMocksForUser(
+        backend,
+        backend.user1Id,
+        'Alice',
+        'alice@test.com',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('device_1_boot_1'),
+          home: AppNavigationShell(
+            currentThemeMode: ThemeMode.light,
+            onThemeChanged: (_) {},
+            onSignOut: () {},
+          ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
       expect(find.text('You are all settled up'), findsOneWidget);
 
@@ -376,29 +428,43 @@ void main() {
       expect(find.text('Beach Cab'), findsOneWidget);
 
       // 4. App restart simulation (brand-new widget tree + fresh in-memory cache reading backend)
-      await configureMocksForUser(backend, backend.user1Id, 'Alice', 'alice@test.com');
-      await tester.pumpWidget(MaterialApp(
-        key: const ValueKey('device_1_restart'),
-        home: AppNavigationShell(
-          currentThemeMode: ThemeMode.light,
-          onThemeChanged: (_) {},
-          onSignOut: () {},
+      await configureMocksForUser(
+        backend,
+        backend.user1Id,
+        'Alice',
+        'alice@test.com',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('device_1_restart'),
+          home: AppNavigationShell(
+            currentThemeMode: ThemeMode.light,
+            onThemeChanged: (_) {},
+            onSignOut: () {},
+          ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
       expect(find.text('Overall, you are owed'), findsOneWidget);
       expect(find.textContaining('800.00'), findsWidgets);
 
       // 5. Cross-device participant check: Bob opens his device and sees "Overall, you owe" ₹800.00
-      await configureMocksForUser(backend, backend.user2Id, 'Bob', 'bob@test.com');
-      await tester.pumpWidget(MaterialApp(
-        key: const ValueKey('device_2_participant'),
-        home: AppNavigationShell(
-          currentThemeMode: ThemeMode.light,
-          onThemeChanged: (_) {},
-          onSignOut: () {},
+      await configureMocksForUser(
+        backend,
+        backend.user2Id,
+        'Bob',
+        'bob@test.com',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('device_2_participant'),
+          home: AppNavigationShell(
+            currentThemeMode: ThemeMode.light,
+            onThemeChanged: (_) {},
+            onSignOut: () {},
+          ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
       expect(find.text('Overall, you owe'), findsOneWidget);
       expect(find.textContaining('800.00'), findsWidgets);
@@ -410,41 +476,74 @@ void main() {
     (tester) async {
       setMobileScreen(tester);
       final backend = _StatefulLedgerBackend();
-      backend.expenses.add(ExpenseModel(
-        id: 'exp_other_paid',
-        groupId: backend.groupId,
-        createdBy: backend.user1Id,
-        creatorName: 'Alice',
-        description: 'Boat Charter',
-        totalAmount: 1000.0,
-        currency: 'INR',
-        baseCurrencyAmount: 1000.0,
-        expenseDate: DateTime.now(),
-        createdAt: DateTime.now(),
-        payers: [PayerModel(userId: backend.user1Id, fullName: 'Alice', amountPaid: 1000.0)],
-        splits: [
-          SplitModel(userId: backend.user1Id, fullName: 'Alice', owedAmount: 500.0),
-          SplitModel(userId: backend.user2Id, fullName: 'Bob', owedAmount: 500.0),
-        ],
-      ));
+      backend.expenses.add(
+        ExpenseModel(
+          id: 'exp_other_paid',
+          groupId: backend.groupId,
+          createdBy: backend.user1Id,
+          creatorName: 'Alice',
+          description: 'Boat Charter',
+          totalAmount: 1000.0,
+          currency: 'INR',
+          baseCurrencyAmount: 1000.0,
+          expenseDate: DateTime.now(),
+          createdAt: DateTime.now(),
+          payers: [
+            PayerModel(
+              userId: backend.user1Id,
+              fullName: 'Alice',
+              amountPaid: 1000.0,
+            ),
+          ],
+          splits: [
+            SplitModel(
+              userId: backend.user1Id,
+              fullName: 'Alice',
+              owedAmount: 500.0,
+            ),
+            SplitModel(
+              userId: backend.user2Id,
+              fullName: 'Bob',
+              owedAmount: 500.0,
+            ),
+          ],
+        ),
+      );
 
       // Bob views the group -> header and expense row must show Bob's negative share (-₹500.00), not Alice's +₹500.00
-      await configureMocksForUser(backend, backend.user2Id, 'Bob', 'bob@test.com');
+      await configureMocksForUser(
+        backend,
+        backend.user2Id,
+        'Bob',
+        'bob@test.com',
+      );
       final group = (await Injection.groupRepository.listGroups()).first;
 
-      await tester.pumpWidget(MaterialApp(
-        home: GroupDetailsScreen(
-          group: group,
-          onAddExpense: () {},
-          onExpenseTap: (_) {},
-          onBack: () {},
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GroupDetailsScreen(
+            group: group,
+            onAddExpense: () {},
+            onExpenseTap: (_) {},
+            onBack: () {},
+          ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('Boat Charter'), findsOneWidget);
-      expect(find.textContaining('you owe'), findsWidgets);
+      expect(find.textContaining('you borrowed'), findsOneWidget);
       expect(find.textContaining('you lent'), findsNothing);
+
+      // Members screen also surfaces Bob's overall net balance (-₹500.00)
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('group_members_row_button')),
+        200,
+      );
+      await tester.tap(find.byKey(const Key('group_members_row_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Overall -₹500.00'), findsOneWidget);
+      expect(find.textContaining('-₹500.00'), findsWidgets);
     },
   );
 
@@ -453,7 +552,12 @@ void main() {
     (tester) async {
       setMobileScreen(tester);
       final backend = _StatefulLedgerBackend();
-      await configureMocksForUser(backend, backend.user1Id, 'Alice', 'alice@test.com');
+      await configureMocksForUser(
+        backend,
+        backend.user1Id,
+        'Alice',
+        'alice@test.com',
+      );
       final soloGroupRepo = _SoloGroupRepo(backend);
       final emptyFriendRepo = MockFriendRepository()..friends.clear();
       Injection.setMockRepositories(
@@ -461,13 +565,15 @@ void main() {
         friend: emptyFriendRepo,
       );
 
-      await tester.pumpWidget(MaterialApp(
-        home: AddEditExpenseScreen(
-          preselectedCurrency: 'INR',
-          onSaved: () {},
-          onBack: () {},
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AddEditExpenseScreen(
+            preselectedCurrency: 'INR',
+            onSaved: () {},
+            onBack: () {},
+          ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       expect(
@@ -499,10 +605,18 @@ void main() {
           expenseDate: DateTime.now(),
           createdAt: DateTime.now(),
           payers: [
-            PayerModel(userId: backend.user1Id, fullName: 'Advanced Ai', amountPaid: 2000.0),
+            PayerModel(
+              userId: backend.user1Id,
+              fullName: 'Advanced Ai',
+              amountPaid: 2000.0,
+            ),
           ],
           splits: [
-            SplitModel(userId: backend.user1Id, fullName: 'Advanced Ai', owedAmount: 2000.0),
+            SplitModel(
+              userId: backend.user1Id,
+              fullName: 'Advanced Ai',
+              owedAmount: 2000.0,
+            ),
           ],
         ),
         ExpenseModel(
@@ -517,23 +631,38 @@ void main() {
           expenseDate: DateTime.now(),
           createdAt: DateTime.now(),
           payers: [
-            PayerModel(userId: backend.user1Id, fullName: 'Advanced Ai', amountPaid: 5000.0),
+            PayerModel(
+              userId: backend.user1Id,
+              fullName: 'Advanced Ai',
+              amountPaid: 5000.0,
+            ),
           ],
           splits: [
-            SplitModel(userId: backend.user1Id, fullName: 'Advanced Ai', owedAmount: 5000.0),
+            SplitModel(
+              userId: backend.user1Id,
+              fullName: 'Advanced Ai',
+              owedAmount: 5000.0,
+            ),
           ],
         ),
       ]);
 
-      await configureMocksForUser(backend, backend.user1Id, 'Advanced Ai', 'adv@test.com');
-      await tester.pumpWidget(MaterialApp(
-        key: const ValueKey('solo_overview_device'),
-        home: AppNavigationShell(
-          currentThemeMode: ThemeMode.light,
-          onThemeChanged: (_) {},
-          onSignOut: () {},
+      await configureMocksForUser(
+        backend,
+        backend.user1Id,
+        'Advanced Ai',
+        'adv@test.com',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('solo_overview_device'),
+          home: AppNavigationShell(
+            currentThemeMode: ThemeMode.light,
+            onThemeChanged: (_) {},
+            onSignOut: () {},
+          ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       // Switch Overview segment to Recent Expenses
@@ -551,15 +680,22 @@ void main() {
 
       // When Bob views those same expenses he neither paid nor participated in,
       // "not involved" MUST still render accurately.
-      await configureMocksForUser(backend, backend.user2Id, 'Bob', 'bob@test.com');
-      await tester.pumpWidget(MaterialApp(
-        key: const ValueKey('uninvolved_viewer_device'),
-        home: AppNavigationShell(
-          currentThemeMode: ThemeMode.light,
-          onThemeChanged: (_) {},
-          onSignOut: () {},
+      await configureMocksForUser(
+        backend,
+        backend.user2Id,
+        'Bob',
+        'bob@test.com',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('uninvolved_viewer_device'),
+          home: AppNavigationShell(
+            currentThemeMode: ThemeMode.light,
+            onThemeChanged: (_) {},
+            onSignOut: () {},
+          ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Recent Expenses'));
@@ -579,74 +715,129 @@ void main() {
       const user3Id = 'user_charlie';
 
       // 1. Alice pays ₹1,000 for Bob only (Alice owes ₹0 -> you lent ₹1,000.00)
-      backend.expenses.add(ExpenseModel(
-        id: 'exp_payer_for_bob',
-        groupId: backend.groupId,
-        createdBy: backend.user1Id,
-        creatorName: 'Alice',
-        description: 'Flight for Bob',
-        totalAmount: 1000.0,
-        currency: 'INR',
-        baseCurrencyAmount: 1000.0,
-        expenseDate: DateTime.now(),
-        createdAt: DateTime.now().subtract(const Duration(minutes: 3)),
-        payers: [PayerModel(userId: backend.user1Id, fullName: 'Alice', amountPaid: 1000.0)],
-        splits: [SplitModel(userId: backend.user2Id, fullName: 'Bob', owedAmount: 1000.0)],
-      ));
+      backend.expenses.add(
+        ExpenseModel(
+          id: 'exp_payer_for_bob',
+          groupId: backend.groupId,
+          createdBy: backend.user1Id,
+          creatorName: 'Alice',
+          description: 'Flight for Bob',
+          totalAmount: 1000.0,
+          currency: 'INR',
+          baseCurrencyAmount: 1000.0,
+          expenseDate: DateTime.now(),
+          createdAt: DateTime.now().subtract(const Duration(minutes: 3)),
+          payers: [
+            PayerModel(
+              userId: backend.user1Id,
+              fullName: 'Alice',
+              amountPaid: 1000.0,
+            ),
+          ],
+          splits: [
+            SplitModel(
+              userId: backend.user2Id,
+              fullName: 'Bob',
+              owedAmount: 1000.0,
+            ),
+          ],
+        ),
+      );
 
       // 2. Bob pays ₹900 split unequally across Alice (₹200), Bob (₹300), Charlie (₹400)
       //    Created by Alice so payerText must display Paid by Bob (not Paid by Alice).
-      backend.expenses.add(ExpenseModel(
-        id: 'exp_multi_unequal',
-        groupId: backend.groupId,
-        createdBy: backend.user1Id,
-        creatorName: 'Alice',
-        description: 'Group Brunch',
-        totalAmount: 900.0,
-        currency: 'INR',
-        baseCurrencyAmount: 900.0,
-        expenseDate: DateTime.now(),
-        createdAt: DateTime.now().subtract(const Duration(minutes: 2)),
-        payers: [PayerModel(userId: backend.user2Id, fullName: 'Bob', amountPaid: 900.0)],
-        splits: [
-          SplitModel(userId: backend.user1Id, fullName: 'Alice', owedAmount: 200.0),
-          SplitModel(userId: backend.user2Id, fullName: 'Bob', owedAmount: 300.0),
-          SplitModel(userId: user3Id, fullName: 'Charlie', owedAmount: 400.0),
-        ],
-      ));
+      backend.expenses.add(
+        ExpenseModel(
+          id: 'exp_multi_unequal',
+          groupId: backend.groupId,
+          createdBy: backend.user1Id,
+          creatorName: 'Alice',
+          description: 'Group Brunch',
+          totalAmount: 900.0,
+          currency: 'INR',
+          baseCurrencyAmount: 900.0,
+          expenseDate: DateTime.now(),
+          createdAt: DateTime.now().subtract(const Duration(minutes: 2)),
+          payers: [
+            PayerModel(
+              userId: backend.user2Id,
+              fullName: 'Bob',
+              amountPaid: 900.0,
+            ),
+          ],
+          splits: [
+            SplitModel(
+              userId: backend.user1Id,
+              fullName: 'Alice',
+              owedAmount: 200.0,
+            ),
+            SplitModel(
+              userId: backend.user2Id,
+              fullName: 'Bob',
+              owedAmount: 300.0,
+            ),
+            SplitModel(userId: user3Id, fullName: 'Charlie', owedAmount: 400.0),
+          ],
+        ),
+      );
 
       // 3. Co-pay where Alice pays ₹400 and owes ₹400 (net ₹0, but involved -> even share ₹400.00)
-      backend.expenses.add(ExpenseModel(
-        id: 'exp_copay_even',
-        groupId: backend.groupId,
-        createdBy: backend.user1Id,
-        creatorName: 'Alice',
-        description: 'Ferry Tickets',
-        totalAmount: 800.0,
-        currency: 'INR',
-        baseCurrencyAmount: 800.0,
-        expenseDate: DateTime.now(),
-        createdAt: DateTime.now().subtract(const Duration(minutes: 1)),
-        payers: [
-          PayerModel(userId: backend.user1Id, fullName: 'Alice', amountPaid: 400.0),
-          PayerModel(userId: backend.user2Id, fullName: 'Bob', amountPaid: 400.0),
-        ],
-        splits: [
-          SplitModel(userId: backend.user1Id, fullName: 'Alice', owedAmount: 400.0),
-          SplitModel(userId: backend.user2Id, fullName: 'Bob', owedAmount: 400.0),
-        ],
-      ));
+      backend.expenses.add(
+        ExpenseModel(
+          id: 'exp_copay_even',
+          groupId: backend.groupId,
+          createdBy: backend.user1Id,
+          creatorName: 'Alice',
+          description: 'Ferry Tickets',
+          totalAmount: 800.0,
+          currency: 'INR',
+          baseCurrencyAmount: 800.0,
+          expenseDate: DateTime.now(),
+          createdAt: DateTime.now().subtract(const Duration(minutes: 1)),
+          payers: [
+            PayerModel(
+              userId: backend.user1Id,
+              fullName: 'Alice',
+              amountPaid: 400.0,
+            ),
+            PayerModel(
+              userId: backend.user2Id,
+              fullName: 'Bob',
+              amountPaid: 400.0,
+            ),
+          ],
+          splits: [
+            SplitModel(
+              userId: backend.user1Id,
+              fullName: 'Alice',
+              owedAmount: 400.0,
+            ),
+            SplitModel(
+              userId: backend.user2Id,
+              fullName: 'Bob',
+              owedAmount: 400.0,
+            ),
+          ],
+        ),
+      );
 
       // Alice net = +1000 - 200 + 0 = +800.00
-      await configureMocksForUser(backend, backend.user1Id, 'Alice', 'alice@test.com');
-      await tester.pumpWidget(MaterialApp(
-        key: const ValueKey('alice_multi_device_1'),
-        home: AppNavigationShell(
-          currentThemeMode: ThemeMode.light,
-          onThemeChanged: (_) {},
-          onSignOut: () {},
+      await configureMocksForUser(
+        backend,
+        backend.user1Id,
+        'Alice',
+        'alice@test.com',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('alice_multi_device_1'),
+          home: AppNavigationShell(
+            currentThemeMode: ThemeMode.light,
+            onThemeChanged: (_) {},
+            onSignOut: () {},
+          ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('Overall, you are owed'), findsOneWidget);
@@ -665,29 +856,43 @@ void main() {
       expect(find.text('not involved'), findsNothing);
 
       // Simulate restart + second device for Alice -> Overview totals persist accurately
-      await configureMocksForUser(backend, backend.user1Id, 'Alice', 'alice@test.com');
-      await tester.pumpWidget(MaterialApp(
-        key: const ValueKey('alice_multi_device_2'),
-        home: AppNavigationShell(
-          currentThemeMode: ThemeMode.light,
-          onThemeChanged: (_) {},
-          onSignOut: () {},
+      await configureMocksForUser(
+        backend,
+        backend.user1Id,
+        'Alice',
+        'alice@test.com',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('alice_multi_device_2'),
+          home: AppNavigationShell(
+            currentThemeMode: ThemeMode.light,
+            onThemeChanged: (_) {},
+            onSignOut: () {},
+          ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
       expect(find.text('Overall, you are owed'), findsOneWidget);
       expect(find.textContaining('800.00'), findsWidgets);
 
       // Charlie logs in on his device (user3Id): owes ₹400 on Group Brunch, not involved in Ferry & Flight
-      await configureMocksForUser(backend, user3Id, 'Charlie', 'charlie@test.com');
-      await tester.pumpWidget(MaterialApp(
-        key: const ValueKey('charlie_device'),
-        home: AppNavigationShell(
-          currentThemeMode: ThemeMode.light,
-          onThemeChanged: (_) {},
-          onSignOut: () {},
+      await configureMocksForUser(
+        backend,
+        user3Id,
+        'Charlie',
+        'charlie@test.com',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('charlie_device'),
+          home: AppNavigationShell(
+            currentThemeMode: ThemeMode.light,
+            onThemeChanged: (_) {},
+            onSignOut: () {},
+          ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
       expect(find.text('Overall, you owe'), findsOneWidget);
       expect(find.textContaining('400.00'), findsWidgets);
@@ -736,6 +941,9 @@ void main() {
       'timestamp': '2026-11-26T10:00:00Z',
     });
     expect(explicitlyUninvolved.isUserInvolved, isFalse);
-    expect(explicitlyUninvolved.resolvedIsUserInvolved(currentUserName: 'Bob'), isFalse);
+    expect(
+      explicitlyUninvolved.resolvedIsUserInvolved(currentUserName: 'Bob'),
+      isFalse,
+    );
   });
 }

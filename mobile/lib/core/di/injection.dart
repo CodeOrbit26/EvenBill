@@ -11,6 +11,7 @@ import '../repositories/activity_repository.dart';
 import '../repositories/subscription_repository.dart';
 import '../repositories/pro_repository.dart';
 import '../repositories/notification_repository.dart';
+import '../repositories/admin_repository.dart';
 
 class Injection {
   static TokenStorage? _tokenStorage;
@@ -26,15 +27,17 @@ class Injection {
   static SubscriptionRepository? _subscriptionRepository;
   static ProRepository? _proRepository;
   static NotificationRepository? _notificationRepository;
+  static AdminRepository? _adminRepository;
 
   static TokenStorage get tokenStorage => _tokenStorage ??= TokenStorage();
-  static ApiClient get apiClient => _apiClient ??= ApiClient(customTokenStorage: tokenStorage);
+  static ApiClient get apiClient =>
+      _apiClient ??= ApiClient(customTokenStorage: tokenStorage);
   static CurrencyPreference get currencyPreference =>
       _currencyPreference ??= CurrencyPreference(tokenStorage: tokenStorage);
   static AppDataCache get dataCache => _dataCache ??= AppDataCache();
 
-  static AuthRepository get authRepository =>
-      _authRepository ??= AuthRepository(apiClient: apiClient, tokenStorage: tokenStorage);
+  static AuthRepository get authRepository => _authRepository ??=
+      AuthRepository(apiClient: apiClient, tokenStorage: tokenStorage);
 
   static GroupRepository get groupRepository =>
       _groupRepository ??= GroupRepository(apiClient: apiClient);
@@ -60,6 +63,9 @@ class Injection {
   static NotificationRepository get notificationRepository =>
       _notificationRepository ??= NotificationRepository(apiClient: apiClient);
 
+  static AdminRepository get adminRepository =>
+      _adminRepository ??= AdminRepository(apiClient: apiClient);
+
   /// Allows tests to swap in custom or mock implementations
   static void setMockRepositories({
     AuthRepository? auth,
@@ -71,6 +77,7 @@ class Injection {
     SubscriptionRepository? subscription,
     ProRepository? pro,
     NotificationRepository? notification,
+    AdminRepository? admin,
     TokenStorage? tokens,
     ApiClient? client,
   }) {
@@ -83,6 +90,7 @@ class Injection {
     if (subscription != null) _subscriptionRepository = subscription;
     if (pro != null) _proRepository = pro;
     if (notification != null) _notificationRepository = notification;
+    if (admin != null) _adminRepository = admin;
     if (tokens != null) _tokenStorage = tokens;
     if (client != null) _apiClient = client;
     _currencyPreference = CurrencyPreference(tokenStorage: tokenStorage);
@@ -106,5 +114,6 @@ class Injection {
     _subscriptionRepository = null;
     _proRepository = null;
     _notificationRepository = null;
+    _adminRepository = null;
   }
 }

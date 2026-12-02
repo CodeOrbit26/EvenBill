@@ -4,17 +4,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/di/injection.dart';
+import '../../core/models/activity_model.dart';
 import '../../core/models/friend_model.dart';
 import '../../core/models/group_invitation_model.dart';
 import '../../core/models/group_model.dart';
-import '../../core/network/api_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/dialogs/add_friend_dialog.dart';
+import '../../core/widgets/dialogs/join_group_dialog.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/widgets/feedback/error_state_view.dart';
 import '../../core/widgets/feedback/loading_skeleton.dart';
+import '../../core/widgets/financial/balance_summary_card.dart';
+import '../../core/widgets/inputs/currency_picker_sheet.dart';
+import '../../core/widgets/logo/evenbill_logo.dart';
 import '../friends/friend_details_screen.dart';
 import 'create_group_bottom_sheet.dart';
 import 'widgets/people_groups_widgets.dart';
@@ -26,6 +30,12 @@ class GroupsListScreen extends StatefulWidget {
   final VoidCallback? onAddFriend;
   final String? defaultCurrency;
   final VoidCallback? onActivityTap;
+  final VoidCallback? onScanAndPayTap;
+  final VoidCallback? onSettleUpTap;
+  final VoidCallback? onSearchTap;
+  final ValueChanged<String>? onCurrencyChanged;
+  final bool showBalanceSummary;
+  final bool hideInlineFriendsSection;
   final bool isTabActive;
 
   const GroupsListScreen({
@@ -36,6 +46,12 @@ class GroupsListScreen extends StatefulWidget {
     this.onAddFriend,
     this.defaultCurrency,
     this.onActivityTap,
+    this.onScanAndPayTap,
+    this.onSettleUpTap,
+    this.onSearchTap,
+    this.onCurrencyChanged,
+    this.showBalanceSummary = false,
+    this.hideInlineFriendsSection = false,
     this.isTabActive = true,
   });
 
@@ -52,12 +68,15 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
   bool _hasCachedContent = false;
   String? _errorMessage;
   String? _refreshErrorMessage;
+  ActivitySummaryModel _summary = ActivitySummaryModel.empty();
   List<GroupModel> _groups = [];
   List<GroupInvitationModel> _pendingInvitations = [];
   List<FriendModel> _friends = [];
+  List<FriendRequestModel> _friendRequests = [];
   String? _currentUserId;
   bool _showAllFriends = false;
   final Set<String> _processingInvites = <String>{};
+  final Set<String> _processingFriendReqs = <String>{};
   Future<void>? _activeLoadFuture;
 
   List<FriendModel> _dedupeFriends(
@@ -180,7 +199,8 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
 
     if (!Injection.dataCache.isGroupsFresh() ||
         !Injection.dataCache.isPendingInvitationsFresh() ||
-        !Injection.dataCache.isFriendsFresh()) {
+        (!widget.hideInlineFriendsSection &&
+            !Injection.dataCache.isFriendsFresh())) {
       await _loadGroups(forceRefresh: !_hasCachedContent);
     }
   }
@@ -235,38 +255,70 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
           )
           .timeout(_loadTimeout)
           .catchError((_) => <GroupInvitationModel>[]);
-      final friendsFuture = forceRefresh
-          ? Injection.friendRepository
-                .listFriends()
+      final friendsFuture = widget.hideInlineFriendsSection
+          ? Future<List<FriendModel>>.value(_friends)
+          : (forceRefresh
+                ? Injection.friendRepository
+                      .listFriends()
+                      .timeout(_loadTimeout)
+                      .catchError((_) => _friends)
+                : Injection.dataCache
+                      .deduplicate(
+                        'list_friends',
+                        () => Injection.friendRepository.listFriends(),
+                      )
+                      .timeout(_loadTimeout)
+                      .catchError((_) => _friends));
+
+      final requestsFuture = widget.hideInlineFriendsSection
+          ? Future<List<FriendRequestModel>>.value(_friendRequests)
+          : Injection.friendRepository
+                .listFriendRequests()
                 .timeout(_loadTimeout)
-                .catchError((_) => _friends)
-          : Injection.dataCache
-                .deduplicate(
-                  'list_friends',
-                  () => Injection.friendRepository.listFriends(),
-                )
-                .timeout(_loadTimeout)
-                .catchError((_) => _friends);
+                .catchError((_) => <FriendRequestModel>[]);
 
       final results = await Future.wait([
         groupsFuture,
         pendingFuture,
         friendsFuture,
+        requestsFuture,
+        if (widget.showBalanceSummary)
+          Injection.activityRepository
+              .getActivitySummary()
+              .timeout(_loadTimeout)
+              .catchError(
+                (_) =>
+                    Injection.dataCache.overviewSnapshot?.summary ??
+                    ActivitySummaryModel.empty(),
+              ),
       ]);
       final groups = results[0] as List<GroupModel>;
       final pending = results[1] as List<GroupInvitationModel>;
-      final friends = _dedupeFriends(
-        results[2] as List<FriendModel>,
-        currentUserId: _currentUserId,
-      );
+      final friends = widget.hideInlineFriendsSection
+          ? _friends
+          : _dedupeFriends(
+              results[2] as List<FriendModel>,
+              currentUserId: _currentUserId,
+            );
+      final friendRequests = widget.hideInlineFriendsSection
+          ? _friendRequests
+          : (results[3] as List<FriendRequestModel>);
+      final summary = widget.showBalanceSummary && results.length > 4
+          ? results[4] as ActivitySummaryModel
+          : _summary;
       Injection.dataCache.setGroups(groups);
       Injection.dataCache.setPendingInvitations(pending);
-      Injection.dataCache.setFriends(friends);
+      if (!widget.hideInlineFriendsSection) {
+        Injection.dataCache.setFriends(friends);
+      }
+      Injection.dataCache.markInitialOverviewSettled();
       if (mounted) {
         setState(() {
           _groups = groups;
           _pendingInvitations = pending;
           _friends = friends;
+          _friendRequests = friendRequests;
+          _summary = summary;
           _hasCachedContent = true;
           _isLoading = false;
           _isFriendsLoading = false;
@@ -326,6 +378,52 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
     }
   }
 
+  Future<void> _acceptFriendRequest(FriendRequestModel req) async {
+    setState(() => _processingFriendReqs.add(req.friendshipId));
+    try {
+      await Injection.friendRepository
+          .acceptFriendRequest(req.friendshipId)
+          .timeout(_loadTimeout);
+      Injection.dataCache.invalidateAfterMutation();
+      Injection.dataCache.invalidateNotifications();
+      await _loadGroups(forceRefresh: true);
+      if (mounted) {
+        AppSnackbar.showSuccess(
+          context,
+          'Connected with ${req.name} as friends!',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        AppSnackbar.showError(context, 'Could not accept friend request: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _processingFriendReqs.remove(req.friendshipId));
+      }
+    }
+  }
+
+  Future<void> _declineFriendRequest(FriendRequestModel req) async {
+    setState(() => _processingFriendReqs.add(req.friendshipId));
+    try {
+      await Injection.friendRepository
+          .declineFriendRequest(req.friendshipId)
+          .timeout(_loadTimeout);
+      Injection.dataCache.invalidateAfterMutation();
+      Injection.dataCache.invalidateNotifications();
+      await _loadGroups(forceRefresh: true);
+    } catch (e) {
+      if (mounted) {
+        AppSnackbar.showError(context, 'Could not update friend request: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _processingFriendReqs.remove(req.friendshipId));
+      }
+    }
+  }
+
   void _handleGroupsFailure(String message) {
     Injection.dataCache.markGroupsError();
     if (!mounted) return;
@@ -373,18 +471,28 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
         final added = await Injection.friendRepository
             .addFriend(email)
             .timeout(_loadTimeout);
-        final updated = _dedupeFriends([
-          added,
-          ..._friends,
-        ], currentUserId: _currentUserId);
-        Injection.dataCache.setFriends(updated);
+        final isPending = added.friendshipStatus.toUpperCase() == 'PENDING';
+        if (!isPending) {
+          final updated = _dedupeFriends([
+            added,
+            ..._friends,
+          ], currentUserId: _currentUserId);
+          Injection.dataCache.setFriends(updated);
+          if (mounted) {
+            setState(() {
+              _friends = updated;
+              _isFriendsLoading = false;
+            });
+          }
+        }
         Injection.dataCache.invalidateAfterMutation();
         if (mounted) {
-          setState(() {
-            _friends = updated;
-            _isFriendsLoading = false;
-          });
-          AppSnackbar.showSuccess(context, 'Added ${added.name} to Friends!');
+          AppSnackbar.showSuccess(
+            context,
+            isPending
+                ? 'Friend request sent to ${added.name}'
+                : 'Added ${added.name} to Friends!',
+          );
           await _loadGroups(forceRefresh: true);
         }
         return added;
@@ -393,31 +501,26 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
   }
 
   void _showJoinGroupDialog(BuildContext screenContext) {
-    showDialog<void>(
+    showJoinGroupDialog(
       context: screenContext,
-      builder: (_) => _JoinGroupDialog(
-        onSubmit: (code) async {
-          final group = await Injection.groupRepository
-              .joinGroupByCode(code)
-              .timeout(_loadTimeout);
-          Injection.dataCache.onGroupCreated(group);
-          if (!mounted) return;
-          AppSnackbar.showSuccess(
-            context,
-            'Successfully joined ${group.name}!',
-          );
-          await _loadGroups(forceRefresh: true);
-          widget.onGroupTap(group);
-        },
-        onAlreadyMember: () {
-          if (!mounted) return;
-          AppSnackbar.showWarning(
-            context,
-            'You are already a member or this invite code was already claimed. Refreshing groups...',
-          );
-          _loadGroups(forceRefresh: true);
-        },
-      ),
+      onSubmit: (code) async {
+        final group = await Injection.groupRepository
+            .joinGroupByCode(code)
+            .timeout(_loadTimeout);
+        Injection.dataCache.onGroupCreated(group);
+        if (!mounted) return;
+        AppSnackbar.showSuccess(context, 'Successfully joined ${group.name}!');
+        await _loadGroups(forceRefresh: true);
+        widget.onGroupTap(group);
+      },
+      onAlreadyMember: () {
+        if (!mounted) return;
+        AppSnackbar.showWarning(
+          context,
+          'You are already a member or this invite code was already claimed. Refreshing groups...',
+        );
+        _loadGroups(forceRefresh: true);
+      },
     );
   }
 
@@ -444,32 +547,46 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
         automaticallyImplyLeading: false,
         backgroundColor: scaffoldBg,
         surfaceTintColor: Colors.transparent,
-        toolbarHeight: 64,
+        toolbarHeight: 58,
         titleSpacing: 16,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'People & Groups',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppTypography.headlineSmall(isDark).copyWith(
-                fontSize: 21,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.4,
-                color: headingColor,
+        title: widget.hideInlineFriendsSection
+            ? const FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: EvenBillLogo(size: 28, showWordmark: true),
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'People & Groups',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.headlineSmall(isDark).copyWith(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                      color: headingColor,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    'Manage connections & shared expenses',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.bodySmall(isDark)
+                        .copyWith(fontSize: 11.5),
+                  ),
+                ],
               ),
-            ),
-            Text(
-              'Manage connections & shared expenses',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppTypography.bodySmall(isDark).copyWith(fontSize: 11.5),
-            ),
-          ],
-        ),
         actions: [
+          if (widget.onSearchTap != null)
+            IconButton(
+              icon: const Icon(Icons.search_rounded),
+              tooltip: 'Search Expenses',
+              onPressed: widget.onSearchTap,
+            ),
           ValueListenableBuilder<int>(
             valueListenable: Injection.dataCache.unreadNotificationsNotifier,
             builder: (_, unread, _) => IconButton(
@@ -485,11 +602,18 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
               onPressed: widget.onActivityTap ?? () {},
             ),
           ),
-          IconButton(
-            icon: const Icon(Icons.person_add_outlined),
-            tooltip: 'Add Friend',
-            onPressed: () => _showAddFriendDialog(context),
-          ),
+          if (!widget.hideInlineFriendsSection)
+            IconButton(
+              icon: const Icon(Icons.person_add_outlined),
+              tooltip: 'Add Friend',
+              onPressed: () => _showAddFriendDialog(context),
+            )
+          else
+            IconButton(
+              icon: const Icon(Icons.group_add_outlined),
+              tooltip: 'Create Group',
+              onPressed: () => _showCreateGroupModal(context),
+            ),
           const SizedBox(width: 6),
         ],
       ),
@@ -541,17 +665,61 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
             onRetry: () => _loadGroups(forceRefresh: true),
           ),
 
-        // Section 1: Compact Friends / Connections list
-        FriendsConnectionsSection(
-          friends: _friends,
-          isLoading: _isFriendsLoading,
-          showAll: _showAllFriends,
-          onToggleShowAll: () =>
-              setState(() => _showAllFriends = !_showAllFriends),
-          onFriendTap: _openFriend,
-          onAddFriend: () => _showAddFriendDialog(context),
-        ),
-        const SizedBox(height: AppSpacing.lg),
+        if (widget.showBalanceSummary) ...[
+          BalanceSummaryCard(
+            totalNetBalance: _summary.totalNetBalance,
+            youAreOwed: _summary.youAreOwedTotal,
+            youOwe: _summary.youOweTotal,
+            currency:
+                widget.defaultCurrency ??
+                (_summary.currency.isNotEmpty
+                    ? _summary.currency
+                    : Injection.currencyPreference.current),
+            onSettleUp: widget.onSettleUpTap ?? () {},
+            onScanReceipt: widget.onScanAndPayTap ?? () {},
+            onCurrencyTap: widget.onCurrencyChanged == null
+                ? null
+                : () => showCurrencyPickerSheet(
+                    context: context,
+                    selectedCurrency:
+                        widget.defaultCurrency ??
+                        Injection.currencyPreference.current,
+                    onSelected: (meta) => widget.onCurrencyChanged!(meta.code),
+                  ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ],
+
+        if (!widget.hideInlineFriendsSection) ...[
+          if (_friendRequests.isNotEmpty) ...[
+            PeopleGroupsSectionHeader(
+              title: 'Friend Requests',
+              count: _friendRequests.length,
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            ..._friendRequests.map(
+              (req) => PendingFriendRequestCard(
+                request: req,
+                busy: _processingFriendReqs.contains(req.friendshipId),
+                onAccept: () => _acceptFriendRequest(req),
+                onDecline: () => _declineFriendRequest(req),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+          ],
+
+          // Section 1: Compact Friends / Connections list
+          FriendsConnectionsSection(
+            friends: _friends,
+            isLoading: _isFriendsLoading,
+            showAll: _showAllFriends,
+            onToggleShowAll: () =>
+                setState(() => _showAllFriends = !_showAllFriends),
+            onFriendTap: _openFriend,
+            onAddFriend: () => _showAddFriendDialog(context),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+        ],
 
         if (_pendingInvitations.isNotEmpty) ...[
           PeopleGroupsSectionHeader(
@@ -633,112 +801,6 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
 
         const SizedBox(height: 4),
         InlineInviteCodeBar(onJoinTap: () => _showJoinGroupDialog(context)),
-      ],
-    );
-  }
-}
-
-class _JoinGroupDialog extends StatefulWidget {
-  final Future<void> Function(String code) onSubmit;
-  final VoidCallback onAlreadyMember;
-
-  const _JoinGroupDialog({
-    required this.onSubmit,
-    required this.onAlreadyMember,
-  });
-
-  @override
-  State<_JoinGroupDialog> createState() => _JoinGroupDialogState();
-}
-
-class _JoinGroupDialogState extends State<_JoinGroupDialog> {
-  late final TextEditingController _controller = TextEditingController();
-  bool _isJoining = false;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    final code = _controller.text.trim();
-    if (code.isEmpty) {
-      AppSnackbar.showError(context, 'Please enter an invite code');
-      return;
-    }
-
-    setState(() => _isJoining = true);
-    try {
-      await widget.onSubmit(code);
-      if (mounted) Navigator.pop(context);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _isJoining = false);
-      if (e is ApiException && e.statusCode == 409) {
-        Navigator.pop(context);
-        widget.onAlreadyMember();
-      } else {
-        AppSnackbar.showError(context, 'Failed to join group: $e');
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      scrollable: true,
-      shape: RoundedRectangleBorder(borderRadius: AppRadius.roundedXl),
-      title: const Row(
-        children: [
-          Icon(Icons.vpn_key_outlined, size: 22),
-          SizedBox(width: 8),
-          Expanded(child: Text('Join with Invite Code')),
-        ],
-      ),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Enter the 8-character invite code shared by the group creator.',
-            style: TextStyle(fontSize: 13),
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _controller,
-            textCapitalization: TextCapitalization.characters,
-            style: const TextStyle(
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.5,
-              fontSize: 16,
-            ),
-            decoration: InputDecoration(
-              hintText: 'e.g. APT404EB',
-              prefixIcon: const Icon(Icons.qr_code_2_rounded),
-              border: OutlineInputBorder(borderRadius: AppRadius.roundedMd),
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: _isJoining ? null : () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        ElevatedButton(
-          onPressed: _isJoining ? null : _submit,
-          child: _isJoining
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Colors.white,
-                  ),
-                )
-              : const Text('Join Group'),
-        ),
       ],
     );
   }

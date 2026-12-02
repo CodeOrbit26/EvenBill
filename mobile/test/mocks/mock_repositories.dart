@@ -23,7 +23,9 @@ import 'package:evenbill/core/models/spending_insights_model.dart';
 import 'package:evenbill/core/models/fx_model.dart';
 import 'package:evenbill/core/models/bank_model.dart';
 import 'package:evenbill/core/models/notification_model.dart';
+import 'package:evenbill/core/models/admin_models.dart';
 import 'package:evenbill/core/repositories/notification_repository.dart';
+import 'package:evenbill/core/repositories/admin_repository.dart';
 import 'package:evenbill/core/services/data_export_service.dart';
 import 'package:evenbill/core/di/injection.dart';
 
@@ -171,6 +173,15 @@ class MockAuthRepository extends AuthRepository {
 
   @override
   Future<void> signOut() async {
+    authenticated = false;
+    await tokenStorage.clearAll();
+  }
+
+  bool accountDeleted = false;
+
+  @override
+  Future<void> deleteAccount() async {
+    accountDeleted = true;
     authenticated = false;
     await tokenStorage.clearAll();
   }
@@ -982,6 +993,8 @@ class MockFriendRepository extends FriendRepository {
     int offset = 0,
   }) async => friends.skip(offset).take(limit).toList();
 
+  final List<FriendRequestModel> friendRequests = <FriendRequestModel>[];
+
   @override
   Future<FriendModel> addFriend(String email) async {
     final fr = FriendModel(
@@ -993,6 +1006,39 @@ class MockFriendRepository extends FriendRepository {
     );
     friends.add(fr);
     return fr;
+  }
+
+  @override
+  Future<List<FriendRequestModel>> listFriendRequests() async =>
+      List<FriendRequestModel>.from(friendRequests);
+
+  @override
+  Future<FriendModel> acceptFriendRequest(String friendshipId) async {
+    final reqIdx = friendRequests.indexWhere(
+      (r) => r.friendshipId == friendshipId,
+    );
+    if (reqIdx < 0) {
+      throw ApiException('Friend request not found', statusCode: 404);
+    }
+    final req = friendRequests.removeAt(reqIdx);
+    final added = FriendModel(
+      id: req.userId,
+      name: req.name,
+      email: req.email,
+      avatarUrl: req.avatarUrl,
+      netBalance: 0.0,
+      currency: 'USD',
+      friendshipStatus: 'ACCEPTED',
+    );
+    if (!friends.any((f) => f.id == added.id)) {
+      friends.add(added);
+    }
+    return added;
+  }
+
+  @override
+  Future<void> declineFriendRequest(String friendshipId) async {
+    friendRequests.removeWhere((r) => r.friendshipId == friendshipId);
   }
 }
 
@@ -1515,6 +1561,7 @@ class MockNotificationRepository extends NotificationRepository {
     bool? expenseAdded,
     bool? settlementRecorded,
     bool? groupInvitations,
+    bool? friendRequests,
     bool? weeklyDigest,
   }) async {
     prefs = prefs.copyWith(
@@ -1523,6 +1570,7 @@ class MockNotificationRepository extends NotificationRepository {
       expenseAdded: expenseAdded,
       settlementRecorded: settlementRecorded,
       groupInvitations: groupInvitations,
+      friendRequests: friendRequests,
       weeklyDigest: weeklyDigest,
     );
     return prefs;
@@ -1575,5 +1623,599 @@ class MockNotificationRepository extends NotificationRepository {
       'push_enabled': prefs.pushEnabled,
       'provider': prefs.pushConfigured ? 'fcm_http_v1' : null,
     };
+  }
+}
+
+class MockAdminRepository extends AdminRepository {
+  Exception? overviewError;
+  Exception? listUsersError;
+  final Map<String, AdminUserDetailModel> userDetails = {};
+  final Map<String, AdminSubscriptionDetailModel> userSubscriptions = {};
+  final List<AdminUserSummaryModel> users = [];
+  final List<AdminAuditLogModel> auditLogs = [];
+  PlanConfigurationModel planConfig = const PlanConfigurationModel(
+    freeDailyExpenseLimitInr: 1500.0,
+    proDailyExpenseLimitInr: null,
+    freeOcrLimitMonthly: 3,
+    freeFeatures: {
+      'RECEIPT_OCR': false,
+      'CROSS_GROUP_SIMPLIFICATION': false,
+      'ADVANCED_ANALYTICS_EXPORT': true,
+      'RECURRING_EXPENSES': true,
+      'MULTI_CURRENCY_CONVERSION': true,
+      'SEARCH_AND_FILTER': false,
+      'SAVED_SPLIT_TEMPLATES': false,
+      'AD_FREE': false,
+      'BANK_IMPORT': false,
+    },
+    proFeatures: {
+      'RECEIPT_OCR': true,
+      'CROSS_GROUP_SIMPLIFICATION': true,
+      'ADVANCED_ANALYTICS_EXPORT': true,
+      'RECURRING_EXPENSES': true,
+      'MULTI_CURRENCY_CONVERSION': true,
+      'SEARCH_AND_FILTER': true,
+      'SAVED_SPLIT_TEMPLATES': true,
+      'AD_FREE': true,
+      'BANK_IMPORT': true,
+    },
+    defaultGrantDurationPreset: '30d',
+    durationPresets: ['30d', '90d', '1y', 'lifetime'],
+    proPriceMonthlyUsd: 4.99,
+    proPriceAnnualUsd: 39.99,
+  );
+
+  MockAdminRepository() : super(apiClient: ApiClient());
+
+  void seedDefaultSampleData() {
+    final now = DateTime.now().toUtc();
+    final future = now.add(const Duration(days: 30));
+    final u1Grant = AdminSubscriptionGrantModel(
+      id: 'grant_1',
+      userId: 'user_pro',
+      entitlementSource: 'ADMIN_MANUAL',
+      tier: 'PRO_ADMIN',
+      status: 'ACTIVE',
+      isLifetime: false,
+      startsAt: now.subtract(const Duration(days: 1)),
+      expiresAt: future,
+      grantedBy: 'admin_1',
+      grantedByEmail: 'abhaygupta26nov11@gmail.com',
+      grantReason: 'Verified early tester',
+      createdAt: now.subtract(const Duration(days: 1)),
+      updatedAt: now.subtract(const Duration(days: 1)),
+    );
+    users
+      ..clear()
+      ..addAll([
+        AdminUserSummaryModel(
+          id: 'user_free',
+          email: 'free.member@evenbill.app',
+          fullName: 'Riya Sharma',
+          defaultCurrency: 'INR',
+          timezone: 'Asia/Kolkata',
+          isActive: true,
+          isVerified: true,
+          isSuperAdmin: false,
+          plan: 'FREE',
+          isPro: false,
+          subscriptionStatus: 'FREE',
+          entitlementSource: 'FREE',
+          isLifetime: false,
+          createdAt: now.subtract(const Duration(days: 12)),
+        ),
+        AdminUserSummaryModel(
+          id: 'user_pro',
+          email: 'pro.member@evenbill.app',
+          fullName: 'Arjun Patel',
+          defaultCurrency: 'USD',
+          timezone: 'Asia/Kolkata',
+          isActive: true,
+          isVerified: true,
+          isSuperAdmin: false,
+          plan: 'PRO',
+          isPro: true,
+          subscriptionStatus: 'ACTIVE',
+          entitlementSource: 'ADMIN_MANUAL',
+          isLifetime: false,
+          expiresAt: future,
+          grantedByEmail: 'abhaygupta26nov11@gmail.com',
+          lastGrantReason: 'Verified early tester',
+          createdAt: now.subtract(const Duration(days: 20)),
+        ),
+      ]);
+
+    userSubscriptions['user_free'] = const AdminSubscriptionDetailModel(
+      userId: 'user_free',
+      email: 'free.member@evenbill.app',
+      fullName: 'Riya Sharma',
+      plan: 'FREE',
+      isPro: false,
+      status: 'FREE',
+      entitlementSource: 'FREE',
+      isLifetime: false,
+    );
+    userDetails['user_free'] = AdminUserDetailModel(
+      id: 'user_free',
+      email: 'free.member@evenbill.app',
+      fullName: 'Riya Sharma',
+      defaultCurrency: 'INR',
+      timezone: 'Asia/Kolkata',
+      isActive: true,
+      isVerified: true,
+      isSuperAdmin: false,
+      plan: 'FREE',
+      isPro: false,
+      subscriptionStatus: 'FREE',
+      entitlementSource: 'FREE',
+      isLifetime: false,
+      dailyLimitInr: 1500.0,
+      dailyUsedInr: 450.0,
+      dailyRemainingInr: 1050.0,
+      dailyResetsAt: now.add(const Duration(hours: 8)),
+      createdAt: now.subtract(const Duration(days: 12)),
+    );
+
+    userSubscriptions['user_pro'] = AdminSubscriptionDetailModel(
+      userId: 'user_pro',
+      email: 'pro.member@evenbill.app',
+      fullName: 'Arjun Patel',
+      plan: 'PRO',
+      isPro: true,
+      status: 'ACTIVE',
+      entitlementSource: 'ADMIN_MANUAL',
+      isLifetime: false,
+      effectiveStartsAt: u1Grant.startsAt,
+      effectiveExpiresAt: future,
+      activeAdminGrant: u1Grant,
+      latestAdminGrant: u1Grant,
+      grantHistory: [u1Grant],
+    );
+    userDetails['user_pro'] = AdminUserDetailModel(
+      id: 'user_pro',
+      email: 'pro.member@evenbill.app',
+      fullName: 'Arjun Patel',
+      defaultCurrency: 'USD',
+      timezone: 'Asia/Kolkata',
+      isActive: true,
+      isVerified: true,
+      isSuperAdmin: false,
+      plan: 'PRO',
+      isPro: true,
+      subscriptionStatus: 'ACTIVE',
+      entitlementSource: 'ADMIN_MANUAL',
+      isLifetime: false,
+      effectiveStartsAt: u1Grant.startsAt,
+      effectiveExpiresAt: future,
+      dailyUsedInr: 3200.0,
+      dailyResetsAt: now.add(const Duration(hours: 8)),
+      activeAdminGrant: u1Grant,
+      latestAdminGrant: u1Grant,
+      grantHistory: [u1Grant],
+      createdAt: now.subtract(const Duration(days: 20)),
+    );
+
+    auditLogs
+      ..clear()
+      ..add(
+        AdminAuditLogModel(
+          id: 'audit_1',
+          actingAdminId: 'admin_1',
+          actingAdminEmail: 'abhaygupta26nov11@gmail.com',
+          targetUserId: 'user_pro',
+          targetEmailSnapshot: 'pro.member@evenbill.app',
+          actionType: 'PRO_GRANTED',
+          previousState: {'plan': 'FREE'},
+          newState: {'plan': 'PRO'},
+          reason: 'Verified early tester',
+          createdAt: now.subtract(const Duration(days: 1)),
+        ),
+      );
+  }
+
+  @override
+  Future<AdminOverviewModel> getOverview() async {
+    if (overviewError != null) throw overviewError!;
+    final activePro = users.where((u) => u.isPro).toList();
+    return AdminOverviewModel(
+      totalUsers: users.length,
+      activeProUsers: activePro.length,
+      freeUsers: users.length - activePro.length,
+      expiredSubscriptions: users
+          .where((u) => u.subscriptionStatus == 'EXPIRED')
+          .length,
+      manualProGrants: users
+          .where((u) => u.entitlementSource.contains('ADMIN'))
+          .length,
+      paidProUsers: 0,
+      revokedOrExpiredManualGrants: users
+          .where((u) => u.subscriptionStatus == 'REVOKED')
+          .length,
+      recentCreatedUsers: users,
+      recentUpgradedUsers: activePro,
+      recentAuditLogs: auditLogs,
+    );
+  }
+
+  @override
+  Future<PaginatedAdminUsersModel> listUsers({
+    String? search,
+    String plan = 'ALL',
+    int limit = 25,
+    int offset = 0,
+  }) async {
+    if (listUsersError != null) throw listUsersError!;
+    final q = (search ?? '').trim().toLowerCase();
+    final filtered = users.where((u) {
+      if (q.isNotEmpty) {
+        final match =
+            u.email.toLowerCase().contains(q) ||
+            u.fullName.toLowerCase().contains(q) ||
+            u.id.toLowerCase() == q;
+        if (!match) return false;
+      }
+      if (plan == 'PRO') return u.isPro;
+      if (plan == 'FREE') return !u.isPro;
+      if (plan == 'ADMIN_GRANT') return u.entitlementSource == 'ADMIN_MANUAL';
+      if (plan == 'REVOKED') return u.subscriptionStatus == 'REVOKED';
+      return true;
+    }).toList();
+    final page = filtered.skip(offset).take(limit).toList();
+    return PaginatedAdminUsersModel(
+      items: page,
+      total: filtered.length,
+      limit: limit,
+      offset: offset,
+      hasMore: (offset + page.length) < filtered.length,
+    );
+  }
+
+  @override
+  Future<AdminUserDetailModel> getUserDetail(String userId) async {
+    final detail = userDetails[userId];
+    if (detail == null) {
+      throw ApiException('User not found', statusCode: 404);
+    }
+    return detail;
+  }
+
+  @override
+  Future<AdminSubscriptionDetailModel> getUserSubscription(
+    String userId,
+  ) async {
+    final sub = userSubscriptions[userId];
+    if (sub == null) {
+      throw ApiException('User not found', statusCode: 404);
+    }
+    return sub;
+  }
+
+  @override
+  Future<AdminSubscriptionActionResultModel> grantPro({
+    required String userId,
+    String? durationPreset,
+    int? durationDays,
+    DateTime? expiresAt,
+    bool isLifetime = false,
+    required String reason,
+    String? idempotencyKey,
+  }) async {
+    final now = DateTime.now().toUtc();
+    final targetDays = durationPreset == '7d'
+        ? 7
+        : durationPreset == '90d'
+        ? 90
+        : (durationDays ?? 30);
+    final exp = isLifetime || durationPreset == 'lifetime'
+        ? null
+        : (expiresAt ?? now.add(Duration(days: targetDays)));
+    final detail = userDetails[userId]!;
+    final grant = AdminSubscriptionGrantModel(
+      id: 'grant_${auditLogs.length + 1}',
+      userId: userId,
+      entitlementSource: 'ADMIN_MANUAL',
+      tier: 'PRO_ADMIN',
+      status: 'ACTIVE',
+      isLifetime: exp == null,
+      startsAt: now,
+      expiresAt: exp,
+      grantedBy: 'admin_1',
+      grantedByEmail: 'abhaygupta26nov11@gmail.com',
+      grantReason: reason,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final subDetail = AdminSubscriptionDetailModel(
+      userId: userId,
+      email: detail.email,
+      fullName: detail.fullName,
+      plan: 'PRO',
+      isPro: true,
+      status: 'ACTIVE',
+      entitlementSource: 'ADMIN_MANUAL',
+      isLifetime: grant.isLifetime,
+      effectiveStartsAt: now,
+      effectiveExpiresAt: exp,
+      activeAdminGrant: grant,
+      latestAdminGrant: grant,
+      grantHistory: [grant, ...detail.grantHistory],
+    );
+    userSubscriptions[userId] = subDetail;
+    final log = AdminAuditLogModel(
+      id: 'audit_${auditLogs.length + 1}',
+      actingAdminEmail: 'abhaygupta26nov11@gmail.com',
+      targetUserId: userId,
+      targetEmailSnapshot: detail.email,
+      actionType: 'PRO_GRANTED',
+      previousState: {'plan': detail.plan},
+      newState: {'plan': 'PRO'},
+      reason: reason,
+      idempotencyKey: idempotencyKey,
+      createdAt: now,
+    );
+    auditLogs.insert(0, log);
+    userDetails[userId] = AdminUserDetailModel(
+      id: detail.id,
+      email: detail.email,
+      fullName: detail.fullName,
+      defaultCurrency: detail.defaultCurrency,
+      timezone: detail.timezone,
+      isActive: detail.isActive,
+      isVerified: detail.isVerified,
+      isSuperAdmin: detail.isSuperAdmin,
+      plan: 'PRO',
+      isPro: true,
+      subscriptionStatus: 'ACTIVE',
+      entitlementSource: 'ADMIN_MANUAL',
+      isLifetime: grant.isLifetime,
+      effectiveStartsAt: now,
+      effectiveExpiresAt: exp,
+      dailyUsedInr: detail.dailyUsedInr,
+      dailyResetsAt: detail.dailyResetsAt,
+      activeAdminGrant: grant,
+      latestAdminGrant: grant,
+      grantHistory: subDetail.grantHistory,
+      recentAuditLogs: [log, ...detail.recentAuditLogs],
+      createdAt: detail.createdAt,
+    );
+    final idx = users.indexWhere((u) => u.id == userId);
+    if (idx >= 0) {
+      final old = users[idx];
+      users[idx] = AdminUserSummaryModel(
+        id: old.id,
+        email: old.email,
+        fullName: old.fullName,
+        defaultCurrency: old.defaultCurrency,
+        timezone: old.timezone,
+        isActive: old.isActive,
+        isVerified: old.isVerified,
+        isSuperAdmin: old.isSuperAdmin,
+        plan: 'PRO',
+        isPro: true,
+        subscriptionStatus: 'ACTIVE',
+        entitlementSource: 'ADMIN_MANUAL',
+        isLifetime: grant.isLifetime,
+        expiresAt: exp,
+        grantedByEmail: grant.grantedByEmail,
+        lastGrantReason: reason,
+        createdAt: old.createdAt,
+      );
+    }
+    return AdminSubscriptionActionResultModel(
+      message: 'Pro entitlement granted.',
+      subscription: subDetail,
+      auditLog: log,
+    );
+  }
+
+  @override
+  Future<AdminSubscriptionActionResultModel> extendPro({
+    required String userId,
+    String? durationPreset,
+    int? extendDays,
+    DateTime? expiresAt,
+    bool isLifetime = false,
+    required String reason,
+    String? idempotencyKey,
+  }) async {
+    return grantPro(
+      userId: userId,
+      durationPreset: durationPreset,
+      durationDays: extendDays,
+      expiresAt: expiresAt,
+      isLifetime: isLifetime,
+      reason: reason,
+      idempotencyKey: idempotencyKey,
+    );
+  }
+
+  @override
+  Future<AdminSubscriptionActionResultModel> revokePro({
+    required String userId,
+    required String reason,
+    String? idempotencyKey,
+  }) async {
+    final now = DateTime.now().toUtc();
+    final detail = userDetails[userId]!;
+    final prevGrant = detail.activeAdminGrant;
+    final revokedGrant = prevGrant == null
+        ? null
+        : AdminSubscriptionGrantModel(
+            id: prevGrant.id,
+            userId: userId,
+            entitlementSource: prevGrant.entitlementSource,
+            tier: prevGrant.tier,
+            status: 'REVOKED',
+            isLifetime: prevGrant.isLifetime,
+            startsAt: prevGrant.startsAt,
+            expiresAt: prevGrant.expiresAt,
+            grantedBy: prevGrant.grantedBy,
+            grantedByEmail: prevGrant.grantedByEmail,
+            grantReason: prevGrant.grantReason,
+            revokedAt: now,
+            revokedByEmail: 'abhaygupta26nov11@gmail.com',
+            revokeReason: reason,
+            createdAt: prevGrant.createdAt,
+            updatedAt: now,
+          );
+    final subDetail = AdminSubscriptionDetailModel(
+      userId: userId,
+      email: detail.email,
+      fullName: detail.fullName,
+      plan: 'FREE',
+      isPro: false,
+      status: 'REVOKED',
+      entitlementSource: 'FREE',
+      isLifetime: false,
+      latestAdminGrant: revokedGrant,
+      grantHistory: revokedGrant != null ? [revokedGrant] : [],
+    );
+    userSubscriptions[userId] = subDetail;
+    final log = AdminAuditLogModel(
+      id: 'audit_${auditLogs.length + 1}',
+      actingAdminEmail: 'abhaygupta26nov11@gmail.com',
+      targetUserId: userId,
+      targetEmailSnapshot: detail.email,
+      actionType: 'PRO_REVOKED',
+      previousState: {'plan': detail.plan},
+      newState: {'plan': 'FREE'},
+      reason: reason,
+      idempotencyKey: idempotencyKey,
+      createdAt: now,
+    );
+    auditLogs.insert(0, log);
+    userDetails[userId] = AdminUserDetailModel(
+      id: detail.id,
+      email: detail.email,
+      fullName: detail.fullName,
+      defaultCurrency: detail.defaultCurrency,
+      timezone: detail.timezone,
+      isActive: detail.isActive,
+      isVerified: detail.isVerified,
+      isSuperAdmin: detail.isSuperAdmin,
+      plan: 'FREE',
+      isPro: false,
+      subscriptionStatus: 'REVOKED',
+      entitlementSource: 'FREE',
+      isLifetime: false,
+      dailyLimitInr: 1500.0,
+      dailyUsedInr: detail.dailyUsedInr,
+      dailyRemainingInr: 1500.0,
+      dailyResetsAt: detail.dailyResetsAt,
+      latestAdminGrant: revokedGrant,
+      grantHistory: subDetail.grantHistory,
+      recentAuditLogs: [log, ...detail.recentAuditLogs],
+      createdAt: detail.createdAt,
+    );
+    final idx = users.indexWhere((u) => u.id == userId);
+    if (idx >= 0) {
+      final old = users[idx];
+      users[idx] = AdminUserSummaryModel(
+        id: old.id,
+        email: old.email,
+        fullName: old.fullName,
+        defaultCurrency: old.defaultCurrency,
+        timezone: old.timezone,
+        isActive: old.isActive,
+        isVerified: old.isVerified,
+        isSuperAdmin: old.isSuperAdmin,
+        plan: 'FREE',
+        isPro: false,
+        subscriptionStatus: 'REVOKED',
+        entitlementSource: 'FREE',
+        isLifetime: false,
+        lastGrantReason: reason,
+        createdAt: old.createdAt,
+      );
+    }
+    return AdminSubscriptionActionResultModel(
+      message: 'Manual Pro access revoked.',
+      subscription: subDetail,
+      auditLog: log,
+    );
+  }
+
+  @override
+  Future<PaginatedAdminAuditLogsModel> listAuditLogs({
+    String? targetUserId,
+    String? actionType,
+    int limit = 25,
+    int offset = 0,
+  }) async {
+    final filtered = auditLogs.where((log) {
+      if (targetUserId != null && log.targetUserId != targetUserId) {
+        return false;
+      }
+      if (actionType != null &&
+          actionType != 'ALL' &&
+          log.actionType != actionType) {
+        return false;
+      }
+      return true;
+    }).toList();
+    final page = filtered.skip(offset).take(limit).toList();
+    return PaginatedAdminAuditLogsModel(
+      items: page,
+      total: filtered.length,
+      limit: limit,
+      offset: offset,
+      hasMore: (offset + page.length) < filtered.length,
+    );
+  }
+
+  @override
+  Future<PlanConfigurationModel> getPlanConfiguration() async {
+    if (overviewError != null) throw overviewError!;
+    return planConfig;
+  }
+
+  @override
+  Future<PlanConfigurationActionResultModel> updatePlanConfiguration({
+    required double freeDailyExpenseLimitInr,
+    double? proDailyExpenseLimitInr,
+    required int freeOcrLimitMonthly,
+    int? proOcrLimitMonthly,
+    required Map<String, bool> freeFeatures,
+    required Map<String, bool> proFeatures,
+    required String defaultGrantDurationPreset,
+    required List<String> durationPresets,
+    required double proPriceMonthlyUsd,
+    required double proPriceAnnualUsd,
+    required String reason,
+    String? idempotencyKey,
+  }) async {
+    final now = DateTime.now().toUtc();
+    planConfig = PlanConfigurationModel(
+      freeDailyExpenseLimitInr: freeDailyExpenseLimitInr,
+      proDailyExpenseLimitInr: proDailyExpenseLimitInr,
+      freeOcrLimitMonthly: freeOcrLimitMonthly,
+      proOcrLimitMonthly: proOcrLimitMonthly,
+      freeFeatures: Map<String, bool>.from(freeFeatures),
+      proFeatures: Map<String, bool>.from(proFeatures),
+      defaultGrantDurationPreset: defaultGrantDurationPreset,
+      durationPresets: List<String>.from(durationPresets),
+      proPriceMonthlyUsd: proPriceMonthlyUsd,
+      proPriceAnnualUsd: proPriceAnnualUsd,
+      updatedByEmail: 'abhaygupta26nov11@gmail.com',
+      lastUpdateReason: reason,
+      updatedAt: now,
+    );
+    final log = AdminAuditLogModel(
+      id: 'audit_${auditLogs.length + 1}',
+      actingAdminEmail: 'abhaygupta26nov11@gmail.com',
+      targetEmailSnapshot: 'SYSTEM_PLAN_CONFIG',
+      actionType: 'PLAN_CONFIG_UPDATED',
+      previousState: {'free_daily_expense_limit_inr': 1500.0},
+      newState: {'free_daily_expense_limit_inr': freeDailyExpenseLimitInr},
+      reason: reason,
+      idempotencyKey: idempotencyKey,
+      createdAt: now,
+    );
+    auditLogs.insert(0, log);
+    return PlanConfigurationActionResultModel(
+      message: 'Plan configuration updated server-side.',
+      configuration: planConfig,
+      auditLog: log,
+    );
   }
 }

@@ -141,36 +141,78 @@ GoRouter createAppRouter({
       GoRoute(
         path: AppRoutes.shell,
         builder: (context, state) {
-          Widget buildShell(ThemeMode themeMode) {
-            final currentUserId = getAuthState?.call().user?.id;
-            return AppNavigationShell(
-              key: ValueKey('shell_${currentUserId ?? 'anon'}'),
-              currentThemeMode: themeMode,
-              onThemeChanged: onThemeChanged ?? (_) {},
-              onSignOut: () async {
-                if (onSignOut != null) {
-                  await onSignOut();
-                } else {
-                  await Injection.authRepository.signOut();
-                }
-                if (context.mounted) {
-                  context.go(AppRoutes.signIn);
-                }
-              },
-            );
-          }
-
-          if (useRiverpodTheme) {
-            return Consumer(
-              builder: (context, ref, _) =>
-                  buildShell(ref.watch(themeModeProvider)),
-            );
-          }
-          final themeMode = getThemeMode != null
-              ? getThemeMode()
-              : ThemeMode.light;
-          return buildShell(themeMode);
+          final tabIdx =
+              int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+          return _buildShellRoute(
+            context,
+            initialTabIndex: tabIdx,
+            useRiverpodTheme: useRiverpodTheme,
+            getThemeMode: getThemeMode,
+            onThemeChanged: onThemeChanged,
+            getAuthState: getAuthState,
+            onSignOut: onSignOut,
+          );
         },
+      ),
+      GoRoute(
+        path: AppRoutes.groups,
+        builder: (context, state) => _buildShellRoute(
+          context,
+          initialTabIndex: 1,
+          useRiverpodTheme: useRiverpodTheme,
+          getThemeMode: getThemeMode,
+          onThemeChanged: onThemeChanged,
+          getAuthState: getAuthState,
+          onSignOut: onSignOut,
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.friends,
+        builder: (context, state) => _buildShellRoute(
+          context,
+          initialTabIndex: 1,
+          useRiverpodTheme: useRiverpodTheme,
+          getThemeMode: getThemeMode,
+          onThemeChanged: onThemeChanged,
+          getAuthState: getAuthState,
+          onSignOut: onSignOut,
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.activity,
+        builder: (context, state) => _buildShellRoute(
+          context,
+          initialTabIndex: 0,
+          useRiverpodTheme: useRiverpodTheme,
+          getThemeMode: getThemeMode,
+          onThemeChanged: onThemeChanged,
+          getAuthState: getAuthState,
+          onSignOut: onSignOut,
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.settings,
+        builder: (context, state) => _buildShellRoute(
+          context,
+          initialTabIndex: 2,
+          useRiverpodTheme: useRiverpodTheme,
+          getThemeMode: getThemeMode,
+          onThemeChanged: onThemeChanged,
+          getAuthState: getAuthState,
+          onSignOut: onSignOut,
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.accounts,
+        builder: (context, state) => _buildShellRoute(
+          context,
+          initialTabIndex: 2,
+          useRiverpodTheme: useRiverpodTheme,
+          getThemeMode: getThemeMode,
+          onThemeChanged: onThemeChanged,
+          getAuthState: getAuthState,
+          onSignOut: onSignOut,
+        ),
       ),
       GoRoute(
         path: AppRoutes.addExpense,
@@ -203,4 +245,42 @@ GoRouter createAppRouter({
       ),
     ],
   );
+}
+
+Widget _buildShellRoute(
+  BuildContext context, {
+  required int initialTabIndex,
+  required bool useRiverpodTheme,
+  ThemeMode Function()? getThemeMode,
+  void Function(ThemeMode)? onThemeChanged,
+  AuthState Function()? getAuthState,
+  Future<void> Function()? onSignOut,
+}) {
+  Widget buildShell(ThemeMode themeMode) {
+    final currentUserId = getAuthState?.call().user?.id;
+    return AppNavigationShell(
+      key: ValueKey('shell_${currentUserId ?? 'anon'}'),
+      initialTabIndex: initialTabIndex,
+      currentThemeMode: themeMode,
+      onThemeChanged: onThemeChanged ?? (_) {},
+      onSignOut: () async {
+        if (onSignOut != null) {
+          await onSignOut();
+        } else {
+          await Injection.authRepository.signOut();
+        }
+        if (context.mounted) {
+          context.go(AppRoutes.signIn);
+        }
+      },
+    );
+  }
+
+  if (useRiverpodTheme) {
+    return Consumer(
+      builder: (context, ref, _) => buildShell(ref.watch(themeModeProvider)),
+    );
+  }
+  final themeMode = getThemeMode != null ? getThemeMode() : ThemeMode.light;
+  return buildShell(themeMode);
 }

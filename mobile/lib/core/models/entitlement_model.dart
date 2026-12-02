@@ -3,6 +3,10 @@ class EntitlementModel {
 
   final String plan;
   final bool isPro;
+  final String status;
+  final String entitlementSource;
+  final bool isLifetime;
+  final DateTime? expiresAt;
   final double? dailyLimitInr;
   final double dailyUsedInr;
   final double? dailyRemainingInr;
@@ -19,6 +23,10 @@ class EntitlementModel {
   const EntitlementModel({
     required this.plan,
     required this.isPro,
+    this.status = 'FREE',
+    this.entitlementSource = 'FREE',
+    this.isLifetime = false,
+    this.expiresAt,
     this.dailyLimitInr,
     this.dailyUsedInr = 0.0,
     this.dailyRemainingInr,
@@ -36,6 +44,13 @@ class EntitlementModel {
   factory EntitlementModel.fromJson(Map<String, dynamic> json) {
     final plan = (json['plan'] as String?)?.toUpperCase() ?? 'FREE';
     final isPro = json['is_pro'] as bool? ?? (plan == 'PRO');
+    final status =
+        (json['status'] as String?)?.toUpperCase() ??
+        (isPro ? 'ACTIVE' : 'FREE');
+    final entitlementSource =
+        (json['entitlement_source'] as String?) ?? (isPro ? 'PRO' : 'FREE');
+    final isLifetime = json['is_lifetime'] as bool? ?? false;
+    final expiresAtStr = json['expires_at'] as String?;
     final features = json['features'] as Map<String, dynamic>? ?? {};
 
     final dailyCreation =
@@ -63,6 +78,10 @@ class EntitlementModel {
     return EntitlementModel(
       plan: plan,
       isPro: isPro,
+      status: status,
+      entitlementSource: entitlementSource,
+      isLifetime: isLifetime,
+      expiresAt: expiresAtStr != null ? DateTime.tryParse(expiresAtStr) : null,
       dailyLimitInr: dailyLimitInr,
       dailyUsedInr: dailyUsedInr,
       dailyRemainingInr: dailyRemainingInr,
@@ -79,6 +98,10 @@ class EntitlementModel {
   EntitlementModel copyWith({
     String? plan,
     bool? isPro,
+    String? status,
+    String? entitlementSource,
+    bool? isLifetime,
+    DateTime? expiresAt,
     double? dailyLimitInr,
     double? dailyUsedInr,
     double? dailyRemainingInr,
@@ -95,6 +118,10 @@ class EntitlementModel {
     return EntitlementModel(
       plan: plan ?? this.plan,
       isPro: isPro ?? this.isPro,
+      status: status ?? this.status,
+      entitlementSource: entitlementSource ?? this.entitlementSource,
+      isLifetime: isLifetime ?? this.isLifetime,
+      expiresAt: expiresAt ?? this.expiresAt,
       dailyLimitInr: dailyLimitInr ?? this.dailyLimitInr,
       dailyUsedInr: dailyUsedInr ?? this.dailyUsedInr,
       dailyRemainingInr: dailyRemainingInr ?? this.dailyRemainingInr,

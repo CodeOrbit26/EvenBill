@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/constants/currency_constants.dart';
@@ -9,6 +11,7 @@ import '../../core/di/injection.dart';
 import '../../core/models/entitlement_model.dart';
 import '../../core/models/notification_model.dart';
 import '../../core/models/user_model.dart';
+import '../../core/network/api_client.dart';
 import '../../core/services/push_notification_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
@@ -19,6 +22,10 @@ import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/widgets/feedback/error_state_view.dart';
 import '../../core/widgets/feedback/loading_skeleton.dart';
 import '../../core/widgets/inputs/currency_picker_sheet.dart';
+import '../admin/admin_audit_logs_screen.dart';
+import '../admin/admin_plan_config_screen.dart';
+import '../admin/admin_users_screen.dart';
+import '../admin/super_admin_dashboard_screen.dart';
 import '../auth/complete_setup_modal.dart';
 import '../bank/bank_import_sheet.dart';
 import '../settings/about_evenbill_screen.dart';
@@ -54,13 +61,15 @@ class ProfileSettingsScreen extends StatefulWidget {
   State<ProfileSettingsScreen> createState() => _ProfileSettingsScreenState();
 }
 
-class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
+class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
+    with WidgetsBindingObserver {
   String _appVersion = '1.0.0+1';
 
   UserModel? _user;
   EntitlementModel? _entitlement;
   bool _isLoading = true;
   bool _isRefreshing = false;
+  bool _isDeletingAccount = false;
   String? _loadError;
   String? _refreshError;
 
@@ -68,6 +77,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   bool _expenseNotifications = true;
   bool _settlementNotifications = true;
   bool _groupInviteNotifications = true;
+  bool _friendRequestNotifications = true;
   bool _emailDigests = true;
   bool _pushConfigured = false;
   PushNotificationSnapshot _pushSnapshot =
@@ -76,6 +86,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadPackageVersion();
     _isLoading = widget.isTabActive;
     final cachedProfile = Injection.dataCache.cachedProfile;
@@ -88,9 +99,42 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     }
     if (cachedPrefs != null) {
       _applyPreferences(cachedPrefs);
+    } else {
+      unawaited(
+        _syncPushStatus(
+          NotificationPreferenceModel(
+            userId: cachedProfile?.id ?? '',
+            pushConfigured: false,
+            pushEnabled: false,
+          ),
+        ),
+      );
     }
     if (widget.isTabActive) {
       _loadProfile(forceRefresh: false);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      final prefs = Injection.dataCache.cachedNotificationPreferences;
+      unawaited(
+        _syncPushStatus(
+          prefs ??
+              NotificationPreferenceModel(
+                userId: _user?.id ?? '',
+                pushConfigured: _pushConfigured,
+                pushEnabled: _pushNotifications,
+              ),
+        ),
+      );
     }
   }
 
@@ -111,6 +155,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
       backendPushConfigured: prefs.pushConfigured,
       pushEnabled: prefs.pushEnabled,
       requestPermissionIfNeeded: requestPermissionIfNeeded,
+      currentUserId: _user?.id,
     );
     if (!mounted) return;
     setState(() {
@@ -121,18 +166,28 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   }
 
   Future<void> _handleEnablePushWithPermission() async {
-    final currentPrefs = Injection.dataCache.cachedNotificationPreferences;
+    var currentPrefs = Injection.dataCache.cachedNotificationPreferences;
+    if (currentPrefs == null) {
+      try {
+        final fresh = await Injection.notificationRepository
+            .getPreferences()
+            .timeout(const Duration(seconds: 6));
+        Injection.dataCache.setNotificationPreferences(fresh);
+        currentPrefs = fresh;
+      } catch (_) {}
+    }
     final prefs =
         currentPrefs ??
         NotificationPreferenceModel(
           userId: _user?.id ?? '',
           pushConfigured: _pushConfigured,
-          pushEnabled: true,
+          pushEnabled: false,
         );
     final snap = await PushNotificationService.evaluateAndSync(
       backendPushConfigured: prefs.pushConfigured,
-      pushEnabled: true,
+      pushEnabled: prefs.pushConfigured,
       requestPermissionIfNeeded: true,
+      currentUserId: _user?.id,
     );
     if (!mounted) return;
     setState(() => _pushSnapshot = snap);
@@ -146,10 +201,11 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
         ),
         successMessage: 'Push notifications enabled',
       );
-    } else if (snap.status == PushNotificationStatus.permissionDenied) {
+    } else if (snap.status == PushNotificationStatus.permissionDenied ||
+        snap.osPermanentlyDenied) {
       AppSnackbar.showError(
         context,
-        'Notification permission denied. Enable notifications in device settings.',
+        'Notification permission is disabled in system settings.',
       );
     } else {
       AppSnackbar.showInfo(context, snap.detailMessage);
@@ -181,6 +237,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     _expenseNotifications = prefs.expenseAdded;
     _settlementNotifications = prefs.settlementRecorded;
     _groupInviteNotifications = prefs.groupInvitations;
+    _friendRequestNotifications = prefs.friendRequests;
     _emailDigests = prefs.weeklyDigest;
     unawaited(_syncPushStatus(prefs));
   }
@@ -244,6 +301,17 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           _entitlement = ent ?? _entitlement;
           if (prefs != null) {
             _applyPreferences(prefs);
+          } else {
+            unawaited(
+              _syncPushStatus(
+                Injection.dataCache.cachedNotificationPreferences ??
+                    NotificationPreferenceModel(
+                      userId: user.id,
+                      pushConfigured: false,
+                      pushEnabled: false,
+                    ),
+              ),
+            );
           }
           _isLoading = false;
           _isRefreshing = false;
@@ -355,6 +423,124 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     );
   }
 
+  Future<void> _launchSupportEmail({
+    required String subject,
+    required String body,
+  }) async {
+    final mailUri = Uri(
+      scheme: 'mailto',
+      path: 'support@evenbill.app',
+      queryParameters: {'subject': subject, 'body': body},
+    );
+    var launched = false;
+    try {
+      launched = await launchUrl(mailUri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      launched = false;
+    }
+    if (!launched && mounted) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+          title: Text(subject),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'No email app opened on this device. You can copy our support email below:',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 10),
+              SelectableText(
+                'support@evenbill.app',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.accent(
+                    Theme.of(ctx).brightness == Brightness.dark,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Clipboard.setData(
+                  const ClipboardData(text: 'support@evenbill.app'),
+                );
+                Navigator.pop(ctx);
+                AppSnackbar.showSuccess(
+                  context,
+                  'Copied support@evenbill.app to clipboard',
+                );
+              },
+              child: const Text('Copy Email'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
+  Future<void> _showReportProblemDialog(BuildContext context) async {
+    final controller = TextEditingController();
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text('Report a Problem'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Describe what happened. Safe non-sensitive diagnostics will be included.',
+              style: TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              maxLines: 4,
+              decoration: InputDecoration(
+                hintText: 'What went wrong?',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Prepare Report'),
+          ),
+        ],
+      ),
+    );
+    final issueText = controller.text.trim();
+    controller.dispose();
+    if (submitted == true && mounted) {
+      await _launchSupportEmail(
+        subject: 'EvenBill Problem Report (v$_appVersion)',
+        body:
+            'Issue:\n${issueText.isEmpty ? '(Describe issue here)' : issueText}\n\nDiagnostics:\nApp Version: $_appVersion\nEnvironment: ${AppConfig.environmentName}\nPush Status: ${_pushSnapshot.status.label}',
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -366,7 +552,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Account & Settings'),
+        title: const Text('Accounts'),
         actions: [
           if (widget.onActivityTap != null)
             ValueListenableBuilder<int>(
@@ -386,718 +572,523 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
             ),
         ],
       ),
-      body: _isLoading
-          ? const SettingsLoadingSkeleton()
-          : _loadError != null && _user == null
-          ? RefreshIndicator(
-              onRefresh: () => _loadProfile(forceRefresh: true),
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                children: [
-                  const SizedBox(height: 60),
-                  ErrorStateView(
-                    title: 'Unable to Load Profile',
-                    message: _loadError!,
-                    onRetry: () => _loadProfile(forceRefresh: true),
-                  ),
-                ],
-              ),
-            )
-          : RefreshIndicator(
-              onRefresh: () => _loadProfile(forceRefresh: true),
-              color: accent,
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: AppSpacing.screenPadding,
-                children: [
-                  if (_isRefreshing) ...[
-                    const SyncingProgressStrip(
-                      label: 'Syncing profile & preferences...',
+      body: ListTileTheme.merge(
+        dense: true,
+        visualDensity: VisualDensity.compact,
+        minVerticalPadding: 6,
+        horizontalTitleGap: 12,
+        child: _isLoading
+            ? const SettingsLoadingSkeleton()
+            : _loadError != null && _user == null
+            ? RefreshIndicator(
+                onRefresh: () => _loadProfile(forceRefresh: true),
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  children: [
+                    const SizedBox(height: 60),
+                    ErrorStateView(
+                      title: 'Unable to Load Profile',
+                      message: _loadError!,
+                      onRetry: () => _loadProfile(forceRefresh: true),
                     ),
-                    const SizedBox(height: AppSpacing.sm),
-                  ] else if (_refreshError != null) ...[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
+                  ],
+                ),
+              )
+            : RefreshIndicator(
+                onRefresh: () => _loadProfile(forceRefresh: true),
+                color: accent,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: EdgeInsets.fromLTRB(
+                    AppSpacing.md,
+                    AppSpacing.sm + 4,
+                    AppSpacing.md,
+                    MediaQuery.paddingOf(context).bottom + 36,
+                  ),
+                  children: [
+                    if (_isRefreshing) ...[
+                      const SyncingProgressStrip(
+                        label: 'Syncing profile & preferences...',
                       ),
-                      decoration: BoxDecoration(
-                        color: AppColors.warningCol(isDark)
-                            .withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: AppColors.warningCol(isDark)
-                              .withValues(alpha: 0.35),
-                        ),
+                      const SizedBox(height: AppSpacing.sm),
+                    ] else if (_refreshError != null) ...[
+                      _InlineWarningStrip(
+                        message: _refreshError!,
+                        onRetry: () => _loadProfile(forceRefresh: true),
+                        isDark: isDark,
                       ),
-                      child: Row(
+                      const SizedBox(height: AppSpacing.sm),
+                    ],
+
+                    // Profile Header Card
+                    _buildProfileHeaderCard(
+                      context: context,
+                      isDark: isDark,
+                      accent: accent,
+                      userName: userName,
+                      userEmail: userEmail,
+                      isPro: isPro,
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+
+                    // 1. ACCOUNT
+                    _SettingsSectionHeading(title: 'ACCOUNT', isDark: isDark),
+                    Card(
+                      child: Column(
                         children: [
-                          Icon(
-                            Icons.wifi_off_rounded,
-                            size: 16,
-                            color: AppColors.warningCol(isDark),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _refreshError!,
-                              style: AppTypography.bodySmall(isDark),
+                          ListTile(
+                            leading: const Icon(Icons.person_outline_rounded),
+                            title: const Text(
+                              'Profile & Personal Details',
+                              style: TextStyle(fontWeight: FontWeight.w600),
                             ),
+                            subtitle: Text(
+                              _user?.phoneNumber?.trim().isNotEmpty == true
+                                  ? '$userName • ${_user!.phoneNumber}'
+                                  : 'Name, phone number & profile photo',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => _openEditProfileScreen(context),
                           ),
-                          TextButton(
-                            onPressed: () => _loadProfile(forceRefresh: true),
-                            child: const Text('Retry'),
+                          const Divider(height: 1),
+                          ListTile(
+                            leading: const Icon(Icons.verified_user_outlined),
+                            title: const Text(
+                              'Account Security',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: Text(
+                              '$userEmail • ${_user?.isVerified == true ? 'Verified' : 'Unverified'}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => _openSecurityScreen(context),
+                          ),
+                          const Divider(height: 1),
+                          if (_user != null) ...[
+                            ListTile(
+                              leading: const Icon(Icons.lock_outline_rounded),
+                              title: Text(
+                                _user!.hasPassword
+                                    ? 'Change Password'
+                                    : 'Set Direct Login Password',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              subtitle: Text(
+                                _user!.hasPassword
+                                    ? 'Update your EvenBill sign-in password'
+                                    : 'Add a direct password alongside Google sign-in',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () {
+                                if (_user!.hasPassword) {
+                                  showChangePasswordDialog(
+                                    context,
+                                    entitlement: _entitlement,
+                                    onPasswordUpdated: (updated) {
+                                      if (mounted) {
+                                        setState(() => _user = updated);
+                                      }
+                                    },
+                                  );
+                                } else {
+                                  showCompleteSetupModal(
+                                    context,
+                                    user: _user!,
+                                    onComplete: _loadProfile,
+                                  );
+                                }
+                              },
+                            ),
+                            const Divider(height: 1),
+                          ],
+                          ListTile(
+                            leading: Icon(
+                              isPro
+                                  ? Icons.workspace_premium_rounded
+                                  : Icons.card_membership_outlined,
+                              color: isPro ? accent : null,
+                            ),
+                            title: const Text(
+                              'Subscription & Pro Status',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: Text(
+                              isPro
+                                  ? 'EvenBill Pro Active (${_entitlement?.plan ?? 'PRO'})'
+                                  : 'Free Plan • Standard group splitting & daily INR cap',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            trailing: isPro
+                                ? Icon(
+                                    Icons.check_circle_rounded,
+                                    size: 18,
+                                    color: isDark
+                                        ? AppColors.darkAccent
+                                        : AppColors.positive(isDark),
+                                  )
+                                : TextButton(
+                                    onPressed: widget.onOpenPaywall,
+                                    style: TextButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    child: const Text(
+                                      'Upgrade',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                            onTap: isPro
+                                ? () => _showProDetailsDialog(context)
+                                : widget.onOpenPaywall,
+                          ),
+                          const Divider(height: 1),
+                          ListTile(
+                            leading: const Icon(
+                              Icons.download_for_offline_outlined,
+                            ),
+                            title: const Text(
+                              'Export My Data',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: const Text(
+                              'Download personal ledger archive as JSON or CSV',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => showDataExportSheet(context),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: AppSpacing.sm),
-                  ],
+                    const SizedBox(height: AppSpacing.md),
 
-                  // Hero Profile Summary Card
-                  Container(
-                    decoration: BoxDecoration(
-                      color: isDark ? AppColors.darkCard : Colors.white,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color: isDark
-                            ? AppColors.darkBorder
-                            : AppColors.lightBorder,
-                      ),
-                      boxShadow: [
-                        if (!isDark)
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.04),
-                            blurRadius: 12,
-                            offset: const Offset(0, 3),
-                          ),
-                      ],
+                    // 2. PREFERENCES
+                    _SettingsSectionHeading(
+                      title: 'PREFERENCES',
+                      isDark: isDark,
                     ),
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      children: [
-                        Row(
-                          children: [
-                            UserAvatar(
-                              name: userName,
-                              imageUrl: _user?.avatarUrl,
-                              size: 56,
-                              showBadge: _user?.isVerified == true,
-                            ),
-                            const SizedBox(width: AppSpacing.md),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          userName,
+                    Card(
+                      child: Column(
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.palette_outlined,
+                                      size: 22,
+                                    ),
+                                    const SizedBox(width: 14),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          const Text(
+                                            'Appearance',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w600,
+                                              fontSize: 15,
+                                            ),
+                                          ),
+                                          Text(
+                                            widget.currentThemeMode ==
+                                                    ThemeMode.dark
+                                                ? 'Dark Charcoal'
+                                                : (widget.currentThemeMode ==
+                                                          ThemeMode.light
+                                                      ? 'Light Daylight'
+                                                      : 'Follow System'),
+                                            style: AppTypography.bodySmall(
+                                              isDark,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: SegmentedButton<ThemeMode>(
+                                    showSelectedIcon: false,
+                                    style: const ButtonStyle(
+                                      visualDensity: VisualDensity.compact,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      padding: WidgetStatePropertyAll(
+                                        EdgeInsets.symmetric(horizontal: 2),
+                                      ),
+                                    ),
+                                    segments: const [
+                                      ButtonSegment(
+                                        value: ThemeMode.light,
+                                        icon: Icon(
+                                          Icons.light_mode_outlined,
+                                          size: 15,
+                                        ),
+                                        label: Text(
+                                          'Light',
+                                          style: TextStyle(fontSize: 11.5),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style:
-                                              AppTypography.titleLarge(isDark)
-                                                  .copyWith(
-                                                    fontWeight: FontWeight.w800,
-                                                    fontSize: 18,
-                                                  ),
                                         ),
                                       ),
-                                      if (isPro) ...[
-                                        const SizedBox(width: 6),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 2,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: isDark
-                                                ? AppColors.darkElevated
-                                                : AppColors.mintAccent,
-                                            borderRadius: BorderRadius.circular(
-                                              6,
-                                            ),
-                                            border: isDark
-                                                ? Border.all(
-                                                    color: AppColors.darkBorder,
-                                                  )
-                                                : null,
-                                          ),
-                                          child: Text(
-                                            'PRO',
-                                            style: TextStyle(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w900,
-                                              color: isDark
-                                                  ? AppColors.darkAccent
-                                                  : AppColors.forestGreen,
-                                            ),
-                                          ),
+                                      ButtonSegment(
+                                        value: ThemeMode.dark,
+                                        icon: Icon(
+                                          Icons.dark_mode_outlined,
+                                          size: 15,
                                         ),
-                                      ],
+                                        label: Text(
+                                          'Dark',
+                                          style: TextStyle(fontSize: 11.5),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      ButtonSegment(
+                                        value: ThemeMode.system,
+                                        icon: Icon(
+                                          Icons.brightness_auto_outlined,
+                                          size: 15,
+                                        ),
+                                        label: Text(
+                                          'System',
+                                          style: TextStyle(fontSize: 11.5),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
                                     ],
+                                    selected: {widget.currentThemeMode},
+                                    onSelectionChanged: (set) =>
+                                        widget.onThemeChanged(set.first),
                                   ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    userEmail,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppTypography.bodyMedium(isDark)
-                                        .copyWith(
-                                          fontSize: 13,
-                                          color: isDark
-                                              ? AppColors.darkTextMuted
-                                              : AppColors.lightTextMuted,
-                                        ),
-                                  ),
-                                  if ((_user?.phoneNumber ?? '')
-                                      .isNotEmpty) ...[
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      _user!.phoneNumber!,
-                                      style: AppTypography.bodySmall(isDark),
-                                    ),
-                                  ],
-                                  const SizedBox(height: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 3,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: isDark
-                                          ? AppColors.darkElevated
-                                          : AppColors.forestGreen.withValues(
-                                              alpha: 0.12,
-                                            ),
-                                      borderRadius: isDark
-                                          ? BorderRadius.circular(6)
-                                          : AppRadius.roundedPill,
-                                      border: isDark
-                                          ? Border.all(
-                                              color: AppColors.darkBorder,
-                                            )
-                                          : null,
-                                    ),
-                                    child: Text(
-                                      isPro
-                                          ? 'Pro Member • Unlimited'
-                                          : 'Free Plan • ${CurrencyConstants.formatInr(_entitlement?.dailyRemainingInr ?? 1500)} of ${CurrencyConstants.formatInr(_entitlement?.dailyLimitInr ?? 1500)} left today',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        color: isDark
-                                            ? AppColors.darkTextSecondary
-                                            : accent,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              key: const Key('edit_profile_button'),
-                              icon: const Icon(Icons.edit_outlined),
-                              tooltip: 'Edit Profile',
-                              onPressed: () => _openEditProfileScreen(context),
-                            ),
-                          ],
-                        ),
-                        if (!isPro && _entitlement != null) ...[
-                          const SizedBox(height: 12),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(4),
-                            child: LinearProgressIndicator(
-                              value:
-                                  (_entitlement!.dailyUsedInr /
-                                          ((_entitlement!.dailyLimitInr ??
-                                                      1500.0) <=
-                                                  0
-                                              ? 1500.0
-                                              : (_entitlement!.dailyLimitInr ??
-                                                    1500.0)))
-                                      .clamp(0.0, 1.0),
-                              minHeight: 4,
-                              backgroundColor: Colors.grey.withValues(
-                                alpha: 0.2,
-                              ),
-                              valueColor: AlwaysStoppedAnimation<Color>(accent),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-
-                  // Pro Upgrade Banner Card
-                  if (!isPro) ...[
-                    InkWell(
-                      onTap: widget.onOpenPaywall,
-                      borderRadius: isDark
-                          ? AppRadius.roundedLg
-                          : BorderRadius.circular(18),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: isDark ? AppColors.darkCard : null,
-                          gradient: isDark
-                              ? null
-                              : const LinearGradient(
-                                  colors: [
-                                    Color(0xFF0F3B30),
-                                    Color(0xFF1D5A4A),
-                                  ],
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                ),
-                          border: isDark
-                              ? Border.all(color: AppColors.darkBorder)
-                              : null,
-                          borderRadius: isDark
-                              ? AppRadius.roundedLg
-                              : BorderRadius.circular(18),
-                          boxShadow: [
-                            if (!isDark)
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.15),
-                                blurRadius: 10,
-                                offset: const Offset(0, 3),
-                              ),
-                          ],
-                        ),
-                        padding: const EdgeInsets.all(16),
-                        child: Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: isDark
-                                    ? AppColors.darkElevated
-                                    : AppColors.mintAccent,
-                                borderRadius: BorderRadius.circular(
-                                  isDark ? 10 : 999,
-                                ),
-                                border: isDark
-                                    ? Border.all(color: AppColors.darkBorder)
-                                    : null,
-                              ),
-                              child: Icon(
-                                Icons.star_rounded,
-                                color: isDark
-                                    ? AppColors.darkAccent
-                                    : AppColors.forestGreen,
-                                size: 24,
-                              ),
+                          const Divider(height: 1),
+                          ListTile(
+                            leading: const Icon(
+                              Icons.currency_exchange_rounded,
                             ),
-                            const SizedBox(width: AppSpacing.md),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Upgrade to EvenBill Pro',
+                            title: const Text(
+                              'Currency',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: Text(
+                              '${CurrencyConstants.flagFor(currencyCode)} $currencyCode • Default currency for new bills',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isDark
+                                        ? AppColors.darkElevated
+                                        : accent.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: isDark
+                                        ? Border.all(
+                                            color: AppColors.darkBorder,
+                                          )
+                                        : null,
+                                  ),
+                                  child: Text(
+                                    currencyCode,
                                     style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 12,
                                       color: isDark
                                           ? AppColors.darkTextPrimary
-                                          : Colors.white,
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 16,
+                                          : accent,
                                     ),
                                   ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    'AI receipt OCR, cross-group debt netting, live FX & 5GB vault.',
+                                ),
+                                const SizedBox(width: 4),
+                                const Icon(Icons.chevron_right_rounded),
+                              ],
+                            ),
+                            onTap: () => _showCurrencyPicker(context),
+                          ),
+                          const Divider(height: 1),
+                          ListTile(
+                            leading: const Icon(
+                              Icons.account_balance_rounded,
+                              color: Colors.indigo,
+                            ),
+                            title: const Text(
+                              'Bank Transaction Import',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: const Text(
+                              'Sandbox Preview • Test importing & splitting entries',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.amber.withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: const Text(
+                                    'Sandbox',
                                     style: TextStyle(
-                                      color: isDark
-                                          ? AppColors.darkTextSecondary
-                                          : const Color(0xFF9BE5C3),
-                                      fontSize: 12,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
-                                ],
-                              ),
+                                ),
+                                const SizedBox(width: 4),
+                                const Icon(Icons.chevron_right_rounded),
+                              ],
                             ),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              color: isDark
-                                  ? AppColors.darkTextMuted
-                                  : Colors.white,
-                            ),
-                          ],
-                        ),
+                            onTap: () {
+                              showModalBottomSheet(
+                                context: context,
+                                isScrollControlled: true,
+                                backgroundColor: Colors.transparent,
+                                builder: (ctx) => BankImportSheet(
+                                  onBack: () => Navigator.pop(ctx),
+                                  onTransactionSelected: (tx) {
+                                    AppSnackbar.showInfo(
+                                      context,
+                                      'Sandbox transaction previewed: ${tx.merchantName}',
+                                    );
+                                  },
+                                ),
+                              );
+                            },
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: AppSpacing.lg),
-                  ],
+                    const SizedBox(height: AppSpacing.md),
 
-                  // 1. Account Section
-                  Text(
-                    'Account',
-                    style: AppTypography.labelLarge(isDark)
-                        .copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  Card(
-                    child: Column(
-                      children: [
-                        ListTile(
-                          leading: const Icon(Icons.alternate_email_rounded),
-                          title: const Text(
-                            'Verified Email',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(
-                            '$userEmail • Read-only identity',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          trailing: Icon(
-                            _user?.isVerified == true
-                                ? Icons.verified_rounded
-                                : Icons.lock_outline_rounded,
-                            size: 18,
-                            color: _user?.isVerified == true
-                                ? (isDark
-                                      ? AppColors.darkAccent
-                                      : AppColors.positive(isDark))
-                                : AppColors.textMutedCol(isDark),
-                          ),
-                        ),
-                        const Divider(height: 1),
-                        ListTile(
-                          leading: Icon(
-                            isPro
-                                ? Icons.workspace_premium_rounded
-                                : Icons.card_membership_outlined,
-                            color: isPro ? accent : null,
-                          ),
-                          title: const Text(
-                            'Subscription Status',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(
-                            isPro
-                                ? 'EvenBill Pro active (${_entitlement?.plan ?? 'PRO'})'
-                                : 'Free Plan • Standard group splitting active',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          trailing: isPro
-                              ? Icon(
-                                  Icons.check_circle_rounded,
-                                  size: 18,
-                                  color: isDark
-                                      ? AppColors.darkAccent
-                                      : AppColors.positive(isDark),
-                                )
-                              : const Icon(Icons.chevron_right_rounded),
-                          onTap: isPro
-                              ? () => showDialog<void>(
-                                  context: context,
-                                  builder: (ctx) => AlertDialog(
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(18),
-                                    ),
-                                    title: const Text('EvenBill Pro Active'),
-                                    content: const Text(
-                                      'Your Pro membership unlocks OCR receipt scanning, recurring split presets, spending insights, and sandbox bank import previews.',
-                                      style: TextStyle(
-                                        fontSize: 13.5,
-                                        height: 1.45,
-                                      ),
-                                    ),
-                                    actions: [
-                                      TextButton(
-                                        onPressed: () => Navigator.pop(ctx),
-                                        child: const Text('Close'),
-                                      ),
-                                    ],
-                                  ),
-                                )
-                              : widget.onOpenPaywall,
-                        ),
-                      ],
+                    // 3. NOTIFICATIONS PREFERENCES (under Preferences)
+                    _SettingsSectionHeading(
+                      title: 'NOTIFICATIONS',
+                      isDark: isDark,
                     ),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-
-                  // 2. Preferences Section
-                  Text(
-                    'Preferences',
-                    style: AppTypography.labelLarge(isDark)
-                        .copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  Card(
-                    child: Column(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  const Icon(Icons.palette_outlined, size: 22),
-                                  const SizedBox(width: 14),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        const Text(
-                                          'Theme Mode',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                            fontSize: 15,
-                                          ),
-                                        ),
-                                        Text(
-                                          widget.currentThemeMode ==
-                                                  ThemeMode.dark
-                                              ? 'Dark Charcoal'
-                                              : (widget.currentThemeMode ==
-                                                        ThemeMode.light
-                                                    ? 'Light Daylight'
-                                                    : 'Follow System'),
-                                          style: AppTypography.bodySmall(
-                                            isDark,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-                              SizedBox(
-                                width: double.infinity,
-                                child: SegmentedButton<ThemeMode>(
-                                  showSelectedIcon: false,
-                                  style: const ButtonStyle(
-                                    visualDensity: VisualDensity.compact,
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                    padding: WidgetStatePropertyAll(
-                                      EdgeInsets.symmetric(horizontal: 2),
-                                    ),
-                                  ),
-                                  segments: const [
-                                    ButtonSegment(
-                                      value: ThemeMode.light,
-                                      icon: Icon(
-                                        Icons.light_mode_outlined,
-                                        size: 15,
-                                      ),
-                                      label: Text(
-                                        'Light',
-                                        style: TextStyle(fontSize: 11.5),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                    ButtonSegment(
-                                      value: ThemeMode.dark,
-                                      icon: Icon(
-                                        Icons.dark_mode_outlined,
-                                        size: 15,
-                                      ),
-                                      label: Text(
-                                        'Dark',
-                                        style: TextStyle(fontSize: 11.5),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                    ButtonSegment(
-                                      value: ThemeMode.system,
-                                      icon: Icon(
-                                        Icons.brightness_auto_outlined,
-                                        size: 15,
-                                      ),
-                                      label: Text(
-                                        'System',
-                                        style: TextStyle(fontSize: 11.5),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ],
-                                  selected: {widget.currentThemeMode},
-                                  onSelectionChanged: (set) =>
-                                      widget.onThemeChanged(set.first),
+                    Card(
+                      child: Column(
+                        children: [
+                          _buildOsPermissionStatusBanner(
+                            context,
+                            isDark: isDark,
+                            accent: accent,
+                          ),
+                          const Divider(height: 1),
+                          SwitchListTile(
+                            secondary: const Icon(
+                              Icons.notifications_active_outlined,
+                            ),
+                            title: Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                const Text(
+                                  'Push Notifications',
+                                  style: TextStyle(fontWeight: FontWeight.w600),
                                 ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Divider(height: 1),
-                        ListTile(
-                          leading: const Icon(Icons.currency_exchange_rounded),
-                          title: const Text(
-                            'Default Currency',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(
-                            '${CurrencyConstants.flagFor(currencyCode)} $currencyCode • Applies to new bills without altering past history',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 3,
+                                SettingsStatusPill(
+                                  label: _pushSnapshot.status.label,
+                                  color: _pushStatusColor(isDark, accent),
                                 ),
-                                decoration: BoxDecoration(
-                                  color: isDark
-                                      ? AppColors.darkElevated
-                                      : accent.withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(6),
-                                  border: isDark
-                                      ? Border.all(color: AppColors.darkBorder)
-                                      : null,
-                                ),
-                                child: Text(
-                                  currencyCode,
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 12,
-                                    color: isDark
-                                        ? AppColors.darkTextPrimary
-                                        : accent,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              const Icon(Icons.chevron_right_rounded),
-                            ],
-                          ),
-                          onTap: () => _showCurrencyPicker(context),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-
-                  // 3. Notifications Section
-                  Text(
-                    'Notifications',
-                    style: AppTypography.labelLarge(isDark)
-                        .copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  Card(
-                    child: Column(
-                      children: [
-                        SwitchListTile(
-                          secondary: const Icon(
-                            Icons.notifications_active_outlined,
-                          ),
-                          title: Wrap(
-                            spacing: 8,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              const Text(
-                                'Push Notifications',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              SettingsStatusPill(
-                                label: _pushSnapshot.status.label,
-                                color:
-                                    _pushSnapshot.status ==
-                                        PushNotificationStatus
-                                            .pushDeliveryActive
-                                    ? (isDark
-                                          ? AppColors.darkAccent
-                                          : AppColors.positive(isDark))
-                                    : (_pushSnapshot.status ==
-                                              PushNotificationStatus
-                                                  .deviceRegistered
-                                          ? accent
-                                          : (_pushSnapshot.status ==
-                                                        PushNotificationStatus
-                                                            .permissionDenied ||
-                                                    _pushSnapshot.status ==
-                                                        PushNotificationStatus
-                                                            .temporarilyUnavailable
-                                                ? AppColors.warningCol(isDark)
-                                                : AppColors.textMutedCol(
-                                                    isDark,
-                                                  ))),
-                              ),
-                            ],
-                          ),
-                          subtitle: Text(
-                            _pushSnapshot.detailMessage,
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          value:
-                              _pushSnapshot.status ==
-                                  PushNotificationStatus.pushDeliveryActive
-                              ? _pushNotifications
-                              : false,
-                          activeThumbColor: isDark
-                              ? AppColors.darkBackground
-                              : accent,
-                          onChanged:
-                              _pushSnapshot.status ==
-                                  PushNotificationStatus.permissionRequired
-                              ? (val) {
-                                  if (val) {
-                                    _handleEnablePushWithPermission();
+                              ],
+                            ),
+                            subtitle: Text(
+                              _pushSnapshot.detailMessage,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            value:
+                                _pushSnapshot.status ==
+                                    PushNotificationStatus.pushDeliveryActive
+                                ? _pushNotifications
+                                : false,
+                            activeThumbColor: isDark
+                                ? AppColors.darkBackground
+                                : accent,
+                            onChanged:
+                                _pushSnapshot.status ==
+                                    PushNotificationStatus.permissionRequired
+                                ? (val) {
+                                    if (val) {
+                                      _handleEnablePushWithPermission();
+                                    }
                                   }
-                                }
-                              : (_pushSnapshot.status.canTogglePreference
-                                    ? (val) {
-                                        final prev = _pushNotifications;
-                                        _updateNotificationPref(
-                                          applyOptimistic: () =>
-                                              _pushNotifications = val,
-                                          rollback: () =>
-                                              _pushNotifications = prev,
-                                          request: () => Injection
-                                              .notificationRepository
-                                              .updatePreferences(
-                                                pushEnabled: val,
-                                              ),
-                                          successMessage: val
-                                              ? 'Push notifications enabled'
-                                              : 'Push notifications paused',
-                                        );
-                                      }
-                                    : null),
-                        ),
-                        if (_pushSnapshot.status ==
-                                PushNotificationStatus.permissionDenied ||
-                            _pushSnapshot.status ==
-                                PushNotificationStatus.temporarilyUnavailable)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton.icon(
-                                icon: Icon(
-                                  _pushSnapshot.status ==
-                                          PushNotificationStatus
-                                              .permissionDenied
-                                      ? Icons.settings_outlined
-                                      : Icons.refresh_rounded,
-                                  size: 16,
-                                ),
-                                label: Text(
-                                  _pushSnapshot.status ==
-                                          PushNotificationStatus
-                                              .permissionDenied
-                                      ? 'Open Device Settings'
-                                      : 'Retry Push Registration',
-                                ),
-                                onPressed: () {
-                                  if (_pushSnapshot.status ==
-                                      PushNotificationStatus.permissionDenied) {
-                                    PushNotificationService.openSystemNotificationSettings();
-                                  } else {
+                                : (_pushSnapshot.status.canTogglePreference
+                                      ? (val) {
+                                          final prev = _pushNotifications;
+                                          _updateNotificationPref(
+                                            applyOptimistic: () =>
+                                                _pushNotifications = val,
+                                            rollback: () =>
+                                                _pushNotifications = prev,
+                                            request: () => Injection
+                                                .notificationRepository
+                                                .updatePreferences(
+                                                  pushEnabled: val,
+                                                ),
+                                            successMessage: val
+                                                ? 'Push notifications enabled'
+                                                : 'Push notifications paused',
+                                          );
+                                        }
+                                      : null),
+                          ),
+                          if (_pushSnapshot.status ==
+                              PushNotificationStatus.temporarilyUnavailable)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton.icon(
+                                  icon: const Icon(
+                                    Icons.refresh_rounded,
+                                    size: 16,
+                                  ),
+                                  label: const Text('Retry Push Registration'),
+                                  onPressed: () {
                                     final prefs = Injection
                                         .dataCache
                                         .cachedNotificationPreferences;
@@ -1109,482 +1100,843 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                                     } else {
                                       _loadProfile(forceRefresh: true);
                                     }
-                                  }
-                                },
+                                  },
+                                ),
+                              ),
+                            ),
+                          const Divider(height: 1),
+                          SwitchListTile(
+                            secondary: const Icon(Icons.groups_outlined),
+                            title: const Text(
+                              'Group Activity',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: const Text(
+                              'Group additions, invitations & membership updates',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            value: _groupInviteNotifications,
+                            activeThumbColor: isDark
+                                ? AppColors.darkBackground
+                                : accent,
+                            onChanged: (val) {
+                              final prev = _groupInviteNotifications;
+                              _updateNotificationPref(
+                                applyOptimistic: () =>
+                                    _groupInviteNotifications = val,
+                                rollback: () =>
+                                    _groupInviteNotifications = prev,
+                                request: () => Injection.notificationRepository
+                                    .updatePreferences(groupInvitations: val),
+                                successMessage: val
+                                    ? 'Group activity alerts enabled'
+                                    : 'Group activity alerts muted',
+                              );
+                            },
+                          ),
+                          const Divider(height: 1),
+                          SwitchListTile(
+                            secondary: const Icon(Icons.receipt_long_outlined),
+                            title: const Text(
+                              'Expense Updates',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: const Text(
+                              'Alerts when shared expenses are added or updated',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            value: _expenseNotifications,
+                            activeThumbColor: isDark
+                                ? AppColors.darkBackground
+                                : accent,
+                            onChanged: (val) {
+                              final prev = _expenseNotifications;
+                              _updateNotificationPref(
+                                applyOptimistic: () =>
+                                    _expenseNotifications = val,
+                                rollback: () => _expenseNotifications = prev,
+                                request: () => Injection.notificationRepository
+                                    .updatePreferences(expenseAdded: val),
+                                successMessage: val
+                                    ? 'Expense alerts enabled'
+                                    : 'Expense alerts muted',
+                              );
+                            },
+                          ),
+                          const Divider(height: 1),
+                          SwitchListTile(
+                            secondary: const Icon(Icons.handshake_outlined),
+                            title: const Text(
+                              'Settlement Updates',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: const Text(
+                              'Alerts when someone records a settlement with you',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            value: _settlementNotifications,
+                            activeThumbColor: isDark
+                                ? AppColors.darkBackground
+                                : accent,
+                            onChanged: (val) {
+                              final prev = _settlementNotifications;
+                              _updateNotificationPref(
+                                applyOptimistic: () =>
+                                    _settlementNotifications = val,
+                                rollback: () => _settlementNotifications = prev,
+                                request: () => Injection.notificationRepository
+                                    .updatePreferences(settlementRecorded: val),
+                                successMessage: val
+                                    ? 'Settlement alerts enabled'
+                                    : 'Settlement alerts muted',
+                              );
+                            },
+                          ),
+                          const Divider(height: 1),
+                          SwitchListTile(
+                            secondary: const Icon(Icons.person_add_outlined),
+                            title: const Text(
+                              'Friend Requests',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: const Text(
+                              'Incoming friend requests and acceptances',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            value: _friendRequestNotifications,
+                            activeThumbColor: isDark
+                                ? AppColors.darkBackground
+                                : accent,
+                            onChanged: (val) {
+                              final prev = _friendRequestNotifications;
+                              _updateNotificationPref(
+                                applyOptimistic: () =>
+                                    _friendRequestNotifications = val,
+                                rollback: () =>
+                                    _friendRequestNotifications = prev,
+                                request: () => Injection.notificationRepository
+                                    .updatePreferences(friendRequests: val),
+                                successMessage: val
+                                    ? 'Friend request alerts enabled'
+                                    : 'Friend request alerts muted',
+                              );
+                            },
+                          ),
+                          const Divider(height: 1),
+                          SwitchListTile(
+                            secondary: const Icon(
+                              Icons.mark_email_read_outlined,
+                            ),
+                            title: const Text(
+                              'Weekly Balance Digest',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: const Text(
+                              'Weekly summary preference for your balance activity',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            value: _emailDigests,
+                            activeThumbColor: isDark
+                                ? AppColors.darkBackground
+                                : accent,
+                            onChanged: (val) {
+                              final prev = _emailDigests;
+                              _updateNotificationPref(
+                                applyOptimistic: () => _emailDigests = val,
+                                rollback: () => _emailDigests = prev,
+                                request: () => Injection.notificationRepository
+                                    .updatePreferences(
+                                      weeklyDigest: val,
+                                      emailEnabled: val,
+                                    ),
+                                successMessage: val
+                                    ? 'Weekly balance digest enabled'
+                                    : 'Weekly balance digest muted',
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+
+                    // 4. PRIVACY & SECURITY
+                    _SettingsSectionHeading(
+                      title: 'PRIVACY & SECURITY',
+                      isDark: isDark,
+                    ),
+                    Card(
+                      child: Column(
+                        children: [
+                          ListTile(
+                            leading: const Icon(Icons.shield_outlined),
+                            title: const Text(
+                              'Privacy & Data Protection',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: const Text(
+                              'Data scope, security, voice privacy & controls',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    const PrivacyDataProtectionScreen(),
                               ),
                             ),
                           ),
-                        const Divider(height: 1),
-                        SwitchListTile(
-                          secondary: const Icon(Icons.receipt_long_outlined),
-                          title: const Text(
-                            'Expense Alerts',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: const Text(
-                            'In-app alerts when expenses are added, edited, or deleted',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                          value: _expenseNotifications,
-                          activeThumbColor: isDark
-                              ? AppColors.darkBackground
-                              : accent,
-                          onChanged: (val) {
-                            final prev = _expenseNotifications;
-                            _updateNotificationPref(
-                              applyOptimistic: () =>
-                                  _expenseNotifications = val,
-                              rollback: () => _expenseNotifications = prev,
-                              request: () => Injection.notificationRepository
-                                  .updatePreferences(expenseAdded: val),
-                              successMessage: val
-                                  ? 'Expense alerts enabled'
-                                  : 'Expense alerts muted',
-                            );
-                          },
-                        ),
-                        const Divider(height: 1),
-                        SwitchListTile(
-                          secondary: const Icon(Icons.handshake_outlined),
-                          title: const Text(
-                            'Settlement Alerts',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: const Text(
-                            'Alerts when group payments or settlements are recorded',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                          value: _settlementNotifications,
-                          activeThumbColor: isDark
-                              ? AppColors.darkBackground
-                              : accent,
-                          onChanged: (val) {
-                            final prev = _settlementNotifications;
-                            _updateNotificationPref(
-                              applyOptimistic: () =>
-                                  _settlementNotifications = val,
-                              rollback: () => _settlementNotifications = prev,
-                              request: () => Injection.notificationRepository
-                                  .updatePreferences(settlementRecorded: val),
-                              successMessage: val
-                                  ? 'Settlement alerts enabled'
-                                  : 'Settlement alerts muted',
-                            );
-                          },
-                        ),
-                        const Divider(height: 1),
-                        SwitchListTile(
-                          secondary: const Icon(Icons.group_add_outlined),
-                          title: const Text(
-                            'Group & Invite Alerts',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: const Text(
-                            'Group additions, invitations, and group settings changes',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                          value: _groupInviteNotifications,
-                          activeThumbColor: isDark
-                              ? AppColors.darkBackground
-                              : accent,
-                          onChanged: (val) {
-                            final prev = _groupInviteNotifications;
-                            _updateNotificationPref(
-                              applyOptimistic: () =>
-                                  _groupInviteNotifications = val,
-                              rollback: () => _groupInviteNotifications = prev,
-                              request: () => Injection.notificationRepository
-                                  .updatePreferences(groupInvitations: val),
-                              successMessage: val
-                                  ? 'Group & invitation alerts enabled'
-                                  : 'Group alerts muted',
-                            );
-                          },
-                        ),
-                        const Divider(height: 1),
-                        SwitchListTile(
-                          secondary: const Icon(Icons.mark_email_read_outlined),
-                          title: const Text(
-                            'Weekly Balance Digest',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: const Text(
-                            'Weekly summary preference for your balance activity',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                          value: _emailDigests,
-                          activeThumbColor: isDark
-                              ? AppColors.darkBackground
-                              : accent,
-                          onChanged: (val) {
-                            final prev = _emailDigests;
-                            _updateNotificationPref(
-                              applyOptimistic: () => _emailDigests = val,
-                              rollback: () => _emailDigests = prev,
-                              request: () => Injection.notificationRepository
-                                  .updatePreferences(
-                                    weeklyDigest: val,
-                                    emailEnabled: val,
-                                  ),
-                              successMessage: val
-                                  ? 'Weekly balance digest enabled'
-                                  : 'Weekly balance digest muted',
-                            );
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-
-                  // 4. Security & Privacy Section (Real controls only — zero fake MFA)
-                  Text(
-                    'Security & Privacy',
-                    style: AppTypography.labelLarge(isDark)
-                        .copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  Card(
-                    child: Column(
-                      children: [
-                        if (_user != null)
+                          const Divider(height: 1),
                           ListTile(
-                            leading: const Icon(Icons.lock_outline_rounded),
-                            title: Text(
-                              _user!.hasPassword
-                                  ? 'Change Password'
-                                  : 'Set Direct Login Password',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
+                            leading: const Icon(Icons.lock_person_outlined),
+                            title: const Text(
+                              'Account Permissions & Sessions',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: const Text(
+                              'Active authentication & sign-in controls',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => _openSecurityScreen(context),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+
+                    if (_user?.isSuperAdmin == true) ...[
+                      _SettingsSectionHeading(
+                        title: 'Administration',
+                        isDark: isDark,
+                      ),
+                      Card(
+                        child: Column(
+                          children: [
+                            ListTile(
+                              leading: Icon(
+                                Icons.admin_panel_settings_rounded,
+                                color: accent,
                               ),
+                              title: const Text(
+                                'Admin Dashboard',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              subtitle: const Text(
+                                'System metrics, recent accounts & controls',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => SuperAdminDashboardScreen(
+                                    onEntitlementsMutated: () {
+                                      Injection.dataCache.invalidateProfile();
+                                      _loadProfile(forceRefresh: true);
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const Divider(height: 1),
+                            ListTile(
+                              leading: const Icon(
+                                Icons.manage_accounts_rounded,
+                              ),
+                              title: const Text(
+                                'User Management',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              subtitle: const Text(
+                                'Search accounts, inspect & manage plans',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => AdminUsersScreen(
+                                    onEntitlementsMutated: () {
+                                      Injection.dataCache.invalidateProfile();
+                                      _loadProfile(forceRefresh: true);
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const Divider(height: 1),
+                            ListTile(
+                              leading: const Icon(
+                                Icons.workspace_premium_outlined,
+                              ),
+                              title: const Text(
+                                'Subscription Management',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              subtitle: const Text(
+                                'Grant, extend or revoke manual Pro access',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => AdminUsersScreen(
+                                    initialFilter: 'PRO',
+                                    title: 'Subscription Management',
+                                    onEntitlementsMutated: () {
+                                      Injection.dataCache.invalidateProfile();
+                                      _loadProfile(forceRefresh: true);
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const Divider(height: 1),
+                            ListTile(
+                              leading: const Icon(Icons.tune_rounded),
+                              title: const Text(
+                                'Subscription Configuration',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              subtitle: const Text(
+                                'Configure Free/Pro caps, features & durations',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => AdminPlanConfigScreen(
+                                    onConfigUpdated: () {
+                                      Injection.dataCache.invalidateProfile();
+                                      _loadProfile(forceRefresh: true);
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const Divider(height: 1),
+                            ListTile(
+                              leading: const Icon(Icons.receipt_long_outlined),
+                              title: const Text(
+                                'Admin Audit Logs',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              subtitle: const Text(
+                                'Immutable audit ledger of all admin changes',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const AdminAuditLogsScreen(),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                    ],
+
+                    // 5. SUPPORT (Concise list)
+                    _SettingsSectionHeading(title: 'SUPPORT', isDark: isDark),
+                    Card(
+                      child: Column(
+                        children: [
+                          ListTile(
+                            leading: const Icon(Icons.help_outline_rounded),
+                            title: const Text(
+                              'Help Center',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: const Text(
+                              'Groups, expenses, settlements & notifications',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const HelpFaqScreen(),
+                              ),
+                            ),
+                          ),
+                          const Divider(height: 1),
+                          ListTile(
+                            leading: const Icon(Icons.support_agent_outlined),
+                            title: const Text(
+                              'Contact Support',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: const Text(
+                              'support@evenbill.app',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => _launchSupportEmail(
+                              subject:
+                                  'EvenBill Support Request (v$_appVersion)',
+                              body:
+                                  'Account Email: $userEmail\nApp Version: $_appVersion\n\nHow can we help?\n',
+                            ),
+                          ),
+                          const Divider(height: 1),
+                          ListTile(
+                            leading: const Icon(Icons.bug_report_outlined),
+                            title: const Text(
+                              'Report a Problem',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: const Text(
+                              'Share non-sensitive diagnostics',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => _showReportProblemDialog(context),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+
+                    // 6. LEGAL
+                    _SettingsSectionHeading(title: 'LEGAL', isDark: isDark),
+                    Card(
+                      child: Column(
+                        children: [
+                          ListTile(
+                            leading: const Icon(Icons.privacy_tip_outlined),
+                            title: const Text(
+                              'Privacy Policy',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const LegalDocumentScreen(
+                                  documentType: LegalDocumentType.privacyPolicy,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const Divider(height: 1),
+                          ListTile(
+                            leading: const Icon(Icons.description_outlined),
+                            title: const Text(
+                              'Terms of Service',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const LegalDocumentScreen(
+                                  documentType:
+                                      LegalDocumentType.termsOfService,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const Divider(height: 1),
+                          ListTile(
+                            leading: const Icon(Icons.info_outline_rounded),
+                            title: const Text(
+                              'About EvenBill',
+                              style: TextStyle(fontWeight: FontWeight.w600),
                             ),
                             subtitle: Text(
-                              _user!.hasPassword
-                                  ? 'Update your EvenBill sign-in password'
-                                  : 'Add a direct login password alongside OAuth',
+                              'Version $_appVersion • ${AppConfig.environmentName.toUpperCase()}',
                               style: const TextStyle(fontSize: 12),
                             ),
                             trailing: const Icon(Icons.chevron_right_rounded),
-                            onTap: () {
-                              if (_user!.hasPassword) {
-                                showChangePasswordDialog(
-                                  context,
-                                  entitlement: _entitlement,
-                                  onPasswordUpdated: (updated) {
-                                    if (mounted) {
-                                      setState(() => _user = updated);
-                                    }
-                                  },
-                                );
-                              } else {
-                                showCompleteSetupModal(
-                                  context,
-                                  user: _user!,
-                                  onComplete: _loadProfile,
-                                );
-                              }
-                            },
-                          ),
-                        const Divider(height: 1),
-                        ListTile(
-                          leading: const Icon(Icons.file_download_outlined),
-                          title: const Text(
-                            'Export Expense Ledger (GDPR)',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: const Text(
-                            'Download or inspect your ledger data in JSON & CSV',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => showDataExportSheet(context),
-                        ),
-                        const Divider(height: 1),
-                        ListTile(
-                          leading: const Icon(Icons.shield_outlined),
-                          title: const Text(
-                            'Privacy & Data Protection',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: const Text(
-                            'Data scope, security, voice privacy & controls',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  const PrivacyDataProtectionScreen(),
-                            ),
-                          ),
-                        ),
-                        const Divider(height: 1),
-                        ListTile(
-                          leading: const Icon(Icons.verified_user_outlined),
-                          title: const Text(
-                            'Account Security',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(
-                            _user?.hasPassword == true
-                                ? 'Supabase Auth active • Password & session details'
-                                : 'Supabase Auth active • View sign-in methods & controls',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () {
-                            if (_user == null) return;
-                            Navigator.of(context).push(
+                            onTap: () => Navigator.of(context).push(
                               MaterialPageRoute(
-                                builder: (_) => AccountSecurityScreen(
-                                  user: _user!,
-                                  entitlement: _entitlement,
-                                  onUserUpdated: (updated) {
-                                    if (mounted) {
-                                      setState(() => _user = updated);
-                                    }
-                                  },
-                                  onSignOutRequested: () async {
-                                    await Injection.authRepository.signOut();
-                                    widget.onSignOut();
-                                  },
+                                builder: (_) => AboutEvenBillScreen(
+                                  fallbackVersion: _appVersion,
                                 ),
                               ),
-                            );
-                          },
-                        ),
-                        const Divider(height: 1),
-                        ListTile(
-                          leading: Icon(
-                            Icons.logout_rounded,
-                            color: AppColors.negative(isDark),
+                            ),
                           ),
-                          title: Text(
-                            'Sign Out',
-                            style: TextStyle(
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+
+                    // 7. ACCOUNT ACTIONS
+                    _SettingsSectionHeading(
+                      title: 'ACCOUNT ACTIONS',
+                      isDark: isDark,
+                    ),
+                    Card(
+                      child: Column(
+                        children: [
+                          ListTile(
+                            key: const Key('settings_logout_tile'),
+                            leading: Icon(
+                              Icons.logout_rounded,
                               color: AppColors.negative(isDark),
-                              fontWeight: FontWeight.w700,
                             ),
-                          ),
-                          onTap: () => _showSignOutDialog(context),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-
-                  // 5. Pro Features & Integrations Section
-                  Text(
-                    'Pro Features & Integrations',
-                    style: AppTypography.labelLarge(isDark)
-                        .copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  Card(
-                    child: Column(
-                      children: [
-                        ListTile(
-                          leading: const Icon(
-                            Icons.account_balance_rounded,
-                            color: Colors.indigo,
-                          ),
-                          title: const Text(
-                            'Bank Transaction Import',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: const Text(
-                            'Sandbox Preview • Live Open Banking provider not linked',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.amber.withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: const Text(
-                                  'Sandbox',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
+                            title: Text(
+                              'Sign out',
+                              style: TextStyle(
+                                color: AppColors.negative(isDark),
+                                fontWeight: FontWeight.w700,
                               ),
-                              const SizedBox(width: 4),
-                              const Icon(Icons.chevron_right_rounded),
-                            ],
+                            ),
+                            subtitle: const Text(
+                              'Sign out and deactivate push registration on this device',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            onTap: () => _showSignOutDialog(context),
                           ),
-                          onTap: () {
-                            showModalBottomSheet(
-                              context: context,
-                              isScrollControlled: true,
-                              backgroundColor: Colors.transparent,
-                              builder: (ctx) => BankImportSheet(
-                                onBack: () => Navigator.pop(ctx),
-                                onTransactionSelected: (tx) {
-                                  AppSnackbar.showInfo(
-                                    context,
-                                    'Sandbox transaction previewed: ${tx.merchantName}',
-                                  );
-                                },
+                          const Divider(height: 1),
+                          ListTile(
+                            key: const Key('settings_delete_account_tile'),
+                            enabled: !_isDeletingAccount,
+                            leading: Icon(
+                              Icons.delete_forever_outlined,
+                              color: AppColors.negative(isDark),
+                            ),
+                            title: Text(
+                              'Delete account',
+                              style: TextStyle(
+                                color: AppColors.negative(isDark),
+                                fontWeight: FontWeight.w700,
                               ),
-                            );
-                          },
-                        ),
-                        const Divider(height: 1),
-                        ListTile(
-                          leading: Icon(
-                            isPro
-                                ? Icons.verified_rounded
-                                : Icons.block_rounded,
-                            color: isPro
-                                ? (isDark
-                                      ? AppColors.darkAccent
-                                      : AppColors.positiveGreen)
-                                : Colors.grey,
-                          ),
-                          title: const Text(
-                            'Ad-Free Experience',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(
-                            isPro ? 'Active • Clean workspace unlocked' : 'Upgrade to Pro to unlock receipt OCR & analytics',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          trailing: !isPro
-                              ? TextButton(
-                                  onPressed: widget.onOpenPaywall,
-                                  child: const Text(
-                                    'Upgrade',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
+                            ),
+                            subtitle: const Text(
+                              'Permanently anonymize profile data and deactivate login',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            trailing: _isDeletingAccount
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
                                     ),
-                                  ),
-                                )
-                              : null,
-                        ),
-                      ],
+                                  )
+                                : const Icon(Icons.chevron_right_rounded),
+                            onTap: _isDeletingAccount
+                                ? null
+                                : () => _showDeleteAccountDialog(context),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
+                    const SizedBox(height: 20),
+                    Center(
+                      child: Column(
+                        children: [
+                          Text(
+                            'EvenBill v$_appVersion',
+                            style: AppTypography.bodySmall(isDark)
+                                .copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Made with care by Abhay',
+                            style: AppTypography.bodySmall(isDark)
+                                .copyWith(fontSize: 11.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+      ),
+    );
+  }
 
-                  // 6. Support & App Info Section
-                  Text(
-                    'Support & About',
-                    style: AppTypography.labelLarge(isDark)
-                        .copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  Card(
-                    child: Column(
-                      children: [
-                        ListTile(
-                          leading: const Icon(Icons.help_outline_rounded),
-                          title: const Text(
-                            'Help & FAQ',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: const Text(
-                            'Groups, expenses, settlements, voice & notifications',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => const HelpFaqScreen(),
-                            ),
-                          ),
-                        ),
-                        const Divider(height: 1),
-                        ListTile(
-                          leading: const Icon(Icons.description_outlined),
-                          title: const Text(
-                            'Terms of Service',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: const Text(
-                            'Product scope, settlements & acceptable use',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => const LegalDocumentScreen(
-                                documentType: LegalDocumentType.termsOfService,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const Divider(height: 1),
-                        ListTile(
-                          leading: const Icon(Icons.privacy_tip_outlined),
-                          title: const Text(
-                            'Privacy Policy',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: const Text(
-                            'Data storage, voice handling & export rights',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => const LegalDocumentScreen(
-                                documentType: LegalDocumentType.privacyPolicy,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const Divider(height: 1),
-                        ListTile(
-                          leading: const Icon(Icons.info_outline_rounded),
-                          title: const Text(
-                            'About EvenBill',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(
-                            'Version $_appVersion • ${AppConfig.environmentName.toUpperCase()}',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => AboutEvenBillScreen(
-                                fallbackVersion: _appVersion,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
+  Color _pushStatusColor(bool isDark, Color accent) {
+    switch (_pushSnapshot.status) {
+      case PushNotificationStatus.pushDeliveryActive:
+        return isDark ? AppColors.darkAccent : AppColors.positive(isDark);
+      case PushNotificationStatus.deviceRegistered:
+        return accent;
+      case PushNotificationStatus.permissionDenied:
+      case PushNotificationStatus.temporarilyUnavailable:
+        return AppColors.warningCol(isDark);
+      case PushNotificationStatus.permissionRequired:
+      case PushNotificationStatus.notConfigured:
+        return AppColors.textMutedCol(isDark);
+    }
+  }
+
+  Widget _buildOsPermissionStatusBanner(
+    BuildContext context, {
+    required bool isDark,
+    required Color accent,
+  }) {
+    final granted = _pushSnapshot.hasPermission;
+    final permanentlyDenied =
+        _pushSnapshot.osPermanentlyDenied ||
+        _pushSnapshot.status == PushNotificationStatus.permissionDenied;
+    final statusText = granted
+        ? 'Granted'
+        : (permanentlyDenied
+              ? 'Blocked in Settings'
+              : 'Disabled / Not Granted');
+    final explanation = !granted
+        ? (permanentlyDenied
+              ? 'OS notification permission is blocked. EvenBill cannot deliver push notifications until enabled in device settings.'
+              : 'OS notification permission has not been granted on this device yet.')
+        : (!_pushSnapshot.backendConfigured || !_pushSnapshot.clientConfigured
+              ? 'OS permission is granted, but Firebase/APNs credentials are not active for remote delivery yet.'
+              : 'OS permission is granted and device delivery is authorized.');
+
+    final statusColor = granted
+        ? (isDark ? AppColors.darkAccent : AppColors.positive(isDark))
+        : AppColors.warningCol(isDark);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                granted
+                    ? Icons.notifications_on_outlined
+                    : Icons.notifications_off_outlined,
+                size: 20,
+                color: statusColor,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text(
+                      'Device Notification Permission',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13.5,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 20),
-                  Center(
-                    child: Text(
-                      'EvenBill v$_appVersion • Made with care by Abhay',
-                      style: AppTypography.bodySmall(isDark)
-                          .copyWith(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  const SizedBox(height: 28),
-                ],
+                    SettingsStatusPill(label: statusText, color: statusColor),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(explanation, style: AppTypography.bodySmall(isDark)),
+          if (!granted) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                key: const Key('open_notification_settings_button'),
+                icon: Icon(
+                  permanentlyDenied
+                      ? Icons.settings_outlined
+                      : Icons.notifications_active_outlined,
+                  size: 16,
+                ),
+                label: Text(
+                  permanentlyDenied
+                      ? 'Open System Settings'
+                      : 'Allow Notifications',
+                ),
+                onPressed: () {
+                  if (permanentlyDenied) {
+                    PushNotificationService.openSystemNotificationSettings();
+                  } else {
+                    _handleEnablePushWithPermission();
+                  }
+                },
               ),
             ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProfileHeaderCard({
+    required BuildContext context,
+    required bool isDark,
+    required Color accent,
+    required String userName,
+    required String userEmail,
+    required bool isPro,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: AppColors.cardBg(isDark),
+        borderRadius: AppRadius.roundedLg,
+        border: Border.all(color: AppColors.borderCol(isDark)),
+        boxShadow: isDark
+            ? const []
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.03),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              GestureDetector(
+                onTap: () => _openEditProfileScreen(context),
+                child: UserAvatar(
+                  name: userName,
+                  imageUrl: _user?.avatarUrl,
+                  size: 56,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      userName,
+                      style: AppTypography.titleLarge(isDark)
+                          .copyWith(fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      userEmail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.bodyMedium(isDark)
+                          .copyWith(color: AppColors.textMutedCol(isDark)),
+                    ),
+                    if (_user?.phoneNumber != null &&
+                        _user!.phoneNumber!.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        _user!.phoneNumber!,
+                        style: AppTypography.bodySmall(isDark),
+                      ),
+                    ],
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? AppColors.darkElevated
+                            : AppColors.forestGreen.withValues(alpha: 0.12),
+                        borderRadius: isDark
+                            ? BorderRadius.circular(6)
+                            : AppRadius.roundedPill,
+                        border: isDark
+                            ? Border.all(color: AppColors.darkBorder)
+                            : null,
+                      ),
+                      child: Text(
+                        isPro
+                            ? 'Pro Member • Unlimited'
+                            : 'Free Plan • ${CurrencyConstants.formatInr(_entitlement?.dailyRemainingInr ?? 1500)} of ${CurrencyConstants.formatInr(_entitlement?.dailyLimitInr ?? 1500)} left today',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: isDark ? AppColors.darkTextSecondary : accent,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                key: const Key('edit_profile_button'),
+                icon: const Icon(Icons.edit_outlined),
+                tooltip: 'Edit Profile',
+                onPressed: () => _openEditProfileScreen(context),
+              ),
+            ],
+          ),
+          if (!isPro && _entitlement != null) ...[
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value:
+                    (_entitlement!.dailyUsedInr /
+                            ((_entitlement!.dailyLimitInr ?? 1500.0) <= 0
+                                ? 1500.0
+                                : (_entitlement!.dailyLimitInr ?? 1500.0)))
+                        .clamp(0.0, 1.0),
+                minHeight: 4,
+                backgroundColor: Colors.grey.withValues(alpha: 0.2),
+                valueColor: AlwaysStoppedAnimation<Color>(accent),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  void _openSecurityScreen(BuildContext context) {
+    if (_user == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AccountSecurityScreen(
+          user: _user!,
+          entitlement: _entitlement,
+          onUserUpdated: (updated) {
+            if (mounted) {
+              setState(() => _user = updated);
+            }
+          },
+          onSignOutRequested: () async {
+            await Injection.authRepository.signOut();
+            widget.onSignOut();
+          },
+        ),
+      ),
+    );
+  }
+
+  void _showProDetailsDialog(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text('EvenBill Pro Active'),
+        content: const Text(
+          'Your Pro membership unlocks OCR receipt scanning, recurring split presets, spending insights, and sandbox bank import previews.',
+          style: TextStyle(fontSize: 13.5, height: 1.45),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
     );
   }
 
   void _showSignOutDialog(BuildContext context) {
-    showDialog(
+    showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Text('Sign Out?'),
+        title: const Text('Sign out?'),
         content: const Text(
           'Are you sure you want to sign out of your EvenBill account on this device?',
         ),
@@ -1605,13 +1957,179 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
               widget.onSignOut();
             },
             child: const Text(
-              'Sign Out',
+              'Sign out',
               style: TextStyle(
                 color: Colors.white,
                 fontWeight: FontWeight.w700,
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showDeleteAccountDialog(BuildContext openerContext) async {
+    final confirmed = await showDialog<bool>(
+      context: openerContext,
+      builder: (_) => const _DeleteAccountConfirmDialog(),
+    );
+
+    if (confirmed != true || !mounted) return;
+    setState(() => _isDeletingAccount = true);
+    try {
+      await Injection.authRepository.deleteAccount().timeout(
+        const Duration(seconds: 25),
+      );
+      if (!mounted) return;
+      setState(() => _isDeletingAccount = false);
+      widget.onSignOut();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isDeletingAccount = false);
+      AppSnackbar.showError(
+        context,
+        e is ApiException
+            ? e.message
+            : 'Unable to delete account right now. Please try again.',
+      );
+    }
+  }
+}
+
+class _DeleteAccountConfirmDialog extends StatefulWidget {
+  const _DeleteAccountConfirmDialog();
+
+  @override
+  State<_DeleteAccountConfirmDialog> createState() =>
+      _DeleteAccountConfirmDialogState();
+}
+
+class _DeleteAccountConfirmDialogState
+    extends State<_DeleteAccountConfirmDialog> {
+  final TextEditingController _confirmController = TextEditingController();
+  bool _canDelete = false;
+
+  @override
+  void dispose() {
+    _confirmController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      title: Text(
+        'Delete Account?',
+        style: TextStyle(color: AppColors.negative(isDark)),
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'This will permanently anonymize your profile details, deactivate push delivery, and disable sign-in access while preserving mathematical balance consistency for shared group ledgers.\n\nType DELETE below to confirm.',
+              style: TextStyle(fontSize: 13, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('delete_account_confirm_input'),
+              controller: _confirmController,
+              textCapitalization: TextCapitalization.characters,
+              onChanged: (val) => setState(
+                () => _canDelete = val.trim().toUpperCase() == 'DELETE',
+              ),
+              decoration: InputDecoration(
+                hintText: 'Type DELETE',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          key: const Key('confirm_delete_account_button'),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.negative(isDark),
+          ),
+          onPressed: _canDelete ? () => Navigator.pop(context, true) : null,
+          child: const Text(
+            'Delete Account',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SettingsSectionHeading extends StatelessWidget {
+  final String title;
+  final bool isDark;
+
+  const _SettingsSectionHeading({required this.title, required this.isDark});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, bottom: AppSpacing.xs),
+      child: Text(
+        title,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.7,
+          color: AppColors.textMutedCol(isDark),
+        ),
+      ),
+    );
+  }
+}
+
+class _InlineWarningStrip extends StatelessWidget {
+  final String message;
+  final VoidCallback onRetry;
+  final bool isDark;
+
+  const _InlineWarningStrip({
+    required this.message,
+    required this.onRetry,
+    required this.isDark,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppColors.warningCol(isDark).withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: AppColors.warningCol(isDark).withValues(alpha: 0.35),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.wifi_off_rounded,
+            size: 16,
+            color: AppColors.warningCol(isDark),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(message, style: AppTypography.bodySmall(isDark)),
+          ),
+          TextButton(onPressed: onRetry, child: const Text('Retry')),
         ],
       ),
     );

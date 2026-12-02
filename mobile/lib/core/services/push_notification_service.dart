@@ -62,6 +62,7 @@ class PushNotificationSnapshot {
   final bool clientConfigured;
   final bool backendConfigured;
   final bool hasPermission;
+  final bool osPermanentlyDenied;
   final bool deviceRegistered;
   final bool pushEnabled;
   final bool canRequestPermission;
@@ -73,6 +74,7 @@ class PushNotificationSnapshot {
     this.clientConfigured = false,
     this.backendConfigured = false,
     this.hasPermission = false,
+    this.osPermanentlyDenied = false,
     this.deviceRegistered = false,
     this.pushEnabled = false,
     this.canRequestPermission = false,
@@ -110,8 +112,10 @@ class PushNotificationService {
   static bool _localPluginReady = false;
   static bool _listenersBound = false;
   static String? _registeredToken;
+  static String? _registeredUserId;
   static Future<bool>? _registeringTokenFuture;
   static String? _registeringTokenValue;
+  static String? _registeringUserId;
   static PushNotificationTapCallback? _onNotificationTap;
   static (String? deepLink, Map<String, dynamic> data)? _pendingNotificationTap;
   static StreamSubscription<String>? _tokenRefreshSub;
@@ -193,13 +197,23 @@ class PushNotificationService {
         await Firebase.initializeApp();
       }
       _clientConfigured = Firebase.apps.isNotEmpty;
+      await _ensureLocalNotificationsReady();
 
       if (_clientConfigured && !_listenersBound) {
         _listenersBound = true;
         FirebaseMessaging.onBackgroundMessage(
           evenbillFirebaseBackgroundHandler,
         );
-        await _ensureLocalNotificationsReady();
+        if (Platform.isIOS) {
+          try {
+            await FirebaseMessaging.instance
+                .setForegroundNotificationPresentationOptions(
+                  alert: true,
+                  badge: true,
+                  sound: true,
+                );
+          } catch (_) {}
+        }
 
         _foregroundSub ??= FirebaseMessaging.onMessage.listen(
           _handleForegroundMessage,
@@ -207,6 +221,8 @@ class PushNotificationService {
         _openedAppSub ??= FirebaseMessaging.onMessageOpenedApp.listen(
           _handleOpenedMessage,
         );
+        // FCM registration token refresh listener for HTTP v1 delivery
+        // ignore: deprecated_member_use
         _tokenRefreshSub ??= FirebaseMessaging.instance.onTokenRefresh.listen((
           freshToken,
         ) {
@@ -388,13 +404,22 @@ class PushNotificationService {
     }
   }
 
-  static Future<bool> _registerTokenWithBackend(String token) async {
+  static Future<bool> _registerTokenWithBackend(
+    String token, {
+    String? userId,
+  }) async {
     final clean = token.trim();
     if (clean.length < 16) return false;
-    if (_registeringTokenFuture != null && _registeringTokenValue == clean) {
+    final currentUserId = (userId != null && userId.isNotEmpty)
+        ? userId
+        : Injection.dataCache.cachedProfile?.id;
+    if (_registeringTokenFuture != null &&
+        _registeringTokenValue == clean &&
+        _registeringUserId == currentUserId) {
       return await _registeringTokenFuture!;
     }
     _registeringTokenValue = clean;
+    _registeringUserId = currentUserId;
     final future = () async {
       String? appVersion;
       try {
@@ -408,8 +433,9 @@ class PushNotificationService {
             platform: _currentPlatformName(),
             appVersion: appVersion,
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 20));
       _registeredToken = clean;
+      _registeredUserId = currentUserId;
       return true;
     }();
     _registeringTokenFuture = future;
@@ -419,6 +445,7 @@ class PushNotificationService {
       if (identical(_registeringTokenFuture, future)) {
         _registeringTokenFuture = null;
         _registeringTokenValue = null;
+        _registeringUserId = null;
       }
     }
   }
@@ -434,7 +461,15 @@ class PushNotificationService {
     required Future<String?> Function() fetchToken,
     required Future<bool> Function(String token) registerToken,
     bool requestPermissionIfNeeded = false,
+    String? currentUserId,
   }) async {
+    var (granted, permanentlyDenied) = await checkPermission();
+    if (!granted && !permanentlyDenied && requestPermissionIfNeeded) {
+      final requested = await requestPermission();
+      granted = requested.$1;
+      permanentlyDenied = requested.$2;
+    }
+
     if (!clientConfigured || !backendPushConfigured) {
       final reason = !clientConfigured && !backendPushConfigured
           ? 'Not configured: Firebase push configuration and server credentials are not provisioned yet. In-app alerts remain active.'
@@ -446,17 +481,14 @@ class PushNotificationService {
         detailMessage: reason,
         clientConfigured: clientConfigured,
         backendConfigured: backendPushConfigured,
+        hasPermission: granted,
+        osPermanentlyDenied: !granted && permanentlyDenied,
+        canRequestPermission: !granted && !permanentlyDenied,
+        canOpenAppSettings: !granted && permanentlyDenied,
         pushEnabled: false,
       );
       statusNotifier.value = snap;
       return snap;
-    }
-
-    var (granted, permanentlyDenied) = await checkPermission();
-    if (!granted && !permanentlyDenied && requestPermissionIfNeeded) {
-      final requested = await requestPermission();
-      granted = requested.$1;
-      permanentlyDenied = requested.$2;
     }
 
     if (!granted) {
@@ -467,6 +499,7 @@ class PushNotificationService {
               clientConfigured: true,
               backendConfigured: true,
               hasPermission: false,
+              osPermanentlyDenied: true,
               canOpenAppSettings: true,
             )
           : const PushNotificationSnapshot(
@@ -496,9 +529,30 @@ class PushNotificationService {
         return snap;
       }
 
-      if (token.trim() != _registeredToken) {
-        await registerToken(token.trim());
-        _registeredToken = token.trim();
+      final cleanToken = token.trim();
+      final userChanged =
+          currentUserId != null &&
+          currentUserId.isNotEmpty &&
+          currentUserId != _registeredUserId;
+      if (cleanToken != _registeredToken || userChanged) {
+        final registered = await registerToken(cleanToken);
+        if (!registered) {
+          final snap = PushNotificationSnapshot(
+            status: PushNotificationStatus.temporarilyUnavailable,
+            detailMessage: 'Temporarily unavailable: device token registration failed. Retry when online.',
+            clientConfigured: true,
+            backendConfigured: true,
+            hasPermission: true,
+            deviceRegistered: false,
+            pushEnabled: pushEnabled,
+          );
+          statusNotifier.value = snap;
+          return snap;
+        }
+        _registeredToken = cleanToken;
+        if (currentUserId != null && currentUserId.isNotEmpty) {
+          _registeredUserId = currentUserId;
+        }
       }
 
       final snap = pushEnabled
@@ -524,13 +578,16 @@ class PushNotificationService {
       statusNotifier.value = snap;
       return snap;
     } catch (_) {
+      final hasMatchedBinding =
+          _registeredToken != null &&
+          (currentUserId == null || currentUserId == _registeredUserId);
       final snap = PushNotificationSnapshot(
         status: PushNotificationStatus.temporarilyUnavailable,
         detailMessage: 'Temporarily unavailable: could not sync device push registration right now.',
         clientConfigured: true,
         backendConfigured: true,
         hasPermission: true,
-        deviceRegistered: _registeredToken != null,
+        deviceRegistered: hasMatchedBinding,
         pushEnabled: pushEnabled,
       );
       statusNotifier.value = snap;
@@ -544,31 +601,38 @@ class PushNotificationService {
     required bool backendPushConfigured,
     required bool pushEnabled,
     bool requestPermissionIfNeeded = false,
+    String? currentUserId,
   }) async {
     if (_testOverride != null) {
       return _testOverride!;
     }
 
     final clientReady = await initializeClient();
+    final effectiveUserId =
+        currentUserId ?? Injection.dataCache.cachedProfile?.id;
     return resolveFromProbe(
       clientConfigured: clientReady,
       backendPushConfigured: backendPushConfigured,
       pushEnabled: pushEnabled,
       requestPermissionIfNeeded: requestPermissionIfNeeded,
+      currentUserId: effectiveUserId,
       checkPermission: _checkPermissionState,
       requestPermission: _requestPermissionState,
       fetchToken: () async {
+        if (!clientReady) return null;
         if (Platform.isIOS) {
           await FirebaseMessaging.instance
               .getAPNSToken()
               .timeout(const Duration(seconds: 3))
               .catchError((_) => null);
         }
+        // ignore: deprecated_member_use
         return await FirebaseMessaging.instance.getToken().timeout(
           const Duration(seconds: 6),
         );
       },
-      registerToken: _registerTokenWithBackend,
+      registerToken: (tok) =>
+          _registerTokenWithBackend(tok, userId: effectiveUserId),
     );
   }
 
@@ -576,9 +640,11 @@ class PushNotificationService {
   static Future<void> unregisterOnLogout() async {
     var token = _registeredToken;
     _registeredToken = null;
+    _registeredUserId = null;
     _pendingNotificationTap = null;
     if ((token == null || token.isEmpty) && _clientConfigured) {
       try {
+        // ignore: deprecated_member_use
         token = await FirebaseMessaging.instance.getToken().timeout(
           const Duration(seconds: 2),
         );
@@ -592,6 +658,7 @@ class PushNotificationService {
       } catch (_) {}
       try {
         if (_clientConfigured) {
+          // ignore: deprecated_member_use
           await FirebaseMessaging.instance.deleteToken().timeout(
             const Duration(seconds: 2),
           );
@@ -616,14 +683,26 @@ class PushNotificationService {
     } catch (_) {}
   }
 
+  /// Clears cached registration binding when switching or expiring accounts so
+  /// the next authenticated user always re-registers their device token cleanly.
+  static void resetSessionBinding() {
+    _registeredToken = null;
+    _registeredUserId = null;
+    _registeringTokenFuture = null;
+    _registeringTokenValue = null;
+    _registeringUserId = null;
+  }
+
   @visibleForTesting
   static void resetForTesting() {
     _testOverride = null;
     _initAttempted = false;
     _clientConfigured = false;
     _registeredToken = null;
+    _registeredUserId = null;
     _registeringTokenFuture = null;
     _registeringTokenValue = null;
+    _registeringUserId = null;
     _pendingNotificationTap = null;
     _onNotificationTap = null;
     statusNotifier.value = PushNotificationSnapshot.initial;

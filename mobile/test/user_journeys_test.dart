@@ -1,6 +1,10 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:evenbill/core/di/injection.dart';
+import 'package:evenbill/core/services/qr_scanner_controller.dart';
 import 'package:evenbill/core/widgets/buttons/primary_button.dart';
 import 'package:evenbill/screens/auth/registration_screen.dart';
 import 'package:evenbill/screens/groups/groups_list_screen.dart';
@@ -9,6 +13,7 @@ import 'package:evenbill/screens/expenses/add_edit_expense_screen.dart';
 import 'package:evenbill/screens/expenses/expense_details_screen.dart';
 import 'package:evenbill/screens/settlements/record_settlement_screen.dart';
 import 'package:evenbill/screens/activity/activity_screen.dart';
+import 'package:evenbill/screens/notifications/notifications_screen.dart';
 import 'package:evenbill/screens/overview/overview_screen.dart';
 import 'package:evenbill/screens/shell/app_navigation_shell.dart';
 import 'package:evenbill/screens/profile/profile_settings_screen.dart';
@@ -413,7 +418,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Account & Settings'), findsOneWidget);
+      expect(find.text('Accounts'), findsOneWidget);
       expect(find.text('Abhay Gupta'), findsOneWidget);
 
       // Edit profile dialog supports name + phone without exposing privilege flags
@@ -450,17 +455,17 @@ void main() {
 
       // Sign out dialog
       await tester.scrollUntilVisible(
-        find.text('Sign Out'),
+        find.text('Sign out'),
         250,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Sign Out'));
+      await tester.tap(find.text('Sign out'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Sign Out?'), findsOneWidget);
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Sign Out'));
+      expect(find.text('Sign out?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Sign out'));
       await tester.pumpAndSettle();
 
       expect(signedOut, isTrue);
@@ -582,7 +587,7 @@ void main() {
     expect(mockGroup.extraMembers.first.fullName, 'Verified Friend');
     expect(mockGroup.extraMembers.first.email, 'friend@evenbill.app');
 
-    // Dismiss sheet and verify member in full Members modal
+    // Dismiss sheet and verify member in full Members screen
     await tester.tap(
       find.descendant(
         of: find.byType(BottomSheet),
@@ -591,26 +596,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('View all members'),
+      find.byKey(const Key('group_members_row_button')),
       250,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('View all members'));
+    await tester.tap(find.byKey(const Key('group_members_row_button')));
     await tester.pumpAndSettle();
-    expect(
-      find.descendant(
-        of: find.byType(BottomSheet),
-        matching: find.text('Verified Friend'),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: find.byType(BottomSheet),
-        matching: find.text('MEMBER • friend@evenbill.app'),
-      ),
-      findsOneWidget,
-    );
+    expect(find.text('Verified Friend'), findsOneWidget);
+    expect(find.text('friend@evenbill.app'), findsOneWidget);
   });
 
   testWidgets('Journey 14: Start a new group directly from OverviewScreen', (
@@ -653,7 +646,7 @@ void main() {
   });
 
   testWidgets(
-    'Journey 15: Overview AppBar removes standalone History button and Recent Expenses tab shows consolidated activity',
+    'Journey 15: Overview AppBar removes standalone History button, bell opens NotificationsScreen, and Recent Expenses works inline',
     (tester) async {
       setMobileScreen(tester);
       await tester.pumpWidget(
@@ -667,27 +660,61 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Standalone Activity/History icon is removed; Notifications remains
-      expect(find.byTooltip('Activity'), findsNothing);
-      expect(find.byTooltip('Notifications'), findsOneWidget);
+      expect(find.byType(OverviewScreen), findsOneWidget);
 
-      // Consolidated Recent Expenses filter opens cleanly inline on Overview
-      await tester.tap(find.text('Recent Expenses'));
+      // Standalone Activity/History icon in AppBar is removed; Notifications remains
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byTooltip('Activity'),
+        ),
+        findsNothing,
+      );
+      final notifBell = find.byTooltip('Notifications');
+      expect(notifBell, findsOneWidget);
+
+      // Tapping Notifications bell opens NotificationsScreen cleanly
+      await tester.tap(notifBell);
       await tester.pumpAndSettle();
-      expect(find.textContaining('All ('), findsOneWidget);
+      expect(find.byType(NotificationsScreen), findsOneWidget);
+
+      // Returning goes back to Overview with inline Recent Expenses
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NotificationsScreen),
+          matching: find.byIcon(Icons.arrow_back_rounded),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(OverviewScreen), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Recent Expenses'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Recent Expenses'), findsOneWidget);
     },
   );
 
   testWidgets(
-    'Journey 16: Scan & Pay via UPI QR opens scanner, sets amount/payee, and records bank payment expense',
+    'Journey 16: Camera-first Scan & Pay scans UPI QR, hands off to external UPI, confirms payment, and records expense',
     (tester) async {
       setMobileScreen(tester);
+      final fakeScanner = _JourneyQrScannerSession();
+      Uri? launchedUri;
+      final beforeCount = mockExpense.expenses.length;
+
       await tester.pumpWidget(
         MaterialApp(
           home: AppNavigationShell(
             currentThemeMode: ThemeMode.light,
             onThemeChanged: (_) {},
             onSignOut: () {},
+            scannerSessionFactory: () => fakeScanner,
+            upiLauncher: (uri) async {
+              launchedUri = uri;
+              return true;
+            },
           ),
         ),
       );
@@ -699,54 +726,111 @@ void main() {
       await tester.tap(scanBtn);
       await tester.pumpAndSettle();
 
-      // Verify Scan & Pay Screen opened
-      expect(find.text('Scan & Pay (UPI)'), findsOneWidget);
-      expect(find.text('UPI QR & Bank Pay'), findsOneWidget);
-      expect(find.text('Paper Bill OCR'), findsOneWidget);
+      // Verify camera-first scanner UI has zero fake presets or pre-scan form fields
+      expect(find.text('Scan & Pay'), findsOneWidget);
+      expect(find.text('Align a UPI QR code within the frame'), findsOneWidget);
+      expect(find.text('Paper Bill OCR'), findsNothing);
+      expect(find.textContaining('Sharma Tea'), findsNothing);
+      expect(find.text('Payee Details'), findsNothing);
 
-      // Tap a preset QR: Sharma Tea (₹180)
-      final preset = find.text('☕ Sharma Tea (₹180)');
-      expect(preset, findsOneWidget);
-      await tester.tap(preset);
-      await tester.pumpAndSettle();
-
-      expect(find.text('sharma.tea@paytm'), findsOneWidget);
-      expect(find.text('Sharma Tea Stall'), findsOneWidget);
-      expect(find.text('180.00'), findsOneWidget);
-
-      // Quick add ₹100
-      await tester.tap(find.text('+₹100'));
-      await tester.pumpAndSettle();
-      expect(find.text('280.00'), findsOneWidget);
-
-      // Scroll down to the Pay button
-      await tester.scrollUntilVisible(
-        find.text('Pay via UPI & Split'),
-        100,
-        scrollable: find.byType(Scrollable).first,
+      // Simulate real QR payload detection without fixed amount
+      fakeScanner.emitQr(
+        'upi://pay?pa=sharma.tea@paytm&pn=Sharma%20Tea%20Stall&cu=INR',
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Pay via UPI & Split'), warnIfMissed: false);
+      // Navigated to post-scan confirmation screen
+      expect(find.text('Confirm UPI Payment'), findsOneWidget);
+      expect(find.text('sharma.tea@paytm'), findsOneWidget);
+      expect(find.text('Sharma Tea Stall'), findsOneWidget);
+
+      await tester.enterText(find.byKey(const Key('upi_amount_input')), '280');
       await tester.pumpAndSettle();
 
-      // Confirm Bank Payment in sheet
-      expect(find.text('Bank UPI Payment'), findsOneWidget);
-      expect(find.text('₹280.00'), findsWidgets);
-      expect(find.text('Confirm Bank Payment & Record'), findsOneWidget);
-
-      await tester.tap(find.text('Confirm Bank Payment & Record'));
+      await tester.tap(find.byKey(const Key('continue_to_upi_button')));
       await tester.pumpAndSettle();
 
-      // Verify Payment Success Dialog
-      expect(find.text('Payment Successful!'), findsOneWidget);
-      expect(find.text('Done & Return to Overview'), findsOneWidget);
+      // External UPI URI launched; expense NOT yet recorded automatically
+      expect(launchedUri, isNotNull);
+      expect(launchedUri!.queryParameters['pa'], 'sharma.tea@paytm');
+      expect(launchedUri!.queryParameters['am'], '280.00');
+      expect(mockExpense.expenses.length, beforeCount);
+      expect(find.text('Waiting for UPI Confirmation'), findsOneWidget);
 
-      await tester.tap(find.text('Done & Return to Overview'));
+      // User explicitly confirms external payment completion, then records expense
+      await tester.tap(
+        find.byKey(const Key('confirm_payment_completed_button')),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('record_upi_expense_button')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('record_upi_expense_button')));
       await tester.pumpAndSettle();
 
-      // Returns to Overview
-      expect(find.text('Scan & Pay'), findsOneWidget);
+      expect(mockExpense.expenses.length, beforeCount + 1);
+      expect(mockExpense.expenses.first.totalAmount, 280.0);
+      expect(find.byType(OverviewScreen), findsOneWidget);
     },
   );
+}
+
+class _JourneyQrScannerSession implements QrScannerSession {
+  final StreamController<String> _controller =
+      StreamController<String>.broadcast();
+  final ValueNotifier<bool> _torchEnabled = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _torchAvailable = ValueNotifier<bool>(true);
+
+  void emitQr(String payload) => _controller.add(payload);
+
+  @override
+  Stream<String> get qrPayloads => _controller.stream;
+
+  @override
+  ValueListenable<bool> get torchEnabled => _torchEnabled;
+
+  @override
+  ValueListenable<bool> get torchAvailable => _torchAvailable;
+
+  @override
+  Future<QrCameraPermissionStatus> checkPermission() async =>
+      QrCameraPermissionStatus.granted;
+
+  @override
+  Future<QrCameraPermissionStatus> requestPermission() async =>
+      QrCameraPermissionStatus.granted;
+
+  @override
+  Future<bool> openDeviceSettings() async => true;
+
+  @override
+  Future<void> start() async {}
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<void> pause() async {}
+
+  @override
+  Future<void> toggleTorch() async {
+    _torchEnabled.value = !_torchEnabled.value;
+  }
+
+  @override
+  Widget buildPreview({
+    required BuildContext context,
+    Rect? scanWindow,
+    Widget Function(BuildContext, String message)? errorBuilder,
+  }) {
+    return const ColoredBox(color: Colors.black);
+  }
+
+  @override
+  Future<void> dispose() async {
+    await _controller.close();
+    _torchEnabled.dispose();
+    _torchAvailable.dispose();
+  }
 }

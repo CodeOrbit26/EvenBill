@@ -9,6 +9,7 @@ import 'package:evenbill/core/models/group_model.dart';
 import 'package:evenbill/core/network/token_storage.dart';
 import 'package:evenbill/core/theme/app_colors.dart';
 import 'package:evenbill/core/theme/app_theme.dart';
+import 'package:evenbill/core/widgets/dialogs/join_group_dialog.dart';
 import 'package:evenbill/screens/groups/groups_list_screen.dart';
 import 'package:evenbill/screens/shell/app_navigation_shell.dart';
 
@@ -336,10 +337,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Groups'));
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('main_bottom_navigation_bar')),
+          matching: find.text('Groups'),
+        ),
+      );
       await tester.pumpAndSettle();
 
-      expect(find.text('People & Groups'), findsOneWidget);
+      expect(find.byType(GroupsListScreen), findsOneWidget);
+      expect(find.text('Your Groups'), findsOneWidget);
       expect(find.byKey(const Key('voice_fab')), findsOneWidget);
       expect(find.byKey(const Key('add_expense_fab')), findsOneWidget);
 
@@ -373,6 +380,100 @@ void main() {
       );
       expect(tester.takeException(), isNull);
       expect(AppColors.warmBackground, const Color(0xFFF7F6EF));
+    },
+  );
+
+  testWidgets(
+    'JoinGroupDialog validates on submit, auto-uppercases code, prevents duplicate submit, and fits 320x568 with keyboard',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      int submitCalls = 0;
+      String? submittedCode;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(320, 568),
+              viewInsets: EdgeInsets.only(bottom: 240),
+            ),
+            child: Scaffold(
+              body: Builder(
+                builder: (ctx) => Center(
+                  child: ElevatedButton(
+                    onPressed: () {
+                      showJoinGroupDialog(
+                        context: ctx,
+                        onSubmit: (code) async {
+                          submitCalls++;
+                          await Future<void>.delayed(
+                            const Duration(milliseconds: 120),
+                          );
+                          submittedCode = code;
+                        },
+                      );
+                    },
+                    child: const Text('Open Join'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Join'));
+      await tester.pumpAndSettle();
+
+      // No validation error shown before submit attempt
+      expect(find.text('Join with Invite Code'), findsOneWidget);
+      expect(find.text('Please enter an invite code'), findsNothing);
+
+      // Submit empty -> inline error
+      await tester.tap(find.text('Join Group'));
+      await tester.pumpAndSettle();
+      expect(find.text('Please enter an invite code'), findsOneWidget);
+      expect(submitCalls, 0);
+
+      // Submit short code -> inline length/format error
+      await tester.enterText(
+        find.byKey(const Key('join_group_code_input')),
+        'ab',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Join Group'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Use 4–16 letters or numbers (e.g. APT404EB)'),
+        findsOneWidget,
+      );
+      expect(submitCalls, 0);
+
+      // Valid lowercase code -> auto-uppercases to EB404 & prevents double submit
+      await tester.enterText(
+        find.byKey(const Key('join_group_code_input')),
+        'eb404',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('EB404'), findsOneWidget);
+
+      await tester.tap(find.text('Join Group'));
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(find.text('Joining...'), findsOneWidget);
+      expect(submitCalls, 1);
+
+      // Second tap during flight does nothing
+      await tester.tap(find.text('Joining...'));
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pumpAndSettle();
+
+      expect(submitCalls, 1);
+      expect(submittedCode, 'EB404');
+      expect(tester.takeException(), isNull);
     },
   );
 }

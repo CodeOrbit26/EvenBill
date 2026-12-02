@@ -3,10 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/constants/currency_constants.dart';
+import '../../core/network/api_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/buttons/primary_button.dart';
+import '../../core/widgets/feedback/empty_state_view.dart';
+import '../../core/widgets/feedback/error_state_view.dart';
 import '../../core/widgets/feedback/loading_skeleton.dart';
 import '../../core/di/injection.dart';
 import '../../core/models/spending_insights_model.dart';
@@ -60,27 +63,50 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
           Injection.currencyPreference.hasExplicitUserCurrency) {
         _selectedCurrency = await Injection.currencyPreference.load();
       }
-      final results = await Future.wait([
-        Injection.subscriptionRepository.getEntitlements().timeout(timeout),
-        Injection.proRepository
-            .getSpendingInsights(
-              groupId: widget.groupId,
-              currency: _selectedCurrency,
-            )
-            .timeout(timeout),
-      ]);
+      final entitlementsFuture = Injection.subscriptionRepository
+          .getEntitlements()
+          .timeout(timeout)
+          .then<EntitlementModel?>((v) => v)
+          .catchError((_) => Injection.dataCache.cachedEntitlement);
+      final insightsFuture = Injection.proRepository
+          .getSpendingInsights(
+            groupId: widget.groupId,
+            currency: _selectedCurrency,
+          )
+          .timeout(timeout);
+
+      final results = await Future.wait([entitlementsFuture, insightsFuture]);
 
       if (mounted) {
+        final ent = results[0] as EntitlementModel?;
+        final insights = results[1] as SpendingInsightsModel;
         setState(() {
-          _entitlements = results[0] as EntitlementModel;
-          _insights = results[1] as SpendingInsightsModel;
+          _entitlements =
+              ent ??
+              EntitlementModel(
+                plan: insights.isPro ? 'PRO' : 'FREE',
+                isPro: insights.isPro,
+              );
+          _insights = insights;
           _isLoading = false;
         });
       }
     } catch (e) {
       if (mounted) {
+        String message = 'Unable to load insights right now. Please try again.';
+        if (e is TimeoutException) {
+          message = 'Request timed out while loading spending insights.';
+        } else if (e is ApiException) {
+          if (e.isAuthError) {
+            message = 'Session expired. Please sign in again.';
+          } else if (e.isConnectionError) {
+            message = 'Connection error. Check your network and try again.';
+          } else if (e.message.trim().isNotEmpty) {
+            message = e.message;
+          }
+        }
         setState(() {
-          _errorMessage = e.toString();
+          _errorMessage = message;
           _isLoading = false;
         });
       }
@@ -150,38 +176,37 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
                 ),
               )
             : _errorMessage != null
-            ? Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(AppSpacing.lg),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.error_outline_rounded,
-                        size: 48,
-                        color: AppColors.negative(
-                          Theme.of(context).brightness == Brightness.dark,
-                        ),
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                      Text(
-                        'Failed to load insights',
-                        style: AppTypography.titleMedium(
-                          Theme.of(context).brightness == Brightness.dark,
-                        ),
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      Text(
-                        _errorMessage!,
-                        textAlign: TextAlign.center,
-                        style: AppTypography.bodySmall(
-                          Theme.of(context).brightness == Brightness.dark,
-                        ),
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                      PrimaryButton(label: 'Retry', onPressed: _loadData),
-                    ],
+            ? ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(AppSpacing.lg),
+                children: [
+                  const SizedBox(height: 40),
+                  ErrorStateView(
+                    title: 'Failed to load insights',
+                    message: _errorMessage!,
+                    onRetry: _loadData,
                   ),
+                ],
+              )
+            : (_insights != null &&
+                  _insights!.totalExpensesCount == 0 &&
+                  _insights!.categories.isEmpty &&
+                  _insights!.monthlyTrend.isEmpty)
+            ? RefreshIndicator(
+                onRefresh: _loadData,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.all(AppSpacing.lg),
+                  children: [
+                    if (!isPro) _buildProBanner(context),
+                    _buildSummaryCards(context),
+                    const SizedBox(height: AppSpacing.lg),
+                    const EmptyStateView(
+                      icon: Icons.insights_outlined,
+                      title: 'No Spending Data Yet',
+                      description: 'Record expenses in this currency to view category breakdowns and monthly trends.',
+                    ),
+                  ],
                 ),
               )
             : RefreshIndicator(
@@ -302,16 +327,22 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
                   style: AppTypography.labelSmall(isDark),
                 ),
                 const SizedBox(height: AppSpacing.xs),
-                Text(
-                  '$_selectedCurrency ${personalShare.toStringAsFixed(CurrencyConstants.decimalsFor(_selectedCurrency))}',
-                  style: AppTypography.headlineSmall(isDark).copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.accent(isDark),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '$_selectedCurrency ${personalShare.toStringAsFixed(2)}',
+                    style: AppTypography.headlineSmall(isDark).copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.accent(isDark),
+                    ),
                   ),
                 ),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
                   '$count expenses tracked',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: AppTypography.bodySmall(isDark),
                 ),
               ],
@@ -335,13 +366,17 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
                   style: AppTypography.labelSmall(isDark),
                 ),
                 const SizedBox(height: AppSpacing.xs),
-                Text(
-                  '$_selectedCurrency ${totalPaid.toStringAsFixed(CurrencyConstants.decimalsFor(_selectedCurrency))}',
-                  style: AppTypography.headlineSmall(isDark).copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: isDark
-                        ? AppColors.darkAccent
-                        : AppColors.secondaryEvergreen,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '$_selectedCurrency ${totalPaid.toStringAsFixed(2)}',
+                    style: AppTypography.headlineSmall(isDark).copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: isDark
+                          ? AppColors.darkAccent
+                          : AppColors.secondaryEvergreen,
+                    ),
                   ),
                 ),
                 const SizedBox(height: AppSpacing.xs),

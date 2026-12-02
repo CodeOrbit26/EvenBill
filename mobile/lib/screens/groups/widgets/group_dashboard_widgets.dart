@@ -744,3 +744,114 @@ class GroupMemberBalanceSection extends StatelessWidget {
     );
   }
 }
+
+/// Clean, full-width Members navigation row displayed inside GroupDetailsScreen.
+class GroupMembersActionRow extends StatelessWidget {
+  final int memberCount;
+  final int pendingInviteCount;
+  final bool isLoading;
+  final VoidCallback onTap;
+
+  const GroupMembersActionRow({
+    super.key,
+    required this.memberCount,
+    this.pendingInviteCount = 0,
+    this.isLoading = false,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = AppColors.accent(isDark);
+    final muted = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
+    final subtitleText = pendingInviteCount > 0
+        ? '$memberCount active • $pendingInviteCount pending invite${pendingInviteCount == 1 ? '' : 's'}'
+        : '$memberCount ${memberCount == 1 ? 'member' : 'members'} • View balances & roles';
+
+    return Material(
+      color: isDark ? AppColors.darkCard : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const Key('group_members_row_button'),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? AppColors.darkElevated
+                      : accent.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                  border: isDark
+                      ? Border.all(color: AppColors.darkBorder)
+                      : null,
+                ),
+                child: Icon(Icons.group_outlined, size: 19, color: accent),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          'Members',
+                          style: AppTypography.titleSmall(isDark)
+                              .copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? AppColors.darkCardSubtle
+                                : AppColors.lightCardSubtle,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '$memberCount',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: accent,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      isLoading ? 'Loading group members...' : subtitleText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.bodySmall(isDark)
+                          .copyWith(fontSize: 12, color: muted),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(Icons.chevron_right_rounded, size: 20, color: muted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

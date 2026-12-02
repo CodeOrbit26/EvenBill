@@ -67,15 +67,15 @@ void main() {
       expect(find.text('Your Groups'), findsOneWidget);
       expect(find.text('Apartment 404'), findsOneWidget);
 
-      // Switch to Settings Tab (Destination index 2)
-      await tester.tap(find.text('Settings'));
+      // Switch to Accounts Tab (Destination index 2)
+      await tester.tap(find.text('Accounts'));
       await tester.pumpAndSettle();
-      expect(find.text('Account & Settings'), findsOneWidget);
+      expect(find.text('Accounts'), findsWidgets);
       expect(find.text('Abhay Gupta'), findsOneWidget);
-      expect(find.text('Upgrade to EvenBill Pro'), findsOneWidget);
+      expect(find.text('Subscription & Pro Status'), findsOneWidget);
 
-      // Open Pro Paywall from settings banner
-      await tester.tap(find.text('Upgrade to EvenBill Pro'));
+      // Open Pro Paywall from Subscription & Pro Status row
+      await tester.tap(find.widgetWithText(TextButton, 'Upgrade'));
       await tester.pumpAndSettle();
       expect(find.text('EvenBill Pro'), findsOneWidget);
       expect(find.text('Unlimited AI Receipt Itemization'), findsOneWidget);

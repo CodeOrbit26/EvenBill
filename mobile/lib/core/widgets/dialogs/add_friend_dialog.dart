@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import '../../models/friend_model.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
-import '../../theme/app_typography.dart';
 import '../inputs/app_text_field.dart';
+import 'evenbill_action_dialog.dart';
 
 /// Displays a clean, centered, keyboard-safe Add Friend dialog with inline
 /// validation, duplicate-submission prevention, and actionable error states.
@@ -102,201 +102,76 @@ class _AddFriendDialogState extends State<AddFriendDialog> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final accent = AppColors.accent(isDark);
-    final media = MediaQuery.of(context);
-    final maxDialogHeight =
-        (media.size.height -
-                media.viewInsets.bottom -
-                media.padding.vertical -
-                48)
-            .clamp(220.0, 520.0);
 
-    return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      backgroundColor: AppColors.cardBg(isDark),
-      surfaceTintColor: Colors.transparent,
-      elevation: isDark ? 0 : 6,
-      shape: RoundedRectangleBorder(
-        borderRadius: AppRadius.roundedLg,
-        side: BorderSide(color: AppColors.borderCol(isDark), width: 1),
-      ),
-      child: SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: 420,
-            maxHeight: maxDialogHeight,
+    return EvenBillActionDialog(
+      icon: Icons.person_add_outlined,
+      title: 'Add Friend',
+      subtitle: 'Enter the verified email address of someone on EvenBill to connect and track shared bills.',
+      busy: _isSubmitting,
+      errorMessage: _submitError,
+      actions: [
+        TextButton(
+          onPressed: _isSubmitting ? null : () => Navigator.of(context).pop(),
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            minimumSize: const Size(0, 38),
           ),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: AppColors.accentSubtle(isDark),
-                        borderRadius: AppRadius.roundedMd,
-                        border: isDark
-                            ? Border.all(color: accent.withValues(alpha: 0.25))
-                            : null,
-                      ),
-                      child: Icon(
-                        Icons.person_add_outlined,
-                        color: accent,
-                        size: 20,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        'Add Friend',
-                        style: AppTypography.titleLarge(
-                          isDark,
-                        ).copyWith(fontSize: 18, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Close',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: _isSubmitting
-                          ? null
-                          : () => Navigator.of(context).pop(),
-                      icon: Icon(
-                        Icons.close_rounded,
-                        size: 20,
-                        color: AppColors.textSecondaryCol(isDark),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  'Enter the verified email address of someone on EvenBill to connect and track shared balances.',
-                  style: AppTypography.bodySmall(isDark).copyWith(
-                    fontSize: 13,
-                    height: 1.4,
-                    color: AppColors.textSecondaryCol(isDark),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                AppTextField(
-                  label: "Friend's Email",
-                  hintText: 'alex@example.com',
-                  controller: _emailController,
-                  prefixIcon: Icons.email_outlined,
-                  keyboardType: TextInputType.emailAddress,
-                  textInputAction: TextInputAction.done,
-                  autofocus: true,
-                  enabled: !_isSubmitting,
-                  errorText: _fieldError,
-                  onChanged: (_) {
-                    if (_fieldError != null || _submitError != null) {
-                      setState(() {
-                        _fieldError = null;
-                        _submitError = null;
-                      });
-                    }
-                  },
-                  onSubmitted: (_) => _handleSubmit(),
-                ),
-                if (_submitError != null) ...[
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.negative(isDark).withValues(alpha: 0.12),
-                      borderRadius: AppRadius.roundedMd,
-                      border: Border.all(
-                        color: AppColors.negative(isDark)
-                            .withValues(alpha: 0.35),
-                      ),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(
-                          Icons.error_outline_rounded,
-                          size: 16,
-                          color: AppColors.negative(isDark),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _submitError!,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              height: 1.35,
-                              fontWeight: FontWeight.w500,
-                              color: AppColors.negative(isDark),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 18),
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 10,
-                  runSpacing: 8,
-                  children: [
-                    TextButton(
-                      onPressed: _isSubmitting
-                          ? null
-                          : () => Navigator.of(context).pop(),
-                      child: const Text('Cancel'),
-                    ),
-                    ElevatedButton(
-                      key: const Key('confirm_add_friend_button'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: accent,
-                        foregroundColor: AppColors.onAccent(isDark),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: AppRadius.roundedMd,
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 12,
-                        ),
-                      ),
-                      onPressed: _isSubmitting ? null : _handleSubmit,
-                      child: _isSubmitting
-                          ? Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                SizedBox(
-                                  width: 15,
-                                  height: 15,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: AppColors.onAccent(isDark),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                const Text(
-                                  'Adding...',
-                                  style: TextStyle(fontWeight: FontWeight.w700),
-                                ),
-                              ],
-                            )
-                          : const Text(
-                              'Add Friend',
-                              style: TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
+          child: const Text('Cancel'),
         ),
+        ElevatedButton(
+          key: const Key('confirm_add_friend_button'),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: accent,
+            foregroundColor: AppColors.onAccent(isDark),
+            shape: RoundedRectangleBorder(borderRadius: AppRadius.roundedMd),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            minimumSize: const Size(0, 38),
+          ),
+          onPressed: _isSubmitting ? null : _handleSubmit,
+          child: _isSubmitting
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.onAccent(isDark),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'Adding...',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                )
+              : const Text(
+                  'Add Friend',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+        ),
+      ],
+      child: AppTextField(
+        label: "Friend's Email",
+        hintText: 'alex@example.com',
+        controller: _emailController,
+        prefixIcon: Icons.email_outlined,
+        keyboardType: TextInputType.emailAddress,
+        textInputAction: TextInputAction.done,
+        autofocus: true,
+        enabled: !_isSubmitting,
+        errorText: _fieldError,
+        onChanged: (_) {
+          if (_fieldError != null || _submitError != null) {
+            setState(() {
+              _fieldError = null;
+              _submitError = null;
+            });
+          }
+        },
+        onSubmitted: (_) => _handleSubmit(),
       ),
     );
   }

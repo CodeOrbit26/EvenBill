@@ -13,11 +13,27 @@ import '../../core/widgets/feedback/empty_state_view.dart';
 import '../../core/widgets/feedback/error_state_view.dart';
 import '../../core/di/injection.dart';
 import '../../core/models/activity_model.dart';
+import '../notifications/notifications_screen.dart';
 
 class ActivityScreen extends StatefulWidget {
   final VoidCallback? onBack;
+  final bool isTabActive;
+  final int unreadNotifications;
+  final VoidCallback? onOpenNotifications;
+  final Function(String groupId)? onOpenGroup;
+  final Function(String expenseId, String? groupId)? onOpenExpense;
+  final VoidCallback? onOpenFriends;
 
-  const ActivityScreen({super.key, this.onBack});
+  const ActivityScreen({
+    super.key,
+    this.onBack,
+    this.isTabActive = true,
+    this.unreadNotifications = 0,
+    this.onOpenNotifications,
+    this.onOpenGroup,
+    this.onOpenExpense,
+    this.onOpenFriends,
+  });
 
   @override
   State<ActivityScreen> createState() => _ActivityScreenState();
@@ -27,6 +43,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
   bool _isLoading = true;
   bool _isRefreshing = false;
   bool _hasLoadedOnce = false;
+  bool _showNotificationsTab = false;
   String? _errorMessage;
   String? _refreshError;
   ActivitySummaryModel _summary = ActivitySummaryModel.empty();
@@ -50,13 +67,29 @@ class _ActivityScreenState extends State<ActivityScreen> {
   @override
   void initState() {
     super.initState();
+    Injection.dataCache.overviewVersion.addListener(_onActivityInvalidated);
     _loadData();
   }
 
   @override
+  void didUpdateWidget(covariant ActivityScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isTabActive && !oldWidget.isTabActive) {
+      _loadData();
+    }
+  }
+
+  @override
   void dispose() {
+    Injection.dataCache.overviewVersion.removeListener(_onActivityInvalidated);
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _onActivityInvalidated() {
+    if (mounted && widget.isTabActive) {
+      _loadData();
+    }
   }
 
   Future<void> _loadData() async {
@@ -122,8 +155,18 @@ class _ActivityScreenState extends State<ActivityScreen> {
                 onPressed: widget.onBack,
               )
             : null,
-        title: const Text('Activity & Audit Feed'),
+        title: const Text('Activity'),
         actions: [
+          if (widget.onOpenNotifications != null)
+            IconButton(
+              tooltip: 'Notifications',
+              onPressed: widget.onOpenNotifications,
+              icon: Badge.count(
+                count: widget.unreadNotifications,
+                isLabelVisible: widget.unreadNotifications > 0,
+                child: const Icon(Icons.notifications_outlined),
+              ),
+            ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'Refresh Feed',
@@ -131,10 +174,55 @@ class _ActivityScreenState extends State<ActivityScreen> {
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: _loadData,
-        color: AppColors.accent(isDark),
-        child: _buildBody(isDark),
+      body: Column(
+        children: [
+          if (widget.onOpenGroup != null ||
+              widget.onOpenExpense != null ||
+              widget.onOpenNotifications != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: SegmentedButton<bool>(
+                showSelectedIcon: false,
+                segments: [
+                  const ButtonSegment<bool>(
+                    value: false,
+                    icon: Icon(Icons.receipt_long_outlined, size: 16),
+                    label: Text('Transactions'),
+                  ),
+                  ButtonSegment<bool>(
+                    value: true,
+                    icon: Badge.count(
+                      count: widget.unreadNotifications,
+                      isLabelVisible: widget.unreadNotifications > 0,
+                      child: const Icon(
+                        Icons.notifications_none_rounded,
+                        size: 16,
+                      ),
+                    ),
+                    label: const Text('Notifications'),
+                  ),
+                ],
+                selected: {_showNotificationsTab},
+                onSelectionChanged: (selection) =>
+                    setState(() => _showNotificationsTab = selection.first),
+              ),
+            ),
+          Expanded(
+            child: _showNotificationsTab
+                ? NotificationsScreen(
+                    embedded: true,
+                    onBack: () => setState(() => _showNotificationsTab = false),
+                    onOpenGroup: widget.onOpenGroup,
+                    onOpenExpense: widget.onOpenExpense,
+                    onOpenFriends: widget.onOpenFriends,
+                  )
+                : RefreshIndicator(
+                    onRefresh: _loadData,
+                    color: AppColors.accent(isDark),
+                    child: _buildBody(isDark),
+                  ),
+          ),
+        ],
       ),
     );
   }
@@ -635,7 +723,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
               ),
             );
           }),
-        const SizedBox(height: 32),
+        const SizedBox(height: 112),
       ],
     );
   }

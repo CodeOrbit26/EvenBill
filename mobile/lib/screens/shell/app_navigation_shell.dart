@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/di/injection.dart';
 import '../../core/services/app_data_cache.dart';
 import '../../core/services/push_notification_service.dart';
+import '../../core/services/qr_scanner_controller.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
@@ -13,6 +14,7 @@ import '../../core/models/group_model.dart';
 import '../../core/models/friend_model.dart';
 import '../../core/models/expense_model.dart';
 import '../../core/models/notification_model.dart';
+import '../../core/models/user_model.dart';
 import '../overview/overview_screen.dart';
 import '../groups/groups_list_screen.dart';
 import '../groups/group_details_screen.dart';
@@ -25,6 +27,8 @@ import '../subscription/pro_paywall_screen.dart';
 import '../analytics/spending_insights_screen.dart';
 import '../expenses/search_expenses_sheet.dart';
 import '../payments/scan_and_pay_screen.dart';
+import '../payments/upi_payment_confirmation_screen.dart'
+    show ExternalUpiLauncher;
 import '../notifications/notifications_screen.dart';
 import '../../features/voice/hold_to_talk_voice_fab.dart';
 import '../../features/voice/hold_to_talk_voice_overlay.dart';
@@ -36,6 +40,9 @@ class AppNavigationShell extends StatefulWidget {
   final ValueChanged<ThemeMode> onThemeChanged;
   final VoidCallback onSignOut;
   final VoiceSessionController? voiceController;
+  final int initialTabIndex;
+  final QrScannerSessionFactory? scannerSessionFactory;
+  final ExternalUpiLauncher? upiLauncher;
 
   const AppNavigationShell({
     super.key,
@@ -43,16 +50,21 @@ class AppNavigationShell extends StatefulWidget {
     required this.onThemeChanged,
     required this.onSignOut,
     this.voiceController,
+    this.initialTabIndex = 0,
+    this.scannerSessionFactory,
+    this.upiLauncher,
   });
 
   @override
   State<AppNavigationShell> createState() => _AppNavigationShellState();
 }
 
-class _AppNavigationShellState extends State<AppNavigationShell> {
-  int _currentIndex = 0;
+class _AppNavigationShellState extends State<AppNavigationShell>
+    with WidgetsBindingObserver {
+  late int _currentIndex;
 
   // Active Sub-screen State
+  UserModel? _currentUser;
   GroupModel? _selectedGroup;
   FriendModel? _selectedFriend;
   ExpenseModel? _selectedExpense;
@@ -85,11 +97,15 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
   @override
   void initState() {
     super.initState();
+    _currentIndex = widget.initialTabIndex.clamp(0, 2);
+    WidgetsBinding.instance.addObserver(this);
+    _currentUser = Injection.dataCache.cachedProfile;
     _activeCurrency = Injection.currencyPreference.current;
     _groupLoadStatus = Injection.dataCache.groupLoadStatus;
     _unreadNotifications = Injection.dataCache.unreadNotificationsCount;
     Injection.currencyPreference.notifier.addListener(_onCurrencyPrefChanged);
     Injection.dataCache.groupStatusNotifier.addListener(_onGroupStatusChanged);
+    Injection.dataCache.overviewVersion.addListener(_syncCachedUserProfile);
     Injection.dataCache.unreadNotificationsNotifier.addListener(
       _onUnreadChanged,
     );
@@ -99,8 +115,8 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     );
     PushNotificationService.setOnNotificationTap(_handlePushNotificationTap);
     _loadUserCurrency();
-    // Defer low-priority unread count and push sync until Overview settles (or 6s fallback)
-    // so critical balance sync lands first without competing on Render cold starts.
+    // Defer low-priority unread count and push sync until Groups settle (or 350ms fallback)
+    // so critical balance sync lands first without competing on cold starts.
     if (Injection.dataCache.hasInitialOverviewSettled) {
       _unreadInitTimer = Timer(const Duration(milliseconds: 250), () {
         if (mounted) {
@@ -108,11 +124,31 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
         }
       });
     } else {
-      _unreadInitTimer = Timer(const Duration(seconds: 6), () {
+      _unreadInitTimer = Timer(const Duration(milliseconds: 350), () {
         if (mounted) {
           _triggerBackgroundNotificationSync();
         }
       });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _syncCachedUserProfile();
+      _refreshUnreadCount();
+      unawaited(_syncPushRegistrationInBackground());
+    }
+  }
+
+  void _syncCachedUserProfile() {
+    final latest = Injection.dataCache.cachedProfile;
+    if (mounted &&
+        latest != null &&
+        (latest.id != _currentUser?.id ||
+            latest.fullName != _currentUser?.fullName ||
+            latest.avatarUrl != _currentUser?.avatarUrl)) {
+      setState(() => _currentUser = latest);
     }
   }
 
@@ -139,6 +175,7 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _unreadInitTimer?.cancel();
     _unreadInitTimer = null;
     PushNotificationService.setOnNotificationTap(null);
@@ -148,6 +185,7 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     Injection.dataCache.groupStatusNotifier.removeListener(
       _onGroupStatusChanged,
     );
+    Injection.dataCache.overviewVersion.removeListener(_syncCachedUserProfile);
     Injection.dataCache.unreadNotificationsNotifier.removeListener(
       _onUnreadChanged,
     );
@@ -220,7 +258,18 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     setState(() {
       _isVoiceOverlayOpen = false;
       _isHoldingVoiceFab = false;
-      _currentIndex = route == 'GROUPS' ? 1 : 0;
+      final normalized = route.toUpperCase().trim();
+      if (normalized == 'GROUPS' || normalized == 'FRIENDS') {
+        _currentIndex = 1;
+      } else if (normalized == 'SETTINGS' ||
+          normalized == 'ACCOUNT' ||
+          normalized == 'ACCOUNTS') {
+        _currentIndex = 2;
+      } else if (normalized == 'NOTIFICATIONS' || normalized == 'ACTIVITY') {
+        _isOpenNotifications = true;
+      } else {
+        _currentIndex = 0;
+      }
     });
   }
 
@@ -244,10 +293,10 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
   }
 
   Future<void> _syncPushRegistrationInBackground() async {
-    try {
-      var prefs = Injection.dataCache.cachedNotificationPreferences;
-      if (prefs == null ||
-          !Injection.dataCache.isNotificationPreferencesFresh()) {
+    var prefs = Injection.dataCache.cachedNotificationPreferences;
+    if (prefs == null ||
+        !Injection.dataCache.isNotificationPreferencesFresh()) {
+      try {
         final fresh = await Injection.dataCache
             .deduplicate<NotificationPreferenceModel>(
               'profile:notification_prefs',
@@ -257,12 +306,14 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
             );
         Injection.dataCache.setNotificationPreferences(fresh);
         prefs = fresh;
-      }
+      } catch (_) {}
+    }
 
-      if (!mounted) return;
+    if (!mounted) return;
 
-      final backendConfigured = prefs.pushConfigured;
-      final pushEnabled = prefs.pushEnabled;
+    try {
+      final backendConfigured = prefs?.pushConfigured ?? false;
+      final pushEnabled = prefs?.pushEnabled ?? false;
       var shouldRequestPermission = false;
       if (backendConfigured && pushEnabled) {
         final alreadyPrompted = await Injection.tokenStorage
@@ -278,6 +329,8 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
         backendPushConfigured: backendConfigured,
         pushEnabled: pushEnabled,
         requestPermissionIfNeeded: shouldRequestPermission,
+        currentUserId:
+            _currentUser?.id ?? Injection.dataCache.cachedProfile?.id,
       );
     } catch (_) {}
   }
@@ -286,6 +339,7 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     if (!mounted) return;
     final groupId = data['group_id']?.toString();
     final expenseId = data['expense_id']?.toString();
+    final ntype = data['notification_type']?.toString() ?? '';
     final link = (deepLink ?? '').trim();
 
     if (expenseId != null && expenseId.isNotEmpty) {
@@ -310,11 +364,41 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
         return;
       }
     }
+    if (ntype.startsWith('FRIEND_REQUEST') || link.startsWith('/friends')) {
+      setState(() {
+        _isOpenNotifications = false;
+        _selectedGroup = null;
+        _selectedExpense = null;
+        _selectedFriend = null;
+        _currentIndex = 1;
+      });
+      return;
+    }
+    if (link == '/activity') {
+      setState(() {
+        _isOpenNotifications = true;
+        _selectedGroup = null;
+        _selectedExpense = null;
+        _selectedFriend = null;
+      });
+      return;
+    }
+    if (link == '/account' || link == '/accounts' || link == '/settings') {
+      setState(() {
+        _isOpenNotifications = false;
+        _selectedGroup = null;
+        _selectedExpense = null;
+        _selectedFriend = null;
+        _currentIndex = 2;
+      });
+      return;
+    }
     if (link == '/overview') {
       setState(() {
         _isOpenNotifications = false;
         _selectedGroup = null;
         _selectedExpense = null;
+        _selectedFriend = null;
         _currentIndex = 0;
       });
       return;
@@ -392,6 +476,9 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
           Injection.dataCache.cachedProfile ??
           await Injection.authRepository.getCachedUser();
       Injection.dataCache.bindOwner(user?.id);
+      if (mounted && user != null) {
+        setState(() => _currentUser = user);
+      }
       final resolved = await Injection.currencyPreference.load(user: user);
       if (mounted && resolved != _activeCurrency) {
         setState(() => _activeCurrency = resolved);
@@ -577,10 +664,101 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     );
   }
 
+  bool get _hasAnyOpenOverlay =>
+      _isVoiceOverlayOpen ||
+      _isAddingExpense ||
+      _isRecordingSettlement ||
+      _isScanningAndPaying ||
+      _isOpenNotifications ||
+      _isOpenPaywall ||
+      _isOpenInsights ||
+      _isOpenSearch ||
+      _selectedExpense != null ||
+      _selectedFriend != null ||
+      _selectedGroup != null;
+
+  void _handleAndroidBack() {
+    if (_isVoiceOverlayOpen) {
+      final ctrl = widget.voiceController ?? _ownedVoiceController;
+      if (ctrl != null) {
+        unawaited(ctrl.disconnect(clearTranscriptBuffers: true));
+      }
+      setState(() {
+        _isVoiceOverlayOpen = false;
+        _isHoldingVoiceFab = false;
+      });
+      return;
+    }
+    if (_isAddingExpense) {
+      setState(() {
+        _isAddingExpense = false;
+        _pendingVoiceDraft = null;
+      });
+      return;
+    }
+    if (_isRecordingSettlement) {
+      setState(() {
+        _isRecordingSettlement = false;
+        _settlementFriend = null;
+        _settlementRecipientId = null;
+        _settlementRecipientName = null;
+      });
+      return;
+    }
+    if (_isScanningAndPaying) {
+      setState(() => _isScanningAndPaying = false);
+      return;
+    }
+    if (_isOpenNotifications) {
+      setState(() => _isOpenNotifications = false);
+      _refreshUnreadCount();
+      return;
+    }
+    if (_isOpenPaywall) {
+      setState(() => _isOpenPaywall = false);
+      return;
+    }
+    if (_isOpenInsights) {
+      setState(() => _isOpenInsights = false);
+      return;
+    }
+    if (_isOpenSearch) {
+      setState(() => _isOpenSearch = false);
+      return;
+    }
+    if (_selectedExpense != null) {
+      setState(() => _selectedExpense = null);
+      return;
+    }
+    if (_selectedFriend != null) {
+      Injection.dataCache.invalidateAfterMutation();
+      setState(() => _selectedFriend = null);
+      return;
+    }
+    if (_selectedGroup != null) {
+      setState(() => _selectedGroup = null);
+      return;
+    }
+    if (_currentIndex != 0) {
+      setState(() => _currentIndex = 0);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final canSystemPop = !_hasAnyOpenOverlay && _currentIndex == 0;
+    return PopScope(
+      canPop: canSystemPop,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _handleAndroidBack();
+        }
+      },
+      child: _buildActiveView(context),
+    );
+  }
 
+  Widget _buildActiveView(BuildContext context) {
     // Sub-screen routing
     if (_isOpenNotifications) {
       return NotificationsScreen(
@@ -588,8 +766,18 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
           setState(() => _isOpenNotifications = false);
           _refreshUnreadCount();
         },
+        onSessionExpired: widget.onSignOut,
         onOpenGroup: _openGroupFromDeepLink,
         onOpenExpense: _openExpenseFromDeepLink,
+        onOpenFriends: () {
+          setState(() {
+            _isOpenNotifications = false;
+            _selectedGroup = null;
+            _selectedExpense = null;
+            _currentIndex = 1;
+          });
+          _refreshUnreadCount();
+        },
       );
     }
 
@@ -616,6 +804,8 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
       return ScanAndPayScreen(
         onBack: () => setState(() => _isScanningAndPaying = false),
         defaultCurrency: _activeCurrency,
+        scannerSessionFactory: widget.scannerSessionFactory,
+        upiLauncher: widget.upiLauncher,
         onPaymentRecorded: (exp) {
           Injection.dataCache.invalidateAfterMutation();
           setState(() {
@@ -679,6 +869,7 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
       );
     }
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final showVoiceFab =
         _currentIndex != 2 && (!_isVoiceOverlayOpen || _isHoldingVoiceFab);
     final showAddExpenseFab =
@@ -689,7 +880,11 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
     return Scaffold(
       appBar: _currentIndex == 0
           ? AppBar(
-              title: const EvenBillLogo(size: 28, showWordmark: true),
+              title: const FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: EvenBillLogo(size: 28, showWordmark: true),
+              ),
               bottom: isDark
                   ? const PreferredSize(
                       preferredSize: Size.fromHeight(1),
@@ -861,9 +1056,9 @@ class _AppNavigationShellState extends State<AppNavigationShell> {
                   label: 'Groups',
                 ),
                 NavigationDestination(
-                  icon: Icon(Icons.settings_outlined),
-                  selectedIcon: Icon(Icons.settings_rounded),
-                  label: 'Settings',
+                  icon: Icon(Icons.person_outline_rounded),
+                  selectedIcon: Icon(Icons.person_rounded),
+                  label: 'Accounts',
                 ),
               ],
             ),

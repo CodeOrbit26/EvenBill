@@ -208,10 +208,14 @@ class BalanceSummaryCard extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 4),
-                        AmountDisplay(
-                          amount: youAreOwed,
-                          currency: currency,
-                          overrideColor: AppColors.positive(isDark),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: AmountDisplay(
+                            amount: youAreOwed,
+                            currency: currency,
+                            overrideColor: AppColors.positive(isDark),
+                          ),
                         ),
                       ],
                     ),
@@ -261,10 +265,14 @@ class BalanceSummaryCard extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 4),
-                        AmountDisplay(
-                          amount: youOwe,
-                          currency: currency,
-                          overrideColor: AppColors.negative(isDark),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: AmountDisplay(
+                            amount: youOwe,
+                            currency: currency,
+                            overrideColor: AppColors.negative(isDark),
+                          ),
                         ),
                       ],
                     ),

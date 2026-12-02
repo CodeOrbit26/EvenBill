@@ -359,5 +359,37 @@ void main() {
         expect(verification['status'], 'ACTIVE');
       },
     );
+
+    testWidgets(
+      'SpendingInsightsScreen remains functional when getEntitlements returns 404',
+      (tester) async {
+        setupLargeViewport(tester);
+        Injection.setMockRepositories(
+          auth: mockAuth,
+          expense: mockExpense,
+          group: mockGroup,
+          subscription: _FailingEntitlementsSubRepo(),
+          pro: mockPro,
+        );
+
+        await tester.pumpWidget(
+          buildTestApp(SpendingInsightsScreen(onBack: () {})),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Spending & Category Insights'), findsOneWidget);
+        expect(find.text('USD 142.50'), findsOneWidget);
+        expect(find.text('Spending by Category'), findsOneWidget);
+        expect(find.text('Monthly Spending Timeline'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
+}
+
+class _FailingEntitlementsSubRepo extends MockSubscriptionRepository {
+  @override
+  Future<EntitlementModel> getEntitlements() async {
+    throw Exception('HTTP 404 Not Found');
+  }
 }

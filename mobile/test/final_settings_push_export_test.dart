@@ -319,6 +319,70 @@ void main() {
       },
     );
 
+    testWidgets(
+      'Granted OS notification permission never shows Push Notifications as configured when backend credentials are inactive',
+      (tester) async {
+        setSmallScreen(tester);
+        mockNotification.prefs = const NotificationPreferenceModel(
+          userId: 'user_1',
+          emailEnabled: true,
+          pushEnabled: true,
+          expenseAdded: true,
+          settlementRecorded: true,
+          groupInvitations: true,
+          weeklyDigest: false,
+          pushConfigured: false,
+        );
+        final snap = await PushNotificationService.resolveFromProbe(
+          clientConfigured: true,
+          backendPushConfigured: false,
+          pushEnabled: true,
+          checkPermission: () async => (true, false),
+          requestPermission: () async => (true, false),
+          fetchToken: () async => 'tok_should_not_upload',
+          registerToken: (_) async => true,
+        );
+        expect(snap.status, PushNotificationStatus.notConfigured);
+        expect(snap.hasPermission, isTrue);
+        expect(snap.backendConfigured, isFalse);
+        PushNotificationService.setSnapshotForTesting(snap);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ProfileSettingsScreen(
+              currentThemeMode: ThemeMode.light,
+              onThemeChanged: (_) {},
+              onOpenPaywall: () {},
+              onSignOut: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.text('Push Notifications'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Granted'), findsOneWidget);
+        expect(find.text('Not configured'), findsOneWidget);
+        expect(
+          find.textContaining(
+            'backend push delivery credentials are not active',
+          ),
+          findsOneWidget,
+        );
+
+        final pushSwitch = tester.widget<SwitchListTile>(
+          find.widgetWithText(SwitchListTile, 'Push Notifications'),
+        );
+        expect(pushSwitch.value, isFalse);
+        expect(pushSwitch.onChanged, isNull);
+      },
+    );
+
     test('buffers cold-start notification tap until handler attaches and decodes payloads', () async {
       final decodedJson =
           PushNotificationService.decodeLocalNotificationPayload(
@@ -562,8 +626,14 @@ void main() {
         await tester.pageBack();
         await tester.pumpAndSettle();
 
-        // 2. Help & FAQ page (expandable section test)
-        await tester.tap(find.text('Help & FAQ'));
+        // 2. Help Center page (expandable section test)
+        await tester.scrollUntilVisible(
+          find.text('Help Center'),
+          -200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Help Center'));
         await tester.pumpAndSettle();
         expect(find.byType(HelpFaqScreen), findsOneWidget);
         expect(find.text('Getting Started'), findsOneWidget);
@@ -614,6 +684,12 @@ void main() {
         await tester.pumpAndSettle();
 
         // 6. Account Security page (zero token exposure)
+        await tester.scrollUntilVisible(
+          find.text('Account Security'),
+          -200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Account Security'));
         await tester.pumpAndSettle();
         expect(find.byType(AccountSecurityScreen), findsOneWidget);

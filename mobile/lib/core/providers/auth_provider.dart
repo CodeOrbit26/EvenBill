@@ -10,6 +10,8 @@ import '../network/api_client.dart';
 import '../repositories/auth_repository.dart';
 import '../network/token_storage.dart';
 import '../di/injection.dart';
+import '../services/google_auth_service.dart';
+import '../services/push_notification_service.dart';
 import '../services/startup_perf.dart';
 import '../services/supabase_service.dart';
 import '../utils/identity_utils.dart';
@@ -91,6 +93,11 @@ class AuthNotifier extends Notifier<AuthState> {
   late final TokenStorage _tokenStorage;
   StreamSubscription<dynamic>? _authStateSubscription;
   int _authEpoch = 0;
+  int _foregroundAuthDepth = 0;
+  bool _isRestoringSession = false;
+  bool _initialRestoreScheduled = false;
+  bool _pendingExternalOAuthSignIn = false;
+  String? _initialSupabaseAccessToken;
 
   @override
   AuthState build() {
@@ -104,8 +111,11 @@ class AuthNotifier extends Notifier<AuthState> {
       }
     };
 
-    // Listen to Supabase auth state change events if active
+    // Listen to Supabase auth state change events if active.
+    // Record any pre-existing token so BehaviorSubject's replay on listen()
+    // never cancels an active cold-start restoreSession().
     final client = SupabaseService.client;
+    _initialSupabaseAccessToken = client?.auth.currentSession?.accessToken;
     if (client != null) {
       _authStateSubscription?.cancel();
       _authStateSubscription = client.auth.onAuthStateChange.listen((data) {
@@ -115,8 +125,11 @@ class AuthNotifier extends Notifier<AuthState> {
 
         if (event == AuthChangeEvent.signedOut) {
           _authEpoch++;
+          _pendingExternalOAuthSignIn = false;
+          _initialSupabaseAccessToken = null;
           Injection.dataCache.clear();
           Injection.currencyPreference.clear();
+          PushNotificationService.resetSessionBinding();
           _tokenStorage.clearAll();
           if (state.status != AuthStatus.expired) {
             state = const AuthState.unauthenticated();
@@ -130,6 +143,18 @@ class AuthNotifier extends Notifier<AuthState> {
             accessToken: session.accessToken,
             refreshToken: session.refreshToken ?? '',
           );
+          final isFreshExternalOAuth =
+              event == AuthChangeEvent.signedIn &&
+              _foregroundAuthDepth == 0 &&
+              !_isRestoringSession &&
+              state.status != AuthStatus.initializing &&
+              (!state.isAuthenticated || state.user?.id != session.user.id) &&
+              (_pendingExternalOAuthSignIn ||
+                  session.accessToken != _initialSupabaseAccessToken);
+          if (isFreshExternalOAuth) {
+            _pendingExternalOAuthSignIn = false;
+            unawaited(_finalizeExternalOAuthSignIn(session));
+          }
         }
       });
     }
@@ -139,9 +164,9 @@ class AuthNotifier extends Notifier<AuthState> {
       _authStateSubscription = null;
     });
 
-    // Auto-restore session asynchronously on app start
+    // Auto-restore session asynchronously on app start unless caller started first
     Future.microtask(() {
-      if (ref.mounted && _authEpoch == 0) {
+      if (ref.mounted && _authEpoch == 0 && !_initialRestoreScheduled) {
         restoreSession();
       }
     });
@@ -151,6 +176,17 @@ class AuthNotifier extends Notifier<AuthState> {
 
   /// Restores session from secure storage, validating credentials against backend
   Future<void> restoreSession() async {
+    if (!ref.mounted) return;
+    _initialRestoreScheduled = true;
+    _isRestoringSession = true;
+    try {
+      await _performRestoreSession();
+    } finally {
+      _isRestoringSession = false;
+    }
+  }
+
+  Future<void> _performRestoreSession() async {
     if (!ref.mounted) return;
     final epoch = _authEpoch;
     state = const AuthState.initializing();
@@ -374,12 +410,39 @@ class AuthNotifier extends Notifier<AuthState> {
     }
   }
 
+  Future<void> _finalizeExternalOAuthSignIn(Session session) async {
+    final epoch = ++_authEpoch;
+    _foregroundAuthDepth++;
+    try {
+      final sbUser = session.user;
+      final meta = sbUser.userMetadata ?? const <String, dynamic>{};
+      final user = await _authRepository.finalizeSupabaseSession(
+        session,
+        sbUser,
+        fallbackEmail: (sbUser.email ?? '').trim().toLowerCase(),
+        fallbackFullName: (meta['full_name'] ?? meta['name'])?.toString(),
+        fallbackAvatarUrl: (meta['avatar_url'] ?? meta['picture'])?.toString(),
+      );
+      if (!ref.mounted || epoch != _authEpoch) return;
+      Injection.currencyPreference.syncFromUser(user);
+      Injection.dataCache.bindOwner(user.id);
+      state = AuthState.authenticated(user, setupSkipped: false);
+    } catch (e) {
+      if (!ref.mounted || epoch != _authEpoch) return;
+      final message = e is ApiException ? e.message : e.toString();
+      state = AuthState.error(message);
+    } finally {
+      _foregroundAuthDepth = (_foregroundAuthDepth - 1).clamp(0, 999);
+    }
+  }
+
   /// Authenticates user credentials against backend
   Future<UserModel> login({
     required String email,
     required String password,
   }) async {
     _authEpoch++;
+    _foregroundAuthDepth++;
     Injection.dataCache.clear();
     Injection.currencyPreference.clear();
     try {
@@ -399,6 +462,8 @@ class AuthNotifier extends Notifier<AuthState> {
         state = AuthState.error(message);
       }
       rethrow;
+    } finally {
+      _foregroundAuthDepth = (_foregroundAuthDepth - 1).clamp(0, 999);
     }
   }
 
@@ -411,6 +476,7 @@ class AuthNotifier extends Notifier<AuthState> {
     String defaultCurrency = 'USD',
   }) async {
     _authEpoch++;
+    _foregroundAuthDepth++;
     Injection.dataCache.clear();
     Injection.currencyPreference.clear();
     try {
@@ -439,6 +505,8 @@ class AuthNotifier extends Notifier<AuthState> {
         state = AuthState.error(message);
       }
       rethrow;
+    } finally {
+      _foregroundAuthDepth = (_foregroundAuthDepth - 1).clamp(0, 999);
     }
   }
 
@@ -454,6 +522,7 @@ class AuthNotifier extends Notifier<AuthState> {
     String? password,
   }) async {
     _authEpoch++;
+    _foregroundAuthDepth++;
     Injection.dataCache.clear();
     Injection.currencyPreference.clear();
     try {
@@ -479,6 +548,60 @@ class AuthNotifier extends Notifier<AuthState> {
         state = AuthState.error(message);
       }
       rethrow;
+    } finally {
+      _foregroundAuthDepth = (_foregroundAuthDepth - 1).clamp(0, 999);
+    }
+  }
+
+  /// Executes Google sign-in for both new & existing EvenBill accounts, with
+  /// clean cancellation handling and external browser OAuth fallback.
+  Future<UserModel?> authenticateWithGoogle({
+    Future<GoogleAuthResult?> Function()? nativeSignInOverride,
+  }) async {
+    _authEpoch++;
+    _foregroundAuthDepth++;
+    Injection.dataCache.clear();
+    Injection.currencyPreference.clear();
+    try {
+      final user = await _authRepository.authenticateWithGoogle(
+        nativeSignInOverride: nativeSignInOverride,
+      );
+      if (user == null) {
+        if (ref.mounted) {
+          state = const AuthState.unauthenticated();
+        }
+        return null;
+      }
+      if (ref.mounted) {
+        Injection.currencyPreference.syncFromUser(user);
+        Injection.dataCache.bindOwner(user.id);
+        state = AuthState.authenticated(user, setupSkipped: false);
+      }
+      return user;
+    } on OAuthBrowserFlowPendingException {
+      _pendingExternalOAuthSignIn = true;
+      if (ref.mounted) {
+        state = const AuthState.unauthenticated();
+      }
+      rethrow;
+    } catch (e) {
+      final message = e is ApiException ? e.message : e.toString();
+      if (ref.mounted) {
+        state = AuthState.error(message);
+      }
+      rethrow;
+    } finally {
+      _foregroundAuthDepth = (_foregroundAuthDepth - 1).clamp(0, 999);
+    }
+  }
+
+  /// Permanently anonymizes & deletes the user's account and resets local auth state.
+  Future<void> deleteAccount() async {
+    _authEpoch++;
+    _pendingExternalOAuthSignIn = false;
+    await _authRepository.deleteAccount();
+    if (ref.mounted) {
+      state = const AuthState.unauthenticated();
     }
   }
 

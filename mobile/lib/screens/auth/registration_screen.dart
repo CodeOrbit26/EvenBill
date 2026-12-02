@@ -15,7 +15,7 @@ import '../../core/models/user_model.dart';
 import '../../core/di/injection.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/repositories/auth_repository.dart';
-import '../../core/services/google_auth_service.dart';
+import '../../core/utils/google_auth_ui_helper.dart';
 
 class RegistrationScreen extends ConsumerStatefulWidget {
   final VoidCallback onRegisterSuccess;
@@ -137,52 +137,17 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
     if (_isLoading || _isSocialLoading) return;
     setState(() => _isSocialLoading = true);
     try {
-      final googleResult = await GoogleAuthService.signIn();
-      if (googleResult == null) {
-        // User dismissed or cancelled the Google prompt
-        if (mounted) setState(() => _isSocialLoading = false);
-        return;
-      }
-
-      UserModel user;
-      try {
-        user = await ref
-            .read(authProvider.notifier)
-            .loginWithOAuth(
-              provider: 'google',
-              idToken: googleResult.idToken,
-              nonce: googleResult.nonce,
-              email: googleResult.email,
-              fullName: googleResult.fullName,
-              avatarUrl: googleResult.avatarUrl,
-            );
-      } catch (e) {
-        if (e.toString().contains('ProviderScope')) {
-          user = await Injection.authRepository.loginWithOAuth(
-            provider: 'google',
-            idToken: googleResult.idToken,
-            nonce: googleResult.nonce,
-            email: googleResult.email,
-            fullName: googleResult.fullName,
-            avatarUrl: googleResult.avatarUrl,
-          );
-        } else {
-          rethrow;
-        }
-      }
-      if (mounted) {
-        setState(() => _isSocialLoading = false);
-        AppSnackbar.showSuccess(
-          context,
-          'Welcome to EvenBill, ${user.fullName}!',
-        );
+      final user = await performGoogleAuthFlow(
+        context: context,
+        ref: ref,
+        welcomePrefix: 'Welcome to EvenBill',
+      );
+      if (mounted && user != null) {
         widget.onRegisterSuccess();
       }
-    } catch (e) {
+    } finally {
       if (mounted) {
         setState(() => _isSocialLoading = false);
-        final msg = e is ApiException ? e.message : e.toString();
-        AppSnackbar.showError(context, 'Google Sign Up failed: $msg');
       }
     }
   }
@@ -372,6 +337,7 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
                   ],
                 ),
               ),
+              const SizedBox(height: AppSpacing.lg),
             ],
           ),
         ),

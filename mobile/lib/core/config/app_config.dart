@@ -1,4 +1,5 @@
 import 'dart:io' show Platform;
+
 import 'package:flutter/foundation.dart'
     show kIsWeb, kProfileMode, kReleaseMode, visibleForTesting;
 
@@ -19,7 +20,9 @@ class AppConfig {
   );
 
   /// Optional compile-time API override via `--dart-define=API_BASE_URL=...`.
-  static const String _definedApiBaseUrl = String.fromEnvironment('API_BASE_URL');
+  static const String _definedApiBaseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+  );
 
   /// Active application environment.
   /// Release and profile builds are always locked to [AppEnvironment.production].
@@ -138,6 +141,15 @@ class AppConfig {
   static const String supabasePublishableKey = String.fromEnvironment(
     'SUPABASE_PUBLISHABLE_KEY',
     defaultValue: 'sb_publishable_GSrWtiv5G3Egh6YjoMz28Q_PXoMt-x5',
+  );
+
+  /// Deep link callback registered in AndroidManifest.xml and Info.plist for OAuth redirects.
+  static const String oauthRedirectUrl =
+      'com.evenbill.evenbill://login-callback';
+
+  /// Optional Google iOS client ID when configuring iOS native Google Sign-In via dart-define.
+  static const String googleIosClientId = String.fromEnvironment(
+    'GOOGLE_IOS_CLIENT_ID',
   );
 
   /// Check whether Supabase configuration is present

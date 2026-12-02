@@ -16,16 +16,22 @@ import '../../core/widgets/feedback/loading_skeleton.dart';
 
 class NotificationsScreen extends StatefulWidget {
   final VoidCallback onBack;
+  final VoidCallback? onSessionExpired;
   final Function(String groupId)? onOpenGroup;
   final Function(String expenseId, String? groupId)? onOpenExpense;
+  final VoidCallback? onOpenFriends;
   final VoidCallback? onOpenActivity;
+  final bool embedded;
 
   const NotificationsScreen({
     super.key,
     required this.onBack,
+    this.onSessionExpired,
     this.onOpenGroup,
     this.onOpenExpense,
+    this.onOpenFriends,
     this.onOpenActivity,
+    this.embedded = false,
   });
 
   @override
@@ -43,8 +49,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   bool _hasCachedContent = false;
   bool _unreadOnly = false;
   bool _pushConfigured = false;
+  bool _isAuthError = false;
   String _errorTitle = 'Unable to Load Notifications';
   String? _errorMessage;
+  String? _refreshErrorMessage;
   List<AppNotificationModel> _items = [];
   List<GroupInvitationModel> _pendingInvitations = [];
   final Set<String> _processingInvIds = <String>{};
@@ -70,8 +78,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     setState(() {
       if (_hasCachedContent) {
         _isRefreshing = true;
+        _refreshErrorMessage = null;
       } else {
         _isLoading = true;
+        _isAuthError = false;
         _errorTitle = 'Unable to Load Notifications';
         _errorMessage = null;
       }
@@ -123,19 +133,27 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           _hasCachedContent = true;
           _isLoading = false;
           _isRefreshing = false;
+          _isAuthError = false;
           _errorTitle = 'Unable to Load Notifications';
           _errorMessage = null;
+          _refreshErrorMessage = null;
         });
       }
     } catch (e) {
       final (title, detail) = _classifyLoadError(e);
+      final isAuth =
+          e is ApiException && (e.isAuthError || e.statusCode == 401);
       if (mounted) {
         setState(() {
           _isLoading = false;
           _isRefreshing = false;
-          if (!_hasCachedContent) {
+          _isAuthError = isAuth;
+          if (!_hasCachedContent || isAuth) {
+            _hasCachedContent = false;
             _errorTitle = title;
             _errorMessage = detail;
+          } else {
+            _refreshErrorMessage = detail;
           }
         });
       }
@@ -266,26 +284,86 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   Future<void> _onTapNotification(AppNotificationModel notif) async {
     if (!notif.isRead) {
+      final previousItems = _items;
+      final prevUnread = Injection.dataCache.unreadNotificationsCount;
+      final updatedItems = _items
+          .map(
+            (item) => item.id == notif.id
+                ? item.copyWith(isRead: true, readAt: DateTime.now())
+                : item,
+          )
+          .toList();
+      final optimisticUnread = prevUnread > 0
+          ? prevUnread - 1
+          : updatedItems.where((n) => !n.isRead).length;
+
       setState(() {
-        _items = _items
-            .map(
-              (item) => item.id == notif.id
-                  ? item.copyWith(isRead: true, readAt: DateTime.now())
-                  : item,
-            )
-            .toList();
+        _items = updatedItems;
       });
+      Injection.dataCache.setUnreadNotificationsCount(optimisticUnread);
+
       try {
-        await Injection.notificationRepository
+        final serverNotif = await Injection.notificationRepository
             .markAsRead(notif.id)
             .timeout(_timeout);
-        final nextUnread = _items.where((n) => !n.isRead).length;
-        Injection.dataCache.setUnreadNotificationsCount(nextUnread);
-      } catch (_) {}
+        final syncedItems = updatedItems
+            .map((item) => item.id == serverNotif.id ? serverNotif : item)
+            .toList();
+        int nextUnread = optimisticUnread;
+        try {
+          nextUnread = await Injection.notificationRepository
+              .getUnreadCount()
+              .timeout(const Duration(seconds: 8));
+        } catch (_) {
+          if (!_unreadOnly && !_hasMore) {
+            nextUnread = syncedItems.where((n) => !n.isRead).length;
+          }
+        }
+        if (!_unreadOnly) {
+          final prevFeed = Injection.dataCache.cachedNotificationsFeed;
+          Injection.dataCache.setNotificationsFeed(
+            NotificationFeedPage(
+              items: syncedItems,
+              unreadCount: nextUnread,
+              totalCount: prevFeed?.totalCount ?? syncedItems.length,
+              hasMore: prevFeed?.hasMore ?? _hasMore,
+              pushConfigured: _pushConfigured,
+            ),
+          );
+        } else {
+          Injection.dataCache.setUnreadNotificationsCount(nextUnread);
+        }
+        if (mounted) {
+          setState(() {
+            _items = syncedItems;
+          });
+        }
+      } catch (e) {
+        if (mounted) {
+          setState(() {
+            _items = previousItems;
+          });
+        }
+        Injection.dataCache.setUnreadNotificationsCount(prevUnread);
+        final (_, detail) = _classifyLoadError(e);
+        if (mounted) {
+          AppSnackbar.showError(
+            context,
+            'Could not mark notification as read: $detail',
+          );
+        }
+      }
     }
 
     final gid = notif.groupId ?? notif.metadata['group_id']?.toString();
     final eid = notif.metadata['expense_id']?.toString();
+    final link = (notif.deepLink ?? '').trim();
+    if ((notif.notificationType.startsWith('FRIEND_REQUEST') ||
+            link.startsWith('/friends')) &&
+        widget.onOpenFriends != null) {
+      widget.onOpenFriends!();
+      return;
+    }
     final isRemovedFromGroup =
         notif.notificationType == 'GROUP_MEMBER_REMOVED' ||
         (notif.notificationType == 'GROUP_MEMBERSHIP_CHANGED' &&
@@ -477,7 +555,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       case 'GROUP_INVITATION_SENT':
         return Icons.mail_outline_rounded;
       case 'GROUP_INVITATION_ACCEPTED':
+      case 'FRIEND_REQUEST_ACCEPTED':
         return Icons.how_to_reg_rounded;
+      case 'FRIEND_REQUEST_SENT':
+        return Icons.person_add_outlined;
       case 'EXPENSE_ADDED':
       case 'EXPENSE_UPDATED':
       case 'EXPENSE_DELETED':
@@ -505,10 +586,23 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final hasUnread = _items.any((n) => !n.isRead);
 
+    if (widget.embedded) {
+      return RefreshIndicator(
+        onRefresh: _loadData,
+        color: AppColors.accent(isDark),
+        child: _buildBody(
+          isDark,
+          showEmbeddedActions: true,
+          hasUnread: hasUnread,
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
+          tooltip: 'Back',
           onPressed: widget.onBack,
         ),
         title: const Text('Notifications'),
@@ -528,7 +622,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     );
   }
 
-  Widget _buildBody(bool isDark) {
+  Widget _buildBody(
+    bool isDark, {
+    bool showEmbeddedActions = false,
+    bool hasUnread = false,
+  }) {
     if (_isLoading && !_hasCachedContent) {
       return const GroupsListSkeleton(syncLabel: 'Loading notifications...');
     }
@@ -542,7 +640,23 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             child: ErrorStateView(
               title: _errorTitle,
               message: _errorMessage!,
-              onRetry: _loadData,
+              retryLabel: _isAuthError ? 'Sign In Again' : 'Try Again',
+              retryIcon: _isAuthError
+                  ? Icons.login_rounded
+                  : Icons.refresh_rounded,
+              onRetry: () {
+                if (_isAuthError) {
+                  if (widget.onSessionExpired != null) {
+                    widget.onSessionExpired!();
+                  } else {
+                    Injection.apiClient.onSessionExpired?.call(
+                      'Session expired. Please sign in again.',
+                    );
+                  }
+                } else {
+                  _loadData();
+                }
+              },
             ),
           ),
         ],
@@ -551,12 +665,28 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: AppSpacing.screenPadding,
+      padding: showEmbeddedActions
+          ? const EdgeInsets.fromLTRB(16, 12, 16, 120)
+          : AppSpacing.screenPadding,
       children: [
+        if (showEmbeddedActions && hasUnread)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: _markAllRead,
+              icon: const Icon(Icons.done_all_rounded, size: 16),
+              label: const Text('Mark all read'),
+            ),
+          ),
         if (_isRefreshing)
           const Padding(
             padding: EdgeInsets.only(bottom: AppSpacing.xs),
             child: SyncingProgressStrip(label: 'Refreshing notifications...'),
+          ),
+        if (_refreshErrorMessage != null && !_isRefreshing)
+          InlineRefreshErrorBanner(
+            message: _refreshErrorMessage!,
+            onRetry: _loadData,
           ),
         if (!_pushConfigured)
           Container(
@@ -671,11 +801,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Notification History',
-              style: AppTypography.labelLarge(isDark)
-                  .copyWith(fontWeight: FontWeight.w700),
+            Expanded(
+              child: Text(
+                'Notification History',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.labelLarge(isDark)
+                    .copyWith(fontWeight: FontWeight.w700),
+              ),
             ),
+            const SizedBox(width: AppSpacing.sm),
             ChoiceChip(
               label: Text(_unreadOnly ? 'Unread Only' : 'All'),
               selected: _unreadOnly,
@@ -726,6 +861,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   !isRemovedOrDeleted &&
                   (notif.groupId != null ||
                       notif.invitationId != null ||
+                      notif.notificationType.startsWith('FRIEND_REQUEST') ||
+                      notif.deepLink?.startsWith('/friends') == true ||
                       notif.metadata['expense_id']?.toString().isNotEmpty ==
                           true);
               widgets.add(

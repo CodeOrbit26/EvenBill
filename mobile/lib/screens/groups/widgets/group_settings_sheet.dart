@@ -24,7 +24,6 @@ Future<void> showGroupSettingsSheet({
   bool isSummaryLoading = false,
   required List<GroupInvitationModel> pendingInvitations,
   required VoidCallback onEditGroup,
-  required VoidCallback onViewMembers,
   required VoidCallback onInviteMembers,
   required VoidCallback onOpenSplitPresets,
   required VoidCallback onLeaveGroup,
@@ -284,23 +283,6 @@ Future<void> showGroupSettingsSheet({
                   ),
                 ),
               ],
-
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.group_outlined, color: accent),
-                title: const Text(
-                  'View All Members',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-                subtitle: Text(
-                  '$memberCount active ${memberCount == 1 ? 'member' : 'members'}',
-                  style: const TextStyle(fontSize: 12),
-                ),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  onViewMembers();
-                },
-              ),
 
               ListTile(
                 contentPadding: EdgeInsets.zero,

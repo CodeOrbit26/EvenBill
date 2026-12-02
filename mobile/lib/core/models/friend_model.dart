@@ -32,6 +32,7 @@ class FriendModel {
   final double netBalance;
   final String currency;
   final String status;
+  final String friendshipStatus;
   final int sharedGroupsCount;
   final List<FriendSharedGroup> sharedGroups;
 
@@ -43,6 +44,7 @@ class FriendModel {
     required this.netBalance,
     this.currency = 'USD',
     this.status = 'SETTLED',
+    this.friendshipStatus = 'ACCEPTED',
     this.sharedGroupsCount = 0,
     this.sharedGroups = const [],
   });
@@ -57,9 +59,11 @@ class FriendModel {
       name: json['name'] as String? ?? 'Friend',
       email: json['email'] as String? ?? '',
       avatarUrl: json['avatar_url'] as String?,
-      netBalance: double.tryParse(json['net_balance']?.toString() ?? '0') ?? 0.0,
+      netBalance:
+          double.tryParse(json['net_balance']?.toString() ?? '0') ?? 0.0,
       currency: json['currency'] as String? ?? 'USD',
       status: json['status'] as String? ?? 'SETTLED',
+      friendshipStatus: json['friendship_status'] as String? ?? 'ACCEPTED',
       sharedGroupsCount:
           (json['shared_groups_count'] as num?)?.toInt() ?? parsedGroups.length,
       sharedGroups: List.unmodifiable(parsedGroups),
@@ -76,4 +80,44 @@ class FriendModel {
   bool get isSettled => netBalance.abs() < 0.0001;
   bool get youAreOwed => netBalance > 0.0001;
   bool get youOwe => netBalance < -0.0001;
+}
+
+class FriendRequestModel {
+  final String friendshipId;
+  final String userId;
+  final String name;
+  final String email;
+  final String? avatarUrl;
+  final String direction; // INCOMING, OUTGOING
+  final String status;
+  final DateTime? createdAt;
+
+  const FriendRequestModel({
+    required this.friendshipId,
+    required this.userId,
+    required this.name,
+    required this.email,
+    this.avatarUrl,
+    this.direction = 'INCOMING',
+    this.status = 'PENDING',
+    this.createdAt,
+  });
+
+  bool get isIncoming => direction == 'INCOMING';
+  bool get isOutgoing => direction == 'OUTGOING';
+
+  factory FriendRequestModel.fromJson(Map<String, dynamic> json) {
+    return FriendRequestModel(
+      friendshipId: (json['friendship_id'] ?? '').toString(),
+      userId: (json['user_id'] ?? '').toString(),
+      name: (json['name'] ?? 'User').toString(),
+      email: (json['email'] ?? '').toString(),
+      avatarUrl: json['avatar_url']?.toString(),
+      direction: (json['direction'] ?? 'INCOMING').toString(),
+      status: (json['status'] ?? 'PENDING').toString(),
+      createdAt: json['created_at'] != null
+          ? DateTime.tryParse(json['created_at'].toString())
+          : null,
+    );
+  }
 }

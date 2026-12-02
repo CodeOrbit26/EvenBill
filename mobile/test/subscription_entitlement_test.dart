@@ -241,12 +241,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Initial state: Free plan with remaining count
+      // Initial state: Free plan with remaining count and Upgrade action
       expect(
         find.textContaining('Free Plan • ₹1,500 of ₹1,500 left today'),
         findsOneWidget,
       );
-      expect(find.text('Upgrade to EvenBill Pro'), findsOneWidget);
+      expect(find.text('Subscription & Pro Status'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Upgrade'), findsOneWidget);
 
       // Simulate user upgrading
       await mockSubscription.mockUpgrade(tier: 'PRO_ANNUAL');

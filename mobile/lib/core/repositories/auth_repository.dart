@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../config/app_config.dart';
 import '../di/injection.dart';
 import '../network/api_client.dart';
 import '../network/token_storage.dart';
@@ -9,6 +13,17 @@ import '../constants/currency_constants.dart';
 import '../services/google_auth_service.dart';
 import '../services/push_notification_service.dart';
 import '../services/supabase_service.dart';
+
+/// Result returned when triggering external browser OAuth fallback.
+class OAuthBrowserFlowPendingException implements Exception {
+  final String message;
+  const OAuthBrowserFlowPendingException([
+    this.message = 'Continue signing in with Google in your browser.',
+  ]);
+
+  @override
+  String toString() => message;
+}
 
 /// Thrown during registration when Supabase Auth requires the user to verify
 /// their email address before an active session is issued.
@@ -26,10 +41,7 @@ class AuthRepository {
   final ApiClient apiClient;
   final TokenStorage tokenStorage;
 
-  AuthRepository({
-    required this.apiClient,
-    required this.tokenStorage,
-  });
+  AuthRepository({required this.apiClient, required this.tokenStorage});
 
   /// Maps GoTrue exceptions cleanly to typed [ApiException] instances so callers
   /// preserve offline connection semantics vs auth rejection errors.
@@ -39,19 +51,35 @@ class AuthRepository {
     bool isAuthError = false,
   }) {
     if (e is AuthRetryableFetchException) {
-      return ApiException(e.message, isConnectionError: true);
-    }
-    final code = e.code;
-    if (code == ErrorCode.userAlreadyExists.code ||
-        code == ErrorCode.emailExists.code) {
       return ApiException(
-        e.message,
-        statusCode: 409,
-        details: {'code': code},
+        'Network connection failed. Please check your internet connection and try again.',
+        isConnectionError: true,
       );
     }
-    final statusCode =
-        int.tryParse(e.statusCode ?? '') ?? defaultStatusCode;
+    final code = e.code?.toLowerCase();
+    final msgLower = e.message.toLowerCase();
+    if (code == ErrorCode.userAlreadyExists.code ||
+        code == ErrorCode.emailExists.code ||
+        code == 'identity_already_exists' ||
+        code == 'email_conflict' ||
+        msgLower.contains('already exists') ||
+        msgLower.contains('already registered')) {
+      return ApiException(
+        'An account with this email already exists using another sign-in method. Please sign in with your original method.',
+        statusCode: 409,
+        details: {'code': code ?? 'email_conflict'},
+      );
+    }
+    if (code == 'signup_disabled' ||
+        code == 'provider_disabled' ||
+        msgLower.contains('signups not allowed')) {
+      return ApiException(
+        'Google account creation is disabled in Supabase Auth settings.',
+        statusCode: 403,
+        details: {'code': code ?? 'signup_disabled'},
+      );
+    }
+    final statusCode = int.tryParse(e.statusCode ?? '') ?? defaultStatusCode;
     return ApiException(
       e.message,
       statusCode: isAuthError ? 401 : statusCode,
@@ -60,11 +88,28 @@ class AuthRepository {
     );
   }
 
+  Future<SupabaseClient?> _ensureSupabaseClient() async {
+    final existing = SupabaseService.client;
+    if (existing != null) return existing;
+    final pending = SupabaseService.pendingInitialization;
+    if (pending != null) {
+      try {
+        await pending.timeout(
+          const Duration(seconds: 4),
+          onTimeout: () => false,
+        );
+      } catch (_) {}
+      return SupabaseService.client;
+    }
+    return null;
+  }
+
   /// Derives effective authentication capability claims from Supabase's active user.
   bool _supabaseUserHasPassword(User? sbUser) {
     if (sbUser == null) return false;
     final provider = sbUser.appMetadata['provider']?.toString().toLowerCase();
-    final providers = (sbUser.appMetadata['providers'] as List?)
+    final providers =
+        (sbUser.appMetadata['providers'] as List?)
             ?.map((e) => e.toString().toLowerCase())
             .toList() ??
         const <String>[];
@@ -75,7 +120,8 @@ class AuthRepository {
     if (sbUser == null) return false;
     if (sbUser.emailConfirmedAt != null) return true;
     final provider = sbUser.appMetadata['provider']?.toString().toLowerCase();
-    final providers = (sbUser.appMetadata['providers'] as List?)
+    final providers =
+        (sbUser.appMetadata['providers'] as List?)
             ?.map((e) => e.toString().toLowerCase())
             .toList() ??
         const <String>[];
@@ -104,10 +150,10 @@ class AuthRepository {
   }
 
   /// Persists session tokens and fetches the authoritative FastAPI profile.
-  /// Retries once on transient connection errors (e.g. cold starts), and clears
-  /// unverified local session state on rejection or persistent network failure
-  /// so a device never enters an empty unsynced offline shell on initial login.
-  Future<UserModel> _finalizeSupabaseSession(
+  /// Retries once on transient connection errors (e.g. cold starts), idempotently
+  /// enriches OAuth metadata (name/avatar) for newly created accounts, and clears
+  /// unverified local session state on rejection or persistent network failure.
+  Future<UserModel> finalizeSupabaseSession(
     Session session,
     User? sbUser, {
     required String fallbackEmail,
@@ -119,13 +165,42 @@ class AuthRepository {
   }) async {
     Injection.dataCache.clear();
     Injection.currencyPreference.clear();
+    PushNotificationService.resetSessionBinding();
     await tokenStorage.saveTokens(
       accessToken: session.accessToken,
       refreshToken: session.refreshToken ?? '',
     );
 
     try {
-      return await getMe();
+      var user = await getMe();
+      final metaName = fallbackFullName?.trim();
+      final metaAvatar = fallbackAvatarUrl?.trim();
+      final metaPhone = fallbackPhoneNumber?.trim();
+      final emailPrefix = user.email.contains('@')
+          ? user.email.split('@').first
+          : '';
+      final needsName =
+          metaName != null &&
+          metaName.isNotEmpty &&
+          (user.fullName.trim().isEmpty || user.fullName == emailPrefix);
+      final needsAvatar =
+          metaAvatar != null &&
+          metaAvatar.isNotEmpty &&
+          (user.avatarUrl == null || user.avatarUrl!.trim().isEmpty);
+      final needsPhone =
+          metaPhone != null &&
+          metaPhone.isNotEmpty &&
+          (user.phoneNumber == null || user.phoneNumber!.trim().isEmpty);
+      if (needsName || needsAvatar || needsPhone) {
+        try {
+          user = await updateMe(
+            fullName: needsName ? metaName : null,
+            avatarUrl: needsAvatar ? metaAvatar : null,
+            phoneNumber: needsPhone ? metaPhone : null,
+          );
+        } catch (_) {}
+      }
+      return user;
     } catch (e) {
       if (e is ApiException && e.isConnectionError) {
         await Future<void>.delayed(const Duration(milliseconds: 800));
@@ -153,7 +228,7 @@ class AuthRepository {
     final cleanPhone = phoneNumber?.trim();
     final currency = defaultCurrency.toUpperCase().trim();
 
-    final client = SupabaseService.client;
+    final client = await _ensureSupabaseClient();
     if (client != null) {
       try {
         final res = await client.auth.signUp(
@@ -169,7 +244,7 @@ class AuthRepository {
 
         final session = res.session;
         if (session != null) {
-          return await _finalizeSupabaseSession(
+          return await finalizeSupabaseSession(
             session,
             res.user,
             fallbackEmail: cleanEmail,
@@ -199,10 +274,7 @@ class AuthRepository {
     if (cleanPhone != null && cleanPhone.isNotEmpty) {
       payload['phone_number'] = cleanPhone;
     }
-    await apiClient.post(
-      ApiConstants.register,
-      data: payload,
-    );
+    await apiClient.post(ApiConstants.register, data: payload);
 
     return await login(email: cleanEmail, password: password);
   }
@@ -212,7 +284,7 @@ class AuthRepository {
     required String password,
   }) async {
     final identifier = email.trim();
-    final client = SupabaseService.client;
+    final client = await _ensureSupabaseClient();
 
     // Route email/password logins through Supabase Auth; preserve backend lookup for phone numbers.
     if (client != null && identifier.contains('@')) {
@@ -231,7 +303,7 @@ class AuthRepository {
           );
         }
 
-        return await _finalizeSupabaseSession(
+        return await finalizeSupabaseSession(
           session,
           res.user,
           fallbackEmail: identifier.toLowerCase(),
@@ -245,17 +317,17 @@ class AuthRepository {
     // Fallback for phone-number login or uninitialized Supabase environments
     final res = await apiClient.post(
       ApiConstants.login,
-      data: {
-        'email': identifier,
-        'password': password,
-      },
+      data: {'email': identifier, 'password': password},
     );
 
     final accessToken = res['access_token'] as String;
     final refreshToken = res['refresh_token'] as String;
     Injection.dataCache.clear();
     Injection.currencyPreference.clear();
-    await tokenStorage.saveTokens(accessToken: accessToken, refreshToken: refreshToken);
+    await tokenStorage.saveTokens(
+      accessToken: accessToken,
+      refreshToken: refreshToken,
+    );
 
     // Fetch and cache authenticated profile
     return await getMe();
@@ -272,7 +344,7 @@ class AuthRepository {
     String? password,
   }) async {
     final normalizedProvider = provider.toLowerCase().trim();
-    final client = SupabaseService.client;
+    final client = await _ensureSupabaseClient();
 
     if (client != null) {
       if (idToken == null || idToken.isEmpty) {
@@ -310,7 +382,7 @@ class AuthRepository {
           );
         }
 
-        return await _finalizeSupabaseSession(
+        return await finalizeSupabaseSession(
           session,
           res.user,
           fallbackEmail: email?.trim().toLowerCase() ?? '',
@@ -324,9 +396,7 @@ class AuthRepository {
     }
 
     // Legacy backend OAuth fallback when Supabase SDK is uninitialized (e.g., widget/unit tests)
-    final payload = <String, dynamic>{
-      'provider': normalizedProvider,
-    };
+    final payload = <String, dynamic>{'provider': normalizedProvider};
     if (idToken != null) payload['id_token'] = idToken;
     if (email != null) payload['email'] = email.trim().toLowerCase();
     if (fullName != null) payload['full_name'] = fullName.trim();
@@ -338,16 +408,16 @@ class AuthRepository {
       payload['password'] = password;
     }
 
-    final res = await apiClient.post(
-      ApiConstants.oauth,
-      data: payload,
-    );
+    final res = await apiClient.post(ApiConstants.oauth, data: payload);
 
     final accessToken = res['access_token'] as String;
     final refreshToken = res['refresh_token'] as String;
     Injection.dataCache.clear();
     Injection.currencyPreference.clear();
-    await tokenStorage.saveTokens(accessToken: accessToken, refreshToken: refreshToken);
+    await tokenStorage.saveTokens(
+      accessToken: accessToken,
+      refreshToken: refreshToken,
+    );
 
     return await getMe();
   }
@@ -355,7 +425,10 @@ class AuthRepository {
   Future<void> resetPasswordForEmail(String email) async {
     final cleanEmail = email.trim().toLowerCase();
     if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
-      throw ApiException('Please enter a valid email address.', statusCode: 400);
+      throw ApiException(
+        'Please enter a valid email address.',
+        statusCode: 400,
+      );
     }
 
     final client = SupabaseService.client;
@@ -386,8 +459,10 @@ class AuthRepository {
           UserAttributes(
             password: password,
             data: {
-              if (fullName != null && fullName.trim().isNotEmpty) 'full_name': fullName.trim(),
-              if (phoneNumber != null && phoneNumber.trim().isNotEmpty) 'phone_number': phoneNumber.trim(),
+              if (fullName != null && fullName.trim().isNotEmpty)
+                'full_name': fullName.trim(),
+              if (phoneNumber != null && phoneNumber.trim().isNotEmpty)
+                'phone_number': phoneNumber.trim(),
             },
           ),
         );
@@ -396,9 +471,7 @@ class AuthRepository {
       }
     }
 
-    final payload = <String, dynamic>{
-      'password': password,
-    };
+    final payload = <String, dynamic>{'password': password};
     if (phoneNumber != null && phoneNumber.trim().isNotEmpty) {
       payload['phone_number'] = phoneNumber.trim();
     }
@@ -406,10 +479,7 @@ class AuthRepository {
       payload['full_name'] = fullName.trim();
     }
 
-    final res = await apiClient.post(
-      ApiConstants.setPassword,
-      data: payload,
-    );
+    final res = await apiClient.post(ApiConstants.setPassword, data: payload);
     final user = _enrichWithSupabaseIdentity(
       UserModel.fromJson(res).copyWith(hasPassword: true),
     );
@@ -437,7 +507,11 @@ class AuthRepository {
 
     final token = await tokenStorage.getRefreshToken();
     if (token == null || token.isEmpty) {
-      throw ApiException('No refresh token available', statusCode: 401, isAuthError: true);
+      throw ApiException(
+        'No refresh token available',
+        statusCode: 401,
+        isAuthError: true,
+      );
     }
     final res = await apiClient.post(
       ApiConstants.refresh,
@@ -470,17 +544,22 @@ class AuthRepository {
     final data = <String, dynamic>{};
     if (fullName != null) data['full_name'] = fullName.trim();
     if (phoneNumber != null) data['phone_number'] = phoneNumber.trim();
-    if (defaultCurrency != null) data['default_currency'] = defaultCurrency.toUpperCase().trim();
+    if (defaultCurrency != null)
+      data['default_currency'] = defaultCurrency.toUpperCase().trim();
     if (avatarUrl != null) data['avatar_url'] = avatarUrl.trim();
 
     final res = await apiClient.put(ApiConstants.me, data: data);
 
     final client = SupabaseService.client;
-    if (client != null && client.auth.currentSession != null && data.isNotEmpty) {
+    if (client != null &&
+        client.auth.currentSession != null &&
+        data.isNotEmpty) {
       try {
         await client.auth.updateUser(UserAttributes(data: data));
       } catch (e) {
-        debugPrint('[AuthRepository] Supabase updateMe userMetadata notice: $e');
+        debugPrint(
+          '[AuthRepository] Supabase updateMe userMetadata notice: $e',
+        );
       }
     }
 
@@ -527,19 +606,94 @@ class AuthRepository {
     try {
       final refresh = await tokenStorage.getRefreshToken();
       // Only invoke legacy backend revocation for legacy JWT refresh tokens
-      if (refresh != null && refresh.isNotEmpty && refresh.split('.').length == 3) {
-        await apiClient.post(
-          '/auth/logout',
-          data: {'refresh_token': refresh},
-        );
+      if (refresh != null &&
+          refresh.isNotEmpty &&
+          refresh.split('.').length == 3) {
+        await apiClient.post('/auth/logout', data: {'refresh_token': refresh});
       }
     } catch (_) {
       // Best-effort remote revocation
     } finally {
       Injection.dataCache.clear();
       Injection.currencyPreference.clear();
+      PushNotificationService.resetSessionBinding();
       await tokenStorage.clearAll();
     }
+  }
+
+  /// Unified Google Sign-In flow supporting both existing users and automatic
+  /// Supabase account creation for new Google users, with browser OAuth fallback
+  /// if native Credential Manager cannot obtain an ID token.
+  ///
+  /// Returns `null` when the user cancels Google Sign-In.
+  /// Throws [OAuthBrowserFlowPendingException] when external browser OAuth is
+  /// launched and completes asynchronously via deep link.
+  Future<UserModel?> authenticateWithGoogle({
+    Future<GoogleAuthResult?> Function()? nativeSignInOverride,
+  }) async {
+    try {
+      final googleResult =
+          await (nativeSignInOverride ?? GoogleAuthService.signIn)();
+      if (googleResult == null) {
+        return null;
+      }
+      return await loginWithOAuth(
+        provider: 'google',
+        idToken: googleResult.idToken,
+        nonce: googleResult.nonce,
+        email: googleResult.email,
+        fullName: googleResult.fullName,
+        avatarUrl: googleResult.avatarUrl,
+      );
+    } on AuthException catch (e) {
+      throw _mapAuthException(e, defaultStatusCode: 401, isAuthError: true);
+    } on GoogleNativeSignInUnavailableException catch (nativeErr) {
+      final client = await _ensureSupabaseClient();
+      if (client == null) {
+        throw ApiException(
+          nativeErr.message,
+          statusCode: 401,
+          isAuthError: true,
+        );
+      }
+      try {
+        final launched = await client.auth.signInWithOAuth(
+          OAuthProvider.google,
+          redirectTo: AppConfig.oauthRedirectUrl,
+        );
+        if (!launched) {
+          throw ApiException(
+            'Unable to open Google sign-in. Please verify your browser or Google Play Services.',
+            statusCode: 401,
+          );
+        }
+        throw const OAuthBrowserFlowPendingException();
+      } on AuthException catch (e) {
+        throw _mapAuthException(e, defaultStatusCode: 401, isAuthError: true);
+      }
+    }
+  }
+
+  Future<void> deleteAccount() async {
+    try {
+      await PushNotificationService.unregisterOnLogout();
+    } catch (_) {}
+
+    await apiClient.delete(ApiConstants.userMe);
+
+    try {
+      await GoogleAuthService.signOut();
+    } catch (_) {}
+    try {
+      final client = SupabaseService.client;
+      if (client != null) {
+        await client.auth.signOut(scope: SignOutScope.local);
+      }
+    } catch (_) {}
+    Injection.dataCache.clear();
+    Injection.currencyPreference.clear();
+    PushNotificationService.resetSessionBinding();
+    await tokenStorage.clearAll();
   }
 
   Future<UserModel?> getCachedUser() async {

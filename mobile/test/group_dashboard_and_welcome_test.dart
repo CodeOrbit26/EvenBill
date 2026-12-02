@@ -18,6 +18,7 @@ import 'package:evenbill/routing/app_router.dart';
 import 'package:evenbill/routing/route_names.dart';
 import 'package:evenbill/screens/auth/sign_in_screen.dart';
 import 'package:evenbill/screens/groups/group_details_screen.dart';
+import 'package:evenbill/screens/groups/group_members_screen.dart';
 import 'package:evenbill/screens/onboarding/onboarding_screen.dart';
 import 'package:evenbill/screens/settlements/record_settlement_screen.dart';
 import 'package:evenbill/screens/analytics/spending_insights_screen.dart';
@@ -395,13 +396,13 @@ void main() {
         expect(find.textContaining('SPITI999'), findsNothing);
         expect(find.text('Debt Simplification Active'), findsNothing);
 
-        // Simplified Financial Summary card checks (Total Group Spend moved to Group Settings)
+        // Redundant Net Balance / Total Group Spend card removed from main view; Total Group Spend moved to Group Settings
         expect(find.text('Total Group Spend'), findsNothing);
-        expect(find.text('Your Net Balance'), findsOneWidget);
+        expect(find.text('Your Net Balance'), findsNothing);
         expect(find.text('You Owe'), findsNothing);
         expect(find.text('Others Owe You'), findsNothing);
 
-        // Settings sheet preserves Total Group Spend, created date and copyable invite code
+        // Settings sheet preserves Total Group Spend, created date and copyable invite code (no duplicate View All Members row)
         await tester.tap(find.byTooltip('Group Settings'));
         await tester.pumpAndSettle();
         expect(
@@ -411,22 +412,25 @@ void main() {
         expect(find.text('Total Group Spend'), findsOneWidget);
         expect(find.textContaining('Sep 15, 2026'), findsOneWidget);
         expect(find.textContaining('SPITI999'), findsOneWidget);
+        expect(find.text('View All Members'), findsNothing);
         await tester.tap(find.byIcon(Icons.close_rounded).last);
         await tester.pumpAndSettle();
 
-        // Member balances + sanitized contacts & pending invites in View all members
-        expect(find.textContaining('Owes you'), findsWidgets);
-
-        // View all members sheet hides @member.evenbill.local
-        await tester.scrollUntilVisible(find.text('View all members'), 200);
-        await tester.tap(find.text('View all members'));
+        // Dedicated Members row opens GroupMembersScreen cleanly (hides @member.evenbill.local & shows pending invites)
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('group_members_row_button')),
+          200,
+        );
+        await tester.tap(find.byKey(const Key('group_members_row_button')));
         await tester.pumpAndSettle();
+        expect(find.byType(GroupMembersScreen), findsOneWidget);
+        expect(find.textContaining('Owes you'), findsWidgets);
         expect(find.textContaining('@member.evenbill.local'), findsNothing);
         expect(find.textContaining('Added directly'), findsOneWidget);
         await tester.drag(find.byType(ListView).last, const Offset(0, -300));
         await tester.pumpAndSettle();
         expect(find.text('pending.friend@example.com'), findsOneWidget);
-        await tester.tap(find.byIcon(Icons.close_rounded).last);
+        await tester.tap(find.byIcon(Icons.arrow_back_rounded).last);
         await tester.pumpAndSettle();
 
         // Paid-by-you vs paid-by-others distinction in Expense History
@@ -1004,7 +1008,11 @@ void main() {
 
         expect(tester.takeException(), isNull);
         expect(find.text('Total Group Spend'), findsNothing);
-        expect(find.text('Your Net Balance'), findsOneWidget);
+        expect(find.text('Your Net Balance'), findsNothing);
+        expect(
+          find.byKey(const Key('group_members_row_button')),
+          findsOneWidget,
+        );
         await tester.scrollUntilVisible(
           find.textContaining('Expense History'),
           150,
@@ -1097,7 +1105,11 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Welcome to EvenBill'), findsNothing);
-        expect(find.text('Overview'), findsOneWidget);
+        expect(
+          find.byKey(const Key('main_bottom_navigation_bar')),
+          findsOneWidget,
+        );
+        expect(find.text('Groups'), findsOneWidget);
       },
     );
 

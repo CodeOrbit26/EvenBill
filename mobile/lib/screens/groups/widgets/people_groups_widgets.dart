@@ -209,16 +209,16 @@ class CompactFriendRow extends StatelessWidget {
         key: Key('friend_row_${friend.id}'),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               UserAvatar(
                 name: friend.name,
                 imageUrl: friend.avatarUrl,
-                size: 40,
+                size: 38,
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 11),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -245,7 +245,7 @@ class CompactFriendRow extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               _FriendBalanceSummary(friend: friend, isDark: isDark),
               const SizedBox(width: 4),
               Icon(Icons.chevron_right_rounded, size: 18, color: mutedColor),
@@ -288,7 +288,7 @@ class _FriendBalanceSummary extends StatelessWidget {
     );
 
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 132),
+      constraints: const BoxConstraints(maxWidth: 118),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.end,
         mainAxisSize: MainAxisSize.min,
@@ -304,15 +304,18 @@ class _FriendBalanceSummary extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 1),
-          Text(
-            formatted,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              fontFeatures: const [FontFeature.tabularFigures()],
-              color: color,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              formatted,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: color,
+              ),
             ),
           ),
         ],
@@ -540,15 +543,15 @@ class CompactGroupCard extends StatelessWidget {
           borderRadius: AppRadius.roundedLg,
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11.5),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    GroupAvatar.fromGroup(group, size: 46),
-                    const SizedBox(width: 12),
+                    GroupAvatar.fromGroup(group, size: 42),
+                    const SizedBox(width: 11),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -558,11 +561,11 @@ class CompactGroupCard extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: AppTypography.titleMedium(isDark).copyWith(
-                              fontSize: 15.5,
+                              fontSize: 15,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
-                          const SizedBox(height: 4),
+                          const SizedBox(height: 3),
                           Wrap(
                             spacing: 6,
                             runSpacing: 4,
@@ -594,7 +597,7 @@ class CompactGroupCard extends StatelessWidget {
                               Text(
                                 '${group.memberCount} ${group.memberCount == 1 ? 'member' : 'members'} • ${group.currency}',
                                 style: TextStyle(
-                                  fontSize: 12,
+                                  fontSize: 11.5,
                                   fontWeight: FontWeight.w500,
                                   color: secondary,
                                 ),
@@ -604,7 +607,7 @@ class CompactGroupCard extends StatelessWidget {
                         ],
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     _GroupBalanceColumn(group: group, isDark: isDark),
                     const SizedBox(width: 4),
                     Icon(Icons.chevron_right_rounded, size: 18, color: muted),
@@ -612,7 +615,7 @@ class CompactGroupCard extends StatelessWidget {
                 ),
                 if (group.inviteCode.isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.only(left: 58, top: 6),
+                    padding: const EdgeInsets.only(left: 53, top: 5),
                     child: InkWell(
                       onTap: onCopyInviteCode != null
                           ? () => onCopyInviteCode!(group.inviteCode)
@@ -700,7 +703,7 @@ class _GroupBalanceColumn extends StatelessWidget {
     );
 
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 132),
+      constraints: const BoxConstraints(maxWidth: 118),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.end,
         mainAxisSize: MainAxisSize.min,
@@ -716,15 +719,18 @@ class _GroupBalanceColumn extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 1),
-          Text(
-            formatted,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              fontFeatures: const [FontFeature.tabularFigures()],
-              color: color,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              formatted,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w700,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: color,
+              ),
             ),
           ),
         ],
@@ -840,6 +846,100 @@ class PendingInvitationCard extends StatelessWidget {
               ),
             ],
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Compact actionable friend request card rendered only when pending friend requests exist.
+class PendingFriendRequestCard extends StatelessWidget {
+  final FriendRequestModel request;
+  final bool busy;
+  final VoidCallback onAccept;
+  final VoidCallback onDecline;
+
+  const PendingFriendRequestCard({
+    super.key,
+    required this.request,
+    required this.busy,
+    required this.onAccept,
+    required this.onDecline,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isIncoming = request.direction.toUpperCase() == 'INCOMING';
+
+    return PeopleGroupsSurfaceCard(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      margin: const EdgeInsets.only(bottom: AppSpacing.xs),
+      child: Row(
+        children: [
+          UserAvatar(name: request.name, imageUrl: request.avatarUrl, size: 38),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  request.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleSmall(isDark)
+                      .copyWith(fontWeight: FontWeight.w700),
+                ),
+                Text(
+                  isIncoming
+                      ? request.email
+                      : 'Pending acceptance • ${request.email}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.bodySmall(isDark),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (isIncoming) ...[
+            TextButton(
+              onPressed: busy ? null : onDecline,
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                minimumSize: const Size(0, 34),
+              ),
+              child: const Text('Decline'),
+            ),
+            const SizedBox(width: 4),
+            ElevatedButton(
+              onPressed: busy ? null : onAccept,
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                minimumSize: const Size(0, 34),
+              ),
+              child: busy
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Accept'),
+            ),
+          ] else
+            TextButton(
+              onPressed: busy ? null : onDecline,
+              child: const Text('Cancel'),
+            ),
         ],
       ),
     );

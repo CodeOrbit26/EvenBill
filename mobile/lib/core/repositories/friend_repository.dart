@@ -15,7 +15,9 @@ class FriendRepository {
       queryParameters: {'limit': limit, 'offset': offset},
     );
     final list = res as List<dynamic>? ?? [];
-    return list.map((f) => FriendModel.fromJson(f as Map<String, dynamic>)).toList();
+    return list
+        .map((f) => FriendModel.fromJson(f as Map<String, dynamic>))
+        .toList();
   }
 
   Future<FriendModel> addFriend(String email) async {
@@ -24,5 +26,23 @@ class FriendRepository {
       data: {'email': email.trim().toLowerCase()},
     );
     return FriendModel.fromJson(res as Map<String, dynamic>);
+  }
+
+  Future<List<FriendRequestModel>> listFriendRequests() async {
+    final res = await apiClient.get('/friends/requests');
+    final list = res as List<dynamic>? ?? [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(FriendRequestModel.fromJson)
+        .toList();
+  }
+
+  Future<FriendModel> acceptFriendRequest(String friendshipId) async {
+    final res = await apiClient.post('/friends/requests/$friendshipId/accept');
+    return FriendModel.fromJson(res as Map<String, dynamic>);
+  }
+
+  Future<void> declineFriendRequest(String friendshipId) async {
+    await apiClient.post('/friends/requests/$friendshipId/decline');
   }
 }

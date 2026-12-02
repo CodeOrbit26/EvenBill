@@ -13,6 +13,7 @@ class AppRoutes {
   static const String friendDetails = '/friends/:id';
   static const String activity = '/shell/activity';
   static const String settings = '/shell/settings';
+  static const String accounts = '/shell/accounts';
   static const String addExpense = '/expenses/add';
   static const String expenseDetails = '/expenses/:id';
   static const String recordSettlement = '/settlements/record';
@@ -20,4 +21,3 @@ class AppRoutes {
   static const String proPaywall = '/subscription/pro';
   static const String voice = '/voice';
 }
-

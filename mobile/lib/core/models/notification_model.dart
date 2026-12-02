@@ -36,7 +36,8 @@ class AppNotificationModel {
       actorUserId: json['actor_user_id'] as String?,
       groupId: json['group_id'] as String?,
       invitationId: json['invitation_id'] as String?,
-      notificationType: json['notification_type'] as String? ?? 'GROUP_MEMBERSHIP_CHANGED',
+      notificationType:
+          json['notification_type'] as String? ?? 'GROUP_MEMBERSHIP_CHANGED',
       title: json['title'] as String? ?? '',
       body: json['body'] as String? ?? '',
       deepLink: json['deep_link'] as String?,
@@ -53,10 +54,7 @@ class AppNotificationModel {
     );
   }
 
-  AppNotificationModel copyWith({
-    bool? isRead,
-    DateTime? readAt,
-  }) {
+  AppNotificationModel copyWith({bool? isRead, DateTime? readAt}) {
     return AppNotificationModel(
       id: id,
       recipientUserId: recipientUserId,
@@ -94,7 +92,11 @@ class NotificationFeedPage {
     final rawItems = json['items'] as List<dynamic>? ?? const [];
     return NotificationFeedPage(
       items: rawItems
-          .map((e) => AppNotificationModel.fromJson(Map<String, dynamic>.from(e as Map)))
+          .map(
+            (e) => AppNotificationModel.fromJson(
+              Map<String, dynamic>.from(e as Map),
+            ),
+          )
           .toList(),
       unreadCount: (json['unread_count'] as num?)?.toInt() ?? 0,
       totalCount: (json['total_count'] as num?)?.toInt() ?? 0,
@@ -111,6 +113,7 @@ class NotificationPreferenceModel {
   final bool expenseAdded;
   final bool settlementRecorded;
   final bool groupInvitations;
+  final bool friendRequests;
   final bool weeklyDigest;
   final bool pushConfigured;
 
@@ -121,6 +124,7 @@ class NotificationPreferenceModel {
     this.expenseAdded = true,
     this.settlementRecorded = true,
     this.groupInvitations = true,
+    this.friendRequests = true,
     this.weeklyDigest = true,
     this.pushConfigured = false,
   });
@@ -133,6 +137,7 @@ class NotificationPreferenceModel {
       expenseAdded: json['expense_added'] as bool? ?? true,
       settlementRecorded: json['settlement_recorded'] as bool? ?? true,
       groupInvitations: json['group_invitations'] as bool? ?? true,
+      friendRequests: json['friend_requests'] as bool? ?? true,
       weeklyDigest: json['weekly_digest'] as bool? ?? true,
       pushConfigured: json['push_configured'] as bool? ?? false,
     );
@@ -144,6 +149,7 @@ class NotificationPreferenceModel {
     bool? expenseAdded,
     bool? settlementRecorded,
     bool? groupInvitations,
+    bool? friendRequests,
     bool? weeklyDigest,
   }) {
     return NotificationPreferenceModel(
@@ -153,6 +159,7 @@ class NotificationPreferenceModel {
       expenseAdded: expenseAdded ?? this.expenseAdded,
       settlementRecorded: settlementRecorded ?? this.settlementRecorded,
       groupInvitations: groupInvitations ?? this.groupInvitations,
+      friendRequests: friendRequests ?? this.friendRequests,
       weeklyDigest: weeklyDigest ?? this.weeklyDigest,
       pushConfigured: pushConfigured,
     );

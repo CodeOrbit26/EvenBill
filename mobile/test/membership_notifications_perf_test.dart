@@ -284,12 +284,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Group & Invite Alerts'), findsOneWidget);
+      expect(find.text('Group Activity'), findsOneWidget);
       expect(find.text('Not configured'), findsOneWidget);
-      final groupSwitch = find.widgetWithText(
-        SwitchListTile,
-        'Group & Invite Alerts',
-      );
+      final groupSwitch = find.widgetWithText(SwitchListTile, 'Group Activity');
       await tester.scrollUntilVisible(
         groupSwitch,
         200,
@@ -330,10 +327,10 @@ void main() {
       await tester.pumpAndSettle();
 
       final initialCalls = countingGroupRepo.listGroupsCalls;
-      // Switch across tabs Overview -> Groups -> Settings -> Overview -> Groups
+      // Switch across tabs Overview -> Groups -> Accounts -> Overview -> Groups
       await tester.tap(find.text('Groups'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Settings'));
+      await tester.tap(find.text('Accounts'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Overview'));
       await tester.pumpAndSettle();

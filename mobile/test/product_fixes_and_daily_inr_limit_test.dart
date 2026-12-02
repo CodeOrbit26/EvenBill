@@ -251,23 +251,29 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final navBar = tester.widget<NavigationBar>(
-          find.byKey(const Key('main_bottom_navigation_bar')),
+        final navBarFinder = find.byKey(
+          const Key('main_bottom_navigation_bar'),
         );
+        final navBar = tester.widget<NavigationBar>(navBarFinder);
         expect(navBar.destinations.length, 3);
         expect(find.text('Overview'), findsOneWidget);
         expect(find.text('Groups'), findsOneWidget);
-        expect(find.text('Settings'), findsOneWidget);
+        expect(
+          find.descendant(of: navBarFinder, matching: find.text('Accounts')),
+          findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
 
         // Check dark surface & accent colors meet restrained fintech palette
         expect(AppColors.darkSurface, const Color(0xFF16181D));
         expect(AppColors.darkAccent, const Color(0xFF35A987));
 
-        // Tap Settings tab and confirm Settings renders + bottom bar stays visible
-        await tester.tap(find.text('Settings'));
+        // Tap Accounts tab and confirm Accounts renders + bottom bar stays visible
+        await tester.tap(
+          find.descendant(of: navBarFinder, matching: find.text('Accounts')),
+        );
         await tester.pumpAndSettle();
-        expect(find.text('Account & Settings'), findsOneWidget);
+        expect(find.text('Accounts'), findsWidgets);
         expect(
           find.byKey(const Key('main_bottom_navigation_bar')),
           findsOneWidget,
@@ -275,6 +281,12 @@ void main() {
         expect(tester.takeException(), isNull);
 
         // Switch to Light mode safely and confirm navigation remains intact
+        await tester.scrollUntilVisible(
+          find.text('Light'),
+          180,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Light'));
         await tester.pumpAndSettle();
         expect(

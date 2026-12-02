@@ -36,6 +36,7 @@ class ApiConstants {
   static const String subscriptionsMe = '/subscriptions/me';
   static const String mockUpgrade = '/subscriptions/mock-upgrade';
   static const String verifyReceipt = '/subscriptions/verify-receipt';
+  static const String userMe = '/users/me';
   static const String userExport = '/users/me/export';
 
   // Pro Features Endpoints
@@ -59,4 +60,19 @@ class ApiConstants {
       '/voice/sessions/$sessionId/draft';
   static String voiceSessionDraftCancel(String sessionId) =>
       '/voice/sessions/$sessionId/draft/cancel';
+
+  // Super Admin Panel Endpoints (Server-Side Enforced)
+  static const String adminOverview = '/admin/overview';
+  static const String adminUsers = '/admin/users';
+  static String adminUserDetail(String userId) => '/admin/users/$userId';
+  static String adminUserSubscription(String userId) =>
+      '/admin/users/$userId/subscription';
+  static String adminGrantPro(String userId) =>
+      '/admin/users/$userId/subscription/grant';
+  static String adminExtendPro(String userId) =>
+      '/admin/users/$userId/subscription/extend';
+  static String adminRevokePro(String userId) =>
+      '/admin/users/$userId/subscription/revoke';
+  static const String adminAuditLogs = '/admin/audit-logs';
+  static const String adminConfig = '/admin/config';
 }

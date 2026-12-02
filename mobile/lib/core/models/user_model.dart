@@ -6,6 +6,7 @@ class UserModel {
   final String? avatarUrl;
   final String defaultCurrency;
   final bool isPro;
+  final bool isSuperAdmin;
   final bool isActive;
   final bool isVerified;
   final bool hasPassword;
@@ -19,6 +20,7 @@ class UserModel {
     this.avatarUrl,
     this.defaultCurrency = 'USD',
     this.isPro = false,
+    this.isSuperAdmin = false,
     this.isActive = true,
     this.isVerified = false,
     this.hasPassword = false,
@@ -34,10 +36,13 @@ class UserModel {
       avatarUrl: json['avatar_url'] as String?,
       defaultCurrency: json['default_currency'] as String? ?? 'USD',
       isPro: json['is_pro'] as bool? ?? false,
+      isSuperAdmin: json['is_super_admin'] as bool? ?? false,
       isActive: json['is_active'] as bool? ?? true,
       isVerified: json['is_verified'] as bool? ?? false,
       hasPassword: json['has_password'] as bool? ?? false,
-      createdAt: json['created_at'] != null ? DateTime.tryParse(json['created_at'] as String) : null,
+      createdAt: json['created_at'] != null
+          ? DateTime.tryParse(json['created_at'] as String)
+          : null,
     );
   }
 
@@ -50,6 +55,7 @@ class UserModel {
       'avatar_url': avatarUrl,
       'default_currency': defaultCurrency,
       'is_pro': isPro,
+      'is_super_admin': isSuperAdmin,
       'is_active': isActive,
       'is_verified': isVerified,
       'has_password': hasPassword,
@@ -65,6 +71,7 @@ class UserModel {
     String? avatarUrl,
     String? defaultCurrency,
     bool? isPro,
+    bool? isSuperAdmin,
     bool? isActive,
     bool? isVerified,
     bool? hasPassword,
@@ -78,6 +85,7 @@ class UserModel {
       avatarUrl: avatarUrl ?? this.avatarUrl,
       defaultCurrency: defaultCurrency ?? this.defaultCurrency,
       isPro: isPro ?? this.isPro,
+      isSuperAdmin: isSuperAdmin ?? this.isSuperAdmin,
       isActive: isActive ?? this.isActive,
       isVerified: isVerified ?? this.isVerified,
       hasPassword: hasPassword ?? this.hasPassword,

@@ -32,7 +32,9 @@ class NotificationRepository {
   }
 
   Future<AppNotificationModel> markAsRead(String notificationId) async {
-    final res = await apiClient.post(ApiConstants.markNotificationRead(notificationId));
+    final res = await apiClient.post(
+      ApiConstants.markNotificationRead(notificationId),
+    );
     return AppNotificationModel.fromJson(Map<String, dynamic>.from(res as Map));
   }
 
@@ -46,7 +48,9 @@ class NotificationRepository {
 
   Future<NotificationPreferenceModel> getPreferences() async {
     final res = await apiClient.get(ApiConstants.notificationPreferences);
-    return NotificationPreferenceModel.fromJson(Map<String, dynamic>.from(res as Map));
+    return NotificationPreferenceModel.fromJson(
+      Map<String, dynamic>.from(res as Map),
+    );
   }
 
   Future<NotificationPreferenceModel> updatePreferences({
@@ -55,18 +59,26 @@ class NotificationRepository {
     bool? expenseAdded,
     bool? settlementRecorded,
     bool? groupInvitations,
+    bool? friendRequests,
     bool? weeklyDigest,
   }) async {
     final data = <String, dynamic>{};
     if (emailEnabled != null) data['email_enabled'] = emailEnabled;
     if (pushEnabled != null) data['push_enabled'] = pushEnabled;
     if (expenseAdded != null) data['expense_added'] = expenseAdded;
-    if (settlementRecorded != null) data['settlement_recorded'] = settlementRecorded;
+    if (settlementRecorded != null)
+      data['settlement_recorded'] = settlementRecorded;
     if (groupInvitations != null) data['group_invitations'] = groupInvitations;
+    if (friendRequests != null) data['friend_requests'] = friendRequests;
     if (weeklyDigest != null) data['weekly_digest'] = weeklyDigest;
 
-    final res = await apiClient.put(ApiConstants.notificationPreferences, data: data);
-    return NotificationPreferenceModel.fromJson(Map<String, dynamic>.from(res as Map));
+    final res = await apiClient.put(
+      ApiConstants.notificationPreferences,
+      data: data,
+    );
+    return NotificationPreferenceModel.fromJson(
+      Map<String, dynamic>.from(res as Map),
+    );
   }
 
   Future<Map<String, dynamic>> registerPushDevice({
