@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
 import '../models/user_model.dart';
 
 class TokenStorage {
@@ -27,7 +29,8 @@ class TokenStorage {
     try {
       if (Platform.environment.containsKey('FLUTTER_TEST')) return true;
       final script = Platform.script.toString();
-      if (script.contains('_test.dart') || script.contains('flutter_test')) return true;
+      if (script.contains('_test.dart') || script.contains('flutter_test'))
+        return true;
       return false;
     } catch (_) {
       return false;
@@ -35,17 +38,20 @@ class TokenStorage {
   }
 
   TokenStorage({FlutterSecureStorage? storage})
-      : _storage = storage ??
-            const FlutterSecureStorage(
-              aOptions: AndroidOptions(encryptedSharedPreferences: true),
-            );
+    : _storage =
+          storage ??
+          const FlutterSecureStorage(
+            aOptions: AndroidOptions(encryptedSharedPreferences: true),
+          );
 
   Future<void> ensureFreshInstallCheck() async {
     if (_isTest || _initializedFreshInstall) return;
     _initializedFreshInstall = true;
     try {
       if (Platform.isAndroid) {
-        final marker = File('/data/user/0/com.evenbill.evenbill/no_backup/.evenbill_installed');
+        final marker = File(
+          '/data/user/0/com.evenbill.evenbill/no_backup/.evenbill_installed',
+        );
         if (!await marker.exists()) {
           // Fresh installation or re-install: wipe any stale backed-up secure storage
           await _storage.deleteAll();
@@ -90,9 +96,9 @@ class TokenStorage {
     await ensureFreshInstallCheck();
     if (_fallback.containsKey(key)) return _fallback[key];
     try {
-      final val = await _storage.read(key: key).timeout(
-        const Duration(milliseconds: 1200),
-      );
+      final val = await _storage
+          .read(key: key)
+          .timeout(const Duration(milliseconds: 1200));
       if (val != null) {
         _fallback[key] = val;
       }
@@ -102,7 +108,10 @@ class TokenStorage {
     }
   }
 
-  Future<void> saveTokens({required String accessToken, required String refreshToken}) async {
+  Future<void> saveTokens({
+    required String accessToken,
+    required String refreshToken,
+  }) async {
     await ensureFreshInstallCheck();
     _fallback[_keyAccessToken] = accessToken;
     _fallback[_keyRefreshToken] = refreshToken;
@@ -124,7 +133,9 @@ class TokenStorage {
     final str = jsonEncode(user.toJson());
     _fallback[_keyUser] = str;
     if (user.defaultCurrency.trim().isNotEmpty) {
-      _fallback[_currencyKeyForUser(user.id)] = user.defaultCurrency.trim().toUpperCase();
+      _fallback[_currencyKeyForUser(user.id)] = user.defaultCurrency
+          .trim()
+          .toUpperCase();
     }
     if (_isTest) return;
     try {
@@ -188,7 +199,10 @@ class TokenStorage {
     _fallback[_keyRememberEmail] = enabled ? 'true' : 'false';
     if (_isTest) return;
     try {
-      await _storage.write(key: _keyRememberEmail, value: enabled ? 'true' : 'false');
+      await _storage.write(
+        key: _keyRememberEmail,
+        value: enabled ? 'true' : 'false',
+      );
     } catch (_) {}
   }
 
@@ -280,6 +294,8 @@ class TokenStorage {
     } catch (_) {}
   }
 
+  String? getCachedThemeModeSync() => _fallback[_keyThemeMode];
+
   Future<String?> getThemeMode() => _readCachedOrStore(_keyThemeMode);
 
   Future<bool> hasPromptedPushPermission() async =>
@@ -307,7 +323,10 @@ class InMemoryTokenStorage extends TokenStorage {
   Future<void> ensureFreshInstallCheck() async {}
 
   @override
-  Future<void> saveTokens({required String accessToken, required String refreshToken}) async {
+  Future<void> saveTokens({
+    required String accessToken,
+    required String refreshToken,
+  }) async {
     _memory['access_token'] = accessToken;
     _memory['refresh_token'] = refreshToken;
   }
@@ -322,15 +341,17 @@ class InMemoryTokenStorage extends TokenStorage {
   Future<void> saveUser(UserModel user) async {
     _memory['user'] = jsonEncode(user.toJson());
     if (user.defaultCurrency.trim().isNotEmpty) {
-      _memory[TokenStorage._currencyKeyForUser(user.id)] =
-          user.defaultCurrency.trim().toUpperCase();
+      _memory[TokenStorage._currencyKeyForUser(user.id)] = user.defaultCurrency
+          .trim()
+          .toUpperCase();
     }
   }
 
   @override
   Future<void> saveDefaultCurrency(String currency, {String? userId}) async {
-    _memory[TokenStorage._currencyKeyForUser(userId)] =
-        currency.trim().toUpperCase();
+    _memory[TokenStorage._currencyKeyForUser(userId)] = currency
+        .trim()
+        .toUpperCase();
   }
 
   @override
@@ -351,7 +372,8 @@ class InMemoryTokenStorage extends TokenStorage {
   Future<String?> getLastEmail() async => _memory['last_email'];
 
   @override
-  Future<bool> isRememberEmailEnabled() async => _memory['remember_email'] == 'true';
+  Future<bool> isRememberEmailEnabled() async =>
+      _memory['remember_email'] == 'true';
 
   @override
   Future<void> setRememberEmailEnabled(bool enabled) async {

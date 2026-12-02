@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart'
@@ -171,7 +172,8 @@ class AuthNotifier extends Notifier<AuthState> {
       activeSbId = currentSession?.user.id;
       if (currentSession != null) {
         final existingCached = await _tokenStorage.getCachedUser();
-        if (existingCached != null && existingCached.id != currentSession.user.id) {
+        if (existingCached != null &&
+            existingCached.id != currentSession.user.id) {
           await _tokenStorage.clearAll();
         }
         if (!currentSession.isExpired) {
@@ -198,14 +200,20 @@ class AuthNotifier extends Notifier<AuthState> {
 
     // Stage B (Instant Local Session Restoration):
     // If a verified non-placeholder cached profile exists AND matches active Supabase user,
-    // render the authenticated shell immediately and revalidate against backend in Stage C.
+    // render the authenticated shell immediately and revalidate/refresh in Stage C.
     final cachedUser = await _tokenStorage.getCachedUser();
-    final canFastRestoreCached = cachedUser != null &&
+    final hasAnyCredential =
+        hasAccess ||
+        (refreshToken != null && refreshToken.isNotEmpty) ||
+        activeSbId != null;
+    final canFastRestoreCached =
+        cachedUser != null &&
         !isPlaceholderUserId(cachedUser.id) &&
         !cachedUser.email.endsWith('@member.evenbill.local') &&
-        (activeSbId == null || cachedUser.id == activeSbId);
+        (activeSbId == null || cachedUser.id == activeSbId) &&
+        hasAnyCredential;
 
-    if (canFastRestoreCached && hasAccess) {
+    if (canFastRestoreCached) {
       Injection.dataCache.bindOwner(cachedUser.id);
       Injection.dataCache.setProfile(cachedUser);
       Injection.currencyPreference.syncFromUser(cachedUser);
@@ -295,8 +303,8 @@ class AuthNotifier extends Notifier<AuthState> {
         // Offline or connection failure: allow cached session ONLY if it matches active Supabase sub (when present)
         final offlineCached = await _tokenStorage.getCachedUser();
         final sbId = SupabaseService.client?.auth.currentUser?.id;
-        final matchesActiveUser = offlineCached != null &&
-            (sbId == null || offlineCached.id == sbId);
+        final matchesActiveUser =
+            offlineCached != null && (sbId == null || offlineCached.id == sbId);
         if (ref.mounted && epoch == _authEpoch) {
           if (matchesActiveUser) {
             state = AuthState.authenticated(offlineCached);
@@ -321,7 +329,10 @@ class AuthNotifier extends Notifier<AuthState> {
   }
 
   /// Stage C background session verification after cached UI renders immediately.
-  Future<void> _revalidateSessionInBackground(int epoch, dynamic sbClient) async {
+  Future<void> _revalidateSessionInBackground(
+    int epoch,
+    dynamic sbClient,
+  ) async {
     try {
       if (sbClient != null) {
         final session = sbClient.auth.currentSession;
@@ -345,7 +356,10 @@ class AuthNotifier extends Notifier<AuthState> {
       );
       if (!ref.mounted || epoch != _authEpoch) return;
       StartupPerf.mark('auth_stage_c_revalidated');
-      state = AuthState.authenticated(freshUser, setupSkipped: state.setupSkipped);
+      state = AuthState.authenticated(
+        freshUser,
+        setupSkipped: state.setupSkipped,
+      );
     } on ApiException catch (e) {
       if (!ref.mounted || epoch != _authEpoch) return;
       if (e.isAuthError) {
@@ -546,7 +560,10 @@ class AuthNotifier extends Notifier<AuthState> {
       Injection.currencyPreference.syncFromUser(updated);
       Injection.dataCache.setProfile(updated);
       if (ref.mounted) {
-        state = AuthState.authenticated(updated, setupSkipped: state.setupSkipped);
+        state = AuthState.authenticated(
+          updated,
+          setupSkipped: state.setupSkipped,
+        );
       }
       return updated;
     } catch (e) {

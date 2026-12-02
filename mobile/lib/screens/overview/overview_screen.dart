@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../../core/constants/currency_constants.dart';
 import '../../core/constants/group_styles.dart';
 import '../../core/theme/app_colors.dart';
@@ -69,6 +71,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
   List<GroupModel> _groups = [];
   bool _hasMoreActivities = false;
   bool _isLoadingMoreActivities = false;
+  DateTime? _lastUpdatedAt;
   String _overviewSection = 'GROUPS'; // 'GROUPS' or 'EXPENSES'
   String _activeFilter = 'ALL'; // ALL, LENT, BORROWED
 
@@ -85,7 +88,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
   @override
   void dispose() {
     Injection.dataCache.overviewVersion.removeListener(_onCacheInvalidated);
-    Injection.currencyPreference.notifier.removeListener(_onCurrencyPrefChanged);
+    Injection.currencyPreference.notifier.removeListener(
+      _onCurrencyPrefChanged,
+    );
     super.dispose();
   }
 
@@ -130,7 +135,10 @@ class _OverviewScreenState extends State<OverviewScreen> {
     }
 
     if (cached != null && mounted) {
-      StartupPerf.mark('overview_cached_paint', detail: 'cold_persisted=${cached.isPersistedColdSnapshot}');
+      StartupPerf.mark(
+        'overview_cached_paint',
+        detail: 'cold_persisted=${cached.isPersistedColdSnapshot}',
+      );
       setState(() {
         _summary = cached!.summary;
         _activities = cached.activities;
@@ -138,6 +146,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
         _hasMoreActivities = cached.activities.length >= _activityPageSize;
         _hasCachedContent = true;
         _isShowingColdSavedSnapshot = cached.isPersistedColdSnapshot;
+        _lastUpdatedAt = cached.fetchedAt.year > 1971 ? cached.fetchedAt : null;
         _isLoading = false;
       });
     } else {
@@ -146,7 +155,8 @@ class _OverviewScreenState extends State<OverviewScreen> {
     }
 
     final preferredCurrency = Injection.currencyPreference.current;
-    final skipAutoRefetch = cached != null &&
+    final skipAutoRefetch =
+        cached != null &&
         Injection.dataCache.isOverviewFresh(currency: preferredCurrency);
 
     if (skipAutoRefetch) {
@@ -180,7 +190,8 @@ class _OverviewScreenState extends State<OverviewScreen> {
     }
 
     try {
-      final cachedUser = Injection.dataCache.cachedProfile ??
+      final cachedUser =
+          Injection.dataCache.cachedProfile ??
           await Injection.authRepository.getCachedUser();
       Injection.dataCache.bindOwner(cachedUser?.id);
 
@@ -198,8 +209,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
       final isColdSyncAttempt =
           _isShowingColdSavedSnapshot ||
           !Injection.dataCache.hasInitialOverviewSettled;
-      final attemptTimeout =
-          isColdSyncAttempt ? _coldStartLoadTimeout : _loadTimeout;
+      final attemptTimeout = isColdSyncAttempt
+          ? _coldStartLoadTimeout
+          : _loadTimeout;
 
       Future<ActivityOverviewBundle> executeFetchAttempt() {
         return Injection.activityRepository
@@ -240,7 +252,8 @@ class _OverviewScreenState extends State<OverviewScreen> {
       final activities = bundle.activities;
       final groups = bundle.groups;
 
-      final effectiveCurrency = (requestedCurrency != null && requestedCurrency.isNotEmpty)
+      final effectiveCurrency =
+          (requestedCurrency != null && requestedCurrency.isNotEmpty)
           ? requestedCurrency
           : summary.currency;
 
@@ -268,7 +281,10 @@ class _OverviewScreenState extends State<OverviewScreen> {
       }
 
       if (mounted && seq == _loadSeq) {
-        StartupPerf.mark('overview_fresh_sync_done', detail: 'groups=${groups.length}');
+        StartupPerf.mark(
+          'overview_fresh_sync_done',
+          detail: 'groups=${groups.length}',
+        );
         setState(() {
           _summary = summary;
           _activities = activities;
@@ -276,6 +292,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
           _groups = groups;
           _hasCachedContent = true;
           _isShowingColdSavedSnapshot = false;
+          _lastUpdatedAt = DateTime.now();
           _isLoading = false;
           _isRefreshing = false;
           _errorMessage = null;
@@ -286,8 +303,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
       if (seq != _loadSeq) return;
       _handleLoadFailure(
         title: 'Request Timed Out',
-        message:
-            'The server took too long to respond. Please check your connection and tap Try Again.',
+        message: 'The server took too long to respond. Please check your connection and tap Try Again.',
         isAuth: false,
       );
     } catch (e) {
@@ -297,12 +313,10 @@ class _OverviewScreenState extends State<OverviewScreen> {
         String msg = e.message;
         if (e.isAuthError) {
           title = 'Authentication Required';
-          msg =
-              'Your session has expired or is not authenticated. Please sign in again to view your dashboard.';
+          msg = 'Your session has expired or is not authenticated. Please sign in again to view your dashboard.';
         } else if (e.isConnectionError) {
           title = 'Connection Disrupted';
-          msg =
-              'Unable to connect to EvenBill server. Please check your network and verify the backend is running.';
+          msg = 'Unable to connect to EvenBill server. Please check your network and verify the backend is running.';
         } else if (e.isForbidden) {
           title = 'Access Restricted';
         }
@@ -335,7 +349,8 @@ class _OverviewScreenState extends State<OverviewScreen> {
       setState(() {
         _isLoading = false;
         _isRefreshing = false;
-        _refreshErrorMessage = 'Could not refresh latest balances. Showing saved view.';
+        _refreshErrorMessage =
+            'Could not refresh latest balances. Showing saved view.';
       });
     } else {
       setState(() {
@@ -348,6 +363,17 @@ class _OverviewScreenState extends State<OverviewScreen> {
     }
   }
 
+  String _formatLastUpdated(DateTime dt) {
+    final diff = DateTime.now().difference(dt);
+    if (diff.inSeconds < 45) return 'updated just now';
+    if (diff.inMinutes < 60) return 'updated ${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return 'updated ${diff.inHours}h ago';
+    final local = dt.toLocal();
+    final mm = local.minute.toString().padLeft(2, '0');
+    final hh = local.hour.toString().padLeft(2, '0');
+    return 'saved ${local.month}/${local.day} $hh:$mm';
+  }
+
   void _showCurrencyPicker(BuildContext context) {
     showCurrencyPickerSheet(
       context: context,
@@ -358,7 +384,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
           final updated = await Injection.authRepository
               .updateMe(defaultCurrency: meta.code)
               .timeout(_loadTimeout);
-          await Injection.currencyPreference.setCurrency(updated.defaultCurrency);
+          await Injection.currencyPreference.setCurrency(
+            updated.defaultCurrency,
+          );
           Injection.dataCache.setProfile(updated);
           widget.onCurrencyChanged?.call(updated.defaultCurrency);
           if (mounted) {
@@ -412,7 +440,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
       final isDark = Theme.of(context).brightness == Brightness.dark;
       showModalBottomSheet(
         context: context,
-        shape: const RoundedRectangleBorder(borderRadius: AppRadius.roundedTopSheet),
+        shape: const RoundedRectangleBorder(
+          borderRadius: AppRadius.roundedTopSheet,
+        ),
         builder: (ctx) => Padding(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
           child: Column(
@@ -422,14 +452,24 @@ class _OverviewScreenState extends State<OverviewScreen> {
               Row(
                 children: [
                   CircleAvatar(
-                    backgroundColor: AppColors.positiveGreen.withValues(alpha: 0.14),
-                    child: const Icon(Icons.handshake_rounded, color: AppColors.positiveGreen),
+                    backgroundColor: isDark
+                        ? AppColors.darkElevated
+                        : AppColors.positive(false).withValues(alpha: 0.14),
+                    child: Icon(
+                      Icons.handshake_rounded,
+                      color: isDark
+                          ? AppColors.darkAccent
+                          : AppColors.positive(false),
+                    ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      item.title.isNotEmpty ? item.title : 'Settlement Recorded',
-                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                      item.title.isNotEmpty
+                          ? item.title
+                          : 'Settlement Recorded',
+                      style: Theme.of(ctx).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w800),
                     ),
                   ),
                 ],
@@ -440,7 +480,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
                 style: TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.w800,
-                  color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                  color: AppColors.accent(isDark),
                 ),
               ),
               const SizedBox(height: 6),
@@ -451,7 +491,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
                 '${item.groupName ?? 'Direct'} • ${_formatDate(item.timestamp)}',
                 style: TextStyle(
                   fontSize: 12,
-                  color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                  color: isDark
+                      ? AppColors.darkTextMuted
+                      : AppColors.lightTextMuted,
                 ),
               ),
             ],
@@ -498,8 +540,18 @@ class _OverviewScreenState extends State<OverviewScreen> {
     if (diffDays == 1) return 'Yesterday';
 
     const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
     return '${months[dt.month - 1]} ${dt.day}, ${dt.year}';
   }
@@ -512,7 +564,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
       body: SafeArea(
         child: RefreshIndicator(
           onRefresh: () => _loadOverviewData(forceRefresh: true),
-          color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+          color: AppColors.accent(isDark),
           child: _buildContent(isDark),
         ),
       ),
@@ -534,13 +586,15 @@ class _OverviewScreenState extends State<OverviewScreen> {
               title: _errorTitle,
               message: _errorMessage!,
               retryLabel: _isAuthError ? 'Sign In Again' : 'Try Again',
-              retryIcon:
-                  _isAuthError ? Icons.login_rounded : Icons.refresh_rounded,
+              retryIcon: _isAuthError
+                  ? Icons.login_rounded
+                  : Icons.refresh_rounded,
               onRetry: () {
                 if (_isAuthError) {
                   widget.onSessionExpired?.call();
-                  Injection.apiClient.onSessionExpired
-                      ?.call('Session expired. Please sign in again.');
+                  Injection.apiClient.onSessionExpired?.call(
+                    'Session expired. Please sign in again.',
+                  );
                 } else {
                   _loadOverviewData(forceRefresh: true);
                 }
@@ -554,10 +608,12 @@ class _OverviewScreenState extends State<OverviewScreen> {
     final activeGroups = _groups.where((g) => !g.isArchived).toList();
     final hasGroups = activeGroups.isNotEmpty;
 
-    final lentCount =
-        _activities.where((act) => act.userNetShare > 0.001).length;
-    final oweCount =
-        _activities.where((act) => act.userNetShare < -0.001).length;
+    final lentCount = _activities
+        .where((act) => act.userNetShare > 0.001)
+        .length;
+    final oweCount = _activities
+        .where((act) => act.userNetShare < -0.001)
+        .length;
 
     final filteredActivities = _activities.where((act) {
       if (_activeFilter == 'LENT') return act.userNetShare > 0.001;
@@ -596,6 +652,34 @@ class _OverviewScreenState extends State<OverviewScreen> {
             onScanReceipt: widget.onScanReceiptTap,
             onCurrencyTap: () => _showCurrencyPicker(context),
           ),
+          if (_lastUpdatedAt != null && !_isRefreshing)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, left: 4, right: 4),
+              child: Row(
+                children: [
+                  Icon(
+                    (_isShowingColdSavedSnapshot ||
+                            _refreshErrorMessage != null)
+                        ? Icons.history_rounded
+                        : Icons.check_circle_outline_rounded,
+                    size: 12,
+                    color: AppColors.textMutedCol(isDark),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    (_isShowingColdSavedSnapshot ||
+                            _refreshErrorMessage != null)
+                        ? 'Saved view • ${_formatLastUpdated(_lastUpdatedAt!)}'
+                        : 'Synced • ${_formatLastUpdated(_lastUpdatedAt!)}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.textMutedCol(isDark),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           const SizedBox(height: AppSpacing.md),
 
           // Section Navigation Pills: Your Groups vs Recent Expenses
@@ -635,8 +719,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
               EmptyStateView(
                 icon: Icons.group_work_outlined,
                 title: 'No Groups Yet',
-                description:
-                    'Create a group first before adding shared expenses or splitting bills with friends.',
+                description: 'Create a group first before adding shared expenses or splitting bills with friends.',
                 buttonLabel: 'Start a new group',
                 onButtonPressed: () => _startNewGroup(context),
               )
@@ -651,7 +734,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
                       onTap: () => widget.onGroupTap?.call(grp),
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 12),
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
                         decoration: BoxDecoration(
                           color: isDark ? AppColors.darkCard : Colors.white,
                           borderRadius: BorderRadius.circular(16),
@@ -692,33 +777,36 @@ class _OverviewScreenState extends State<OverviewScreen> {
                                   const SizedBox(height: 4),
                                   Row(
                                     children: [
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 6,
-                                          vertical: 2,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: GroupStyles.resolve(
+                                      Builder(
+                                        builder: (context) {
+                                          final tagColor = GroupStyles.resolve(
                                             groupId: grp.id,
                                             groupType: grp.type,
                                             iconKey: grp.iconKey,
                                             accentColor: grp.accentColor,
-                                          ).color.withValues(alpha: isDark ? 0.22 : 0.12),
-                                          borderRadius: BorderRadius.circular(6),
-                                        ),
-                                        child: Text(
-                                          grp.type,
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w700,
-                                            color: GroupStyles.resolve(
-                                              groupId: grp.id,
-                                              groupType: grp.type,
-                                              iconKey: grp.iconKey,
-                                              accentColor: grp.accentColor,
-                                            ).color,
-                                          ),
-                                        ),
+                                          ).displayColor(isDark);
+                                          return Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: tagColor.withValues(
+                                                alpha: isDark ? 0.14 : 0.12,
+                                              ),
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              grp.type,
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w700,
+                                                color: tagColor,
+                                              ),
+                                            ),
+                                          );
+                                        },
                                       ),
                                       const SizedBox(width: 6),
                                       Flexible(
@@ -758,22 +846,22 @@ class _OverviewScreenState extends State<OverviewScreen> {
                   onTap: () => _startNewGroup(context),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 14),
+                      horizontal: 16,
+                      vertical: 14,
+                    ),
                     decoration: BoxDecoration(
-                      color: isDark
-                          ? AppColors.darkCard.withOpacity(0.6)
-                          : Colors.white,
+                      color: isDark ? AppColors.darkSurface : Colors.white,
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(
                         color: isDark
-                            ? AppColors.mintAccent.withOpacity(0.4)
-                            : AppColors.forestGreen.withOpacity(0.25),
-                        width: 1.5,
+                            ? AppColors.darkBorder
+                            : AppColors.forestGreen.withValues(alpha: 0.25),
+                        width: isDark ? 1 : 1.5,
                       ),
                       boxShadow: [
                         if (!isDark)
                           BoxShadow(
-                            color: Colors.black.withOpacity(0.03),
+                            color: Colors.black.withValues(alpha: 0.03),
                             blurRadius: 8,
                             offset: const Offset(0, 2),
                           ),
@@ -785,18 +873,15 @@ class _OverviewScreenState extends State<OverviewScreen> {
                         Container(
                           padding: const EdgeInsets.all(6),
                           decoration: BoxDecoration(
-                            color: (isDark
-                                    ? AppColors.mintAccent
-                                    : AppColors.forestGreen)
-                                .withOpacity(0.12),
+                            color: isDark
+                                ? AppColors.darkElevated
+                                : AppColors.forestGreen.withValues(alpha: 0.1),
                             shape: BoxShape.circle,
                           ),
                           child: Icon(
                             Icons.group_add_rounded,
                             size: 18,
-                            color: isDark
-                                ? AppColors.mintAccent
-                                : AppColors.forestGreen,
+                            color: AppColors.accent(isDark),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -804,9 +889,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
                           'Start a new group',
                           style: TextStyle(
                             fontSize: 14,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w600,
                             color: isDark
-                                ? AppColors.mintAccent
+                                ? AppColors.darkTextPrimary
                                 : AppColors.forestGreen,
                             letterSpacing: 0.1,
                           ),
@@ -852,36 +937,33 @@ class _OverviewScreenState extends State<OverviewScreen> {
                   ? EmptyStateView(
                       icon: Icons.filter_alt_off_outlined,
                       title: 'No matching expenses',
-                      description:
-                          'No recent expenses match this filter. Switch back to view all activity.',
+                      description: 'No recent expenses match this filter. Switch back to view all activity.',
                       buttonLabel: 'Show All',
                       onButtonPressed: () =>
                           setState(() => _activeFilter = 'ALL'),
                     )
                   : hasGroups
-                      ? EmptyStateView(
-                          icon: Icons.receipt_long_outlined,
-                          title: 'No expenses recorded yet',
-                          description:
-                              'Tap "+ Add Expense" below to start sharing bills with precision and clarity.',
-                          buttonLabel: 'Add Expense',
-                          onButtonPressed: widget.onAddExpenseTap,
-                        )
-                      : EmptyStateView(
-                          icon: Icons.group_add_outlined,
-                          title: 'Create a Group First',
-                          description:
-                              'A group is required before adding shared expenses. Create your first group to start tracking bills.',
-                          buttonLabel: 'Create Group',
-                          onButtonPressed: () => _startNewGroup(context),
-                        )
+                  ? EmptyStateView(
+                      icon: Icons.receipt_long_outlined,
+                      title: 'No expenses recorded yet',
+                      description: 'Tap "+ Add Expense" below to start sharing bills with precision and clarity.',
+                      buttonLabel: 'Add Expense',
+                      onButtonPressed: widget.onAddExpenseTap,
+                    )
+                  : EmptyStateView(
+                      icon: Icons.group_add_outlined,
+                      title: 'Create a Group First',
+                      description: 'A group is required before adding shared expenses. Create your first group to start tracking bills.',
+                      buttonLabel: 'Create Group',
+                      onButtonPressed: () => _startNewGroup(context),
+                    )
             else ...[
               ...filteredActivities.map((act) {
                 final payerText = act.description.isNotEmpty
                     ? act.description
                     : (act.createdByName.isNotEmpty
-                        ? 'Paid by ${act.createdByName}'
-                        : act.itemType);
+                          ? 'Paid by ${act.createdByName}'
+                          : act.itemType);
                 return Padding(
                   padding: const EdgeInsets.only(bottom: AppSpacing.xs),
                   child: ExpenseRow(
@@ -904,7 +986,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
                 Padding(
                   padding: const EdgeInsets.only(top: AppSpacing.xs),
                   child: OutlinedButton.icon(
-                    onPressed: _isLoadingMoreActivities ? null : _loadMoreActivities,
+                    onPressed: _isLoadingMoreActivities
+                        ? null
+                        : _loadMoreActivities,
                     icon: _isLoadingMoreActivities
                         ? const SizedBox(
                             width: 16,
@@ -913,13 +997,15 @@ class _OverviewScreenState extends State<OverviewScreen> {
                           )
                         : const Icon(Icons.expand_more_rounded),
                     label: Text(
-                      _isLoadingMoreActivities ? 'Loading...' : 'Load More Activity',
+                      _isLoadingMoreActivities
+                          ? 'Loading...'
+                          : 'Load More Activity',
                     ),
                   ),
                 ),
             ],
-            ],
-          const SizedBox(height: 144),
+          ],
+          const SizedBox(height: 128),
         ],
       ),
     );

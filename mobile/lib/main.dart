@@ -28,14 +28,11 @@ Future<void> main() async {
   unawaited(Injection.apiClient.warmUpBackend());
   unawaited(SupabaseService.initialize());
   unawaited(PushNotificationService.initializeClient());
-  await Future.any<void>([
-    Injection.tokenStorage.warmUp(),
-    Future<void>.delayed(const Duration(milliseconds: 550)),
-  ]);
-  final savedThemeRaw = await Injection.tokenStorage.getThemeMode().timeout(
-    const Duration(milliseconds: 250),
-    onTimeout: () => null,
+  await Injection.tokenStorage.warmUp().timeout(
+    const Duration(milliseconds: 700),
+    onTimeout: () {},
   );
+  final savedThemeRaw = Injection.tokenStorage.getCachedThemeModeSync();
   final initialThemeMode = parseThemeModeName(savedThemeRaw);
   StartupPerf.mark('main_init_done');
   runApp(EvenBillApp(useRouter: true, initialThemeMode: initialThemeMode));
