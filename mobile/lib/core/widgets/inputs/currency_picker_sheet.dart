@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../constants/currency_constants.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
@@ -16,7 +17,9 @@ Future<void> showCurrencyPickerSheet({
 
   await showModalBottomSheet<void>(
     context: context,
-    shape: const RoundedRectangleBorder(borderRadius: AppRadius.roundedTopSheet),
+    shape: const RoundedRectangleBorder(
+      borderRadius: AppRadius.roundedTopSheet,
+    ),
     builder: (ctx) => SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -28,7 +31,10 @@ Future<void> showCurrencyPickerSheet({
               children: [
                 Text(
                   title,
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 18,
+                  ),
                 ),
                 Text(
                   badgeText,
@@ -59,7 +65,9 @@ Future<void> showCurrencyPickerSheet({
                     decoration: BoxDecoration(
                       color: isSelected
                           ? AppColors.accentSubtle(isDark)
-                          : (isDark ? AppColors.darkElevated : Colors.grey.shade100),
+                          : (isDark
+                                ? AppColors.darkElevated
+                                : Colors.grey.shade100),
                       shape: BoxShape.circle,
                     ),
                     child: Text(c.flag, style: const TextStyle(fontSize: 20)),
@@ -67,7 +75,9 @@ Future<void> showCurrencyPickerSheet({
                   title: Text(
                     '${c.code} - ${c.name}',
                     style: TextStyle(
-                      fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                      fontWeight: isSelected
+                          ? FontWeight.w800
+                          : FontWeight.w600,
                       color: isSelected ? AppColors.accent(isDark) : null,
                     ),
                   ),

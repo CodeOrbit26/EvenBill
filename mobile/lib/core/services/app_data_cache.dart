@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
+
 import '../models/activity_model.dart';
 import '../models/entitlement_model.dart';
 import '../models/expense_model.dart';
@@ -28,12 +30,7 @@ class GroupDashboardSnapshot {
 }
 
 /// Lifecycle states for loading group availability without confusing loading/errors with 0 groups.
-enum GroupLoadStatus {
-  loading,
-  loadedEmpty,
-  loadedHasGroups,
-  error,
-}
+enum GroupLoadStatus { loading, loadedEmpty, loadedHasGroups, error }
 
 class OverviewCacheSnapshot {
   final ActivitySummaryModel summary;
@@ -125,8 +122,10 @@ class AppDataCache {
   EntitlementModel? get cachedEntitlement => _entitlement;
   DateTime? get profileFetchedAt => _profileFetchedAt;
   List<FriendModel>? get cachedFriends => _friends;
-  List<GroupInvitationModel>? get cachedPendingInvitations => _pendingInvitations;
-  NotificationPreferenceModel? get cachedNotificationPreferences => _notificationPreferences;
+  List<GroupInvitationModel>? get cachedPendingInvitations =>
+      _pendingInvitations;
+  NotificationPreferenceModel? get cachedNotificationPreferences =>
+      _notificationPreferences;
   NotificationFeedPage? get cachedNotificationsFeed => _notificationsFeed;
   int get unreadNotificationsCount => unreadNotificationsNotifier.value;
 
@@ -168,7 +167,8 @@ class AppDataCache {
       final summaryJson = decoded['summary'] as Map<String, dynamic>?;
       if (summaryJson == null) return null;
       final groupsJson = decoded['groups'] as List<dynamic>? ?? const [];
-      final activitiesJson = decoded['activities'] as List<dynamic>? ?? const [];
+      final activitiesJson =
+          decoded['activities'] as List<dynamic>? ?? const [];
       final summary = ActivitySummaryModel.fromJson(summaryJson);
       final groups = groupsJson
           .whereType<Map<String, dynamic>>()
@@ -178,12 +178,14 @@ class AppDataCache {
           .whereType<Map<String, dynamic>>()
           .map(ActivityItemModel.fromJson)
           .toList();
-      final currency = (decoded['currency']?.toString() ?? summary.currency).toUpperCase();
+      final currency = (decoded['currency']?.toString() ?? summary.currency)
+          .toUpperCase();
       final snap = OverviewCacheSnapshot(
         summary: summary,
         activities: List.unmodifiable(activities),
         groups: List.unmodifiable(groups),
-        fetchedAt: DateTime.tryParse(decoded['fetched_at']?.toString() ?? '') ??
+        fetchedAt:
+            DateTime.tryParse(decoded['fetched_at']?.toString() ?? '') ??
             DateTime.fromMillisecondsSinceEpoch(0),
         currency: currency,
         isPersistedColdSnapshot: true,
@@ -213,7 +215,10 @@ class AppDataCache {
         'fetched_at': snapshot.fetchedAt.toIso8601String(),
         'summary': snapshot.summary.toJson(),
         'groups': snapshot.groups.map((g) => g.toJson()).toList(),
-        'activities': snapshot.activities.take(20).map((a) => a.toJson()).toList(),
+        'activities': snapshot.activities
+            .take(20)
+            .map((a) => a.toJson())
+            .toList(),
       });
       await storage.saveOverviewSnapshotJson(uid, payload);
     } catch (_) {}
@@ -226,22 +231,29 @@ class AppDataCache {
 
   bool isProfileFresh() {
     if (_profile == null || _profileFetchedAt == null) return false;
-    return DateTime.now().difference(_profileFetchedAt!) <= defaultStaleDuration;
+    return DateTime.now().difference(_profileFetchedAt!) <=
+        defaultStaleDuration;
   }
 
   bool isFriendsFresh() {
     if (_friends == null || _friendsFetchedAt == null) return false;
-    return DateTime.now().difference(_friendsFetchedAt!) <= defaultStaleDuration;
+    return DateTime.now().difference(_friendsFetchedAt!) <=
+        defaultStaleDuration;
   }
 
   bool isPendingInvitationsFresh() {
-    if (_pendingInvitations == null || _pendingInvitationsFetchedAt == null) return false;
-    return DateTime.now().difference(_pendingInvitationsFetchedAt!) <= defaultStaleDuration;
+    if (_pendingInvitations == null || _pendingInvitationsFetchedAt == null)
+      return false;
+    return DateTime.now().difference(_pendingInvitationsFetchedAt!) <=
+        defaultStaleDuration;
   }
 
   bool isNotificationPreferencesFresh() {
-    if (_notificationPreferences == null || _notificationPreferencesFetchedAt == null) return false;
-    return DateTime.now().difference(_notificationPreferencesFetchedAt!) <= const Duration(seconds: 30);
+    if (_notificationPreferences == null ||
+        _notificationPreferencesFetchedAt == null)
+      return false;
+    return DateTime.now().difference(_notificationPreferencesFetchedAt!) <=
+        const Duration(seconds: 30);
   }
 
   void setFriends(List<FriendModel> friends) {
@@ -250,12 +262,16 @@ class AppDataCache {
   }
 
   List<FriendModel>? cachedSettlementPartners({String? groupId}) {
-    final key = (groupId == null || groupId.trim().isEmpty) ? 'all' : groupId.trim();
+    final key = (groupId == null || groupId.trim().isEmpty)
+        ? 'all'
+        : groupId.trim();
     return _settlementPartnersByScope[key];
   }
 
   bool isSettlementPartnersFresh({String? groupId}) {
-    final key = (groupId == null || groupId.trim().isEmpty) ? 'all' : groupId.trim();
+    final key = (groupId == null || groupId.trim().isEmpty)
+        ? 'all'
+        : groupId.trim();
     final fetched = _settlementPartnersFetchedAt[key];
     if (!_settlementPartnersByScope.containsKey(key) || fetched == null) {
       return false;
@@ -264,7 +280,9 @@ class AppDataCache {
   }
 
   void setSettlementPartners(List<FriendModel> partners, {String? groupId}) {
-    final key = (groupId == null || groupId.trim().isEmpty) ? 'all' : groupId.trim();
+    final key = (groupId == null || groupId.trim().isEmpty)
+        ? 'all'
+        : groupId.trim();
     _settlementPartnersByScope[key] = List.unmodifiable(partners);
     _settlementPartnersFetchedAt[key] = DateTime.now();
   }
@@ -451,8 +469,9 @@ class AppDataCache {
 
   void _syncGroupStatus() {
     if (!_groupsResolved) {
-      groupStatusNotifier.value =
-          _groupsHasError ? GroupLoadStatus.error : GroupLoadStatus.loading;
+      groupStatusNotifier.value = _groupsHasError
+          ? GroupLoadStatus.error
+          : GroupLoadStatus.loading;
       return;
     }
     groupStatusNotifier.value = activeGroups.isEmpty

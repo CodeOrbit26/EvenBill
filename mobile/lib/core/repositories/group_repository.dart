@@ -11,7 +11,9 @@ class GroupRepository {
   Future<List<GroupModel>> listGroups() async {
     final res = await apiClient.get(ApiConstants.groups);
     final list = res as List<dynamic>? ?? [];
-    return list.map((g) => GroupModel.fromJson(g as Map<String, dynamic>)).toList();
+    return list
+        .map((g) => GroupModel.fromJson(g as Map<String, dynamic>))
+        .toList();
   }
 
   Future<GroupDetailModel> getGroupDetails(String groupId) async {
@@ -77,7 +79,10 @@ class GroupRepository {
       data['accent_color'] = accentColor.trim().toUpperCase();
     }
 
-    final res = await apiClient.put('${ApiConstants.groups}$groupId', data: data);
+    final res = await apiClient.put(
+      '${ApiConstants.groups}$groupId',
+      data: data,
+    );
     return GroupModel.fromJson(res as Map<String, dynamic>);
   }
 
@@ -90,7 +95,9 @@ class GroupRepository {
       ApiConstants.resolveGroupMember(groupId),
       data: {'email': cleanEmail},
     );
-    return GroupMemberResolveResult.fromJson(Map<String, dynamic>.from(res as Map));
+    return GroupMemberResolveResult.fromJson(
+      Map<String, dynamic>.from(res as Map),
+    );
   }
 
   Future<bool> deleteGroup(String groupId) async {
@@ -128,18 +135,28 @@ class GroupRepository {
     required String groupId,
     required String userId,
   }) async {
-    final res = await apiClient.delete(ApiConstants.removeGroupMember(groupId, userId));
+    final res = await apiClient.delete(
+      ApiConstants.removeGroupMember(groupId, userId),
+    );
     return res is Map<String, dynamic> && res['removed'] == true;
   }
 
   Future<List<GroupInvitationModel>> listMyPendingInvitations() async {
     final res = await apiClient.get(ApiConstants.pendingInvitations);
     final list = res as List<dynamic>? ?? [];
-    return list.map((i) => GroupInvitationModel.fromJson(Map<String, dynamic>.from(i as Map))).toList();
+    return list
+        .map(
+          (i) => GroupInvitationModel.fromJson(
+            Map<String, dynamic>.from(i as Map),
+          ),
+        )
+        .toList();
   }
 
   Future<bool> declineInvitation(String invitationId) async {
-    final res = await apiClient.post(ApiConstants.declineInvitation(invitationId));
+    final res = await apiClient.post(
+      ApiConstants.declineInvitation(invitationId),
+    );
     return res is Map<String, dynamic> && res['declined'] == true;
   }
 
@@ -155,18 +172,26 @@ class GroupRepository {
   }
 
   Future<List<GroupInvitationModel>> listInvitations(String groupId) async {
-    final res = await apiClient.get('${ApiConstants.groups}$groupId/invitations');
+    final res = await apiClient.get(
+      '${ApiConstants.groups}$groupId/invitations',
+    );
     final list = res as List<dynamic>? ?? [];
-    return list.map((i) => GroupInvitationModel.fromJson(i as Map<String, dynamic>)).toList();
+    return list
+        .map((i) => GroupInvitationModel.fromJson(i as Map<String, dynamic>))
+        .toList();
   }
 
   Future<bool> revokeInvitation(String invitationId) async {
-    final res = await apiClient.post('${ApiConstants.groups}invitations/$invitationId/revoke');
+    final res = await apiClient.post(
+      '${ApiConstants.groups}invitations/$invitationId/revoke',
+    );
     return res is Map<String, dynamic> && res['revoked'] == true;
   }
 
   Future<bool> acceptInvitation(String invitationId) async {
-    final res = await apiClient.post('${ApiConstants.groups}invitations/$invitationId/accept');
+    final res = await apiClient.post(
+      '${ApiConstants.groups}invitations/$invitationId/accept',
+    );
     return res is Map<String, dynamic> && res['accepted'] == true;
   }
 }

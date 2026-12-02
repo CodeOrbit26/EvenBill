@@ -18,9 +18,12 @@ class ApiConstants {
   static String groupDashboard(String groupId) => '/groups/$groupId/dashboard';
   static const String joinGroup = '/groups/join';
   static const String pendingInvitations = '/groups/invitations/pending';
-  static String resolveGroupMember(String groupId) => '/groups/$groupId/members/resolve';
-  static String declineInvitation(String invitationId) => '/groups/invitations/$invitationId/decline';
-  static String removeGroupMember(String groupId, String userId) => '/groups/$groupId/members/$userId';
+  static String resolveGroupMember(String groupId) =>
+      '/groups/$groupId/members/resolve';
+  static String declineInvitation(String invitationId) =>
+      '/groups/invitations/$invitationId/decline';
+  static String removeGroupMember(String groupId, String userId) =>
+      '/groups/$groupId/members/$userId';
   static const String expenses = '/expenses/';
   static const String settlements = '/settlements/';
   static const String notifications = '/notifications/';
@@ -46,10 +49,14 @@ class ApiConstants {
 
   // EvenBill Voice (Phase 1 & Phase 2 Draft Intelligence)
   static const String voiceSessions = '/voice/sessions';
-  static String voiceSessionStatus(String sessionId) => '/voice/sessions/$sessionId';
-  static String voiceSessionEnd(String sessionId) => '/voice/sessions/$sessionId/end';
-  static String voiceSessionTurns(String sessionId) => '/voice/sessions/$sessionId/turns';
-  static String voiceSessionDraft(String sessionId) => '/voice/sessions/$sessionId/draft';
+  static String voiceSessionStatus(String sessionId) =>
+      '/voice/sessions/$sessionId';
+  static String voiceSessionEnd(String sessionId) =>
+      '/voice/sessions/$sessionId/end';
+  static String voiceSessionTurns(String sessionId) =>
+      '/voice/sessions/$sessionId/turns';
+  static String voiceSessionDraft(String sessionId) =>
+      '/voice/sessions/$sessionId/draft';
   static String voiceSessionDraftCancel(String sessionId) =>
       '/voice/sessions/$sessionId/draft/cancel';
 }

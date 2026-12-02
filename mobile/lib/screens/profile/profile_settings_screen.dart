@@ -609,13 +609,15 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                           ClipRRect(
                             borderRadius: BorderRadius.circular(4),
                             child: LinearProgressIndicator(
-                              value: (_entitlement!.dailyUsedInr /
-                                      ((_entitlement!.dailyLimitInr ?? 1500.0) <=
-                                              0
-                                          ? 1500.0
-                                          : (_entitlement!.dailyLimitInr ??
-                                                1500.0)))
-                                  .clamp(0.0, 1.0),
+                              value:
+                                  (_entitlement!.dailyUsedInr /
+                                          ((_entitlement!.dailyLimitInr ??
+                                                      1500.0) <=
+                                                  0
+                                              ? 1500.0
+                                              : (_entitlement!.dailyLimitInr ??
+                                                    1500.0)))
+                                      .clamp(0.0, 1.0),
                               minHeight: 4,
                               backgroundColor: Colors.grey.withValues(
                                 alpha: 0.2,

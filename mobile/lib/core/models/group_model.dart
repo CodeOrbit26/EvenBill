@@ -59,7 +59,9 @@ class GroupModel {
       inviteCode: inviteCode,
       avatarUrl: avatarUrl ?? this.avatarUrl,
       iconKey: clearCustomization ? null : (iconKey ?? this.iconKey),
-      accentColor: clearCustomization ? null : (accentColor ?? this.accentColor),
+      accentColor: clearCustomization
+          ? null
+          : (accentColor ?? this.accentColor),
       createdBy: createdBy,
       isArchived: isArchived ?? this.isArchived,
       memberCount: memberCount ?? this.memberCount,
@@ -82,8 +84,11 @@ class GroupModel {
       createdBy: json['created_by'] as String? ?? '',
       isArchived: json['is_archived'] as bool? ?? false,
       memberCount: json['member_count'] as int? ?? 1,
-      netBalance: double.tryParse(json['net_balance']?.toString() ?? '0') ?? 0.0,
-      createdAt: json['created_at'] != null ? DateTime.tryParse(json['created_at'] as String) : null,
+      netBalance:
+          double.tryParse(json['net_balance']?.toString() ?? '0') ?? 0.0,
+      createdAt: json['created_at'] != null
+          ? DateTime.tryParse(json['created_at'] as String)
+          : null,
     );
   }
 
@@ -134,7 +139,6 @@ class GroupMemberResolveResult {
   }
 }
 
-
 class GroupMemberModel {
   final String id;
   final String userId;
@@ -162,7 +166,9 @@ class GroupMemberModel {
       email: json['email'] as String? ?? '',
       avatarUrl: json['avatar_url'] as String?,
       role: json['role'] as String? ?? 'MEMBER',
-      joinedAt: json['joined_at'] != null ? DateTime.tryParse(json['joined_at'] as String) : null,
+      joinedAt: json['joined_at'] != null
+          ? DateTime.tryParse(json['joined_at'] as String)
+          : null,
     );
   }
 }
@@ -222,7 +228,8 @@ class NetBalanceModel {
     return NetBalanceModel(
       userId: json['user_id'] as String,
       fullName: json['full_name'] as String? ?? 'User',
-      netBalance: double.tryParse(json['net_balance']?.toString() ?? '0') ?? 0.0,
+      netBalance:
+          double.tryParse(json['net_balance']?.toString() ?? '0') ?? 0.0,
       currency: json['currency'] as String? ?? 'USD',
     );
   }

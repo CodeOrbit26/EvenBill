@@ -25,15 +25,13 @@ class PrivacyDataProtectionScreen extends StatelessWidget {
               SettingsDetailParagraph(
                 icon: Icons.person_outline_rounded,
                 title: 'Account & Profile Data',
-                body:
-                    'EvenBill stores your display name, verified email address, optional phone number, avatar reference, and currency/notification preferences so your profile stays synced across sessions.',
+                body: 'EvenBill stores your display name, verified email address, optional phone number, avatar reference, and currency/notification preferences so your profile stays synced across sessions.',
               ),
               Divider(height: 1),
               SettingsDetailParagraph(
                 icon: Icons.account_balance_wallet_outlined,
                 title: 'Groups, Expenses & Settlements',
-                body:
-                    'Shared groups, itemized splits, receipts metadata, settlement entries, and activity summaries are stored in PostgreSQL and scoped strictly to authorized group and bilateral participants.',
+                body: 'Shared groups, itemized splits, receipts metadata, settlement entries, and activity summaries are stored in PostgreSQL and scoped strictly to authorized group and bilateral participants.',
               ),
             ],
           ),
@@ -45,15 +43,13 @@ class PrivacyDataProtectionScreen extends StatelessWidget {
               SettingsDetailParagraph(
                 icon: Icons.lock_outline_rounded,
                 title: 'Authentication & Transport Protection',
-                body:
-                    'Requests communicate with EvenBill production APIs over HTTPS/TLS. Sessions are authenticated by Supabase Auth JWT verification, and sensitive tokens are kept inside encrypted device storage.',
+                body: 'Requests communicate with EvenBill production APIs over HTTPS/TLS. Sessions are authenticated by Supabase Auth JWT verification, and sensitive tokens are kept inside encrypted device storage.',
               ),
               Divider(height: 1),
               SettingsDetailParagraph(
                 icon: Icons.policy_outlined,
                 title: 'Database Isolation & Audit Integrity',
-                body:
-                    'PostgreSQL Row-Level Security (RLS) isolates personal records, while FastAPI validates every financial write so unauthorized users cannot alter group balances or settlement ledgers.',
+                body: 'PostgreSQL Row-Level Security (RLS) isolates personal records, while FastAPI validates every financial write so unauthorized users cannot alter group balances or settlement ledgers.',
               ),
             ],
           ),
@@ -65,15 +61,13 @@ class PrivacyDataProtectionScreen extends StatelessWidget {
               SettingsDetailParagraph(
                 icon: Icons.mic_none_rounded,
                 title: 'Hold-to-Talk Activation Only',
-                body:
-                    'EvenBill Voice never records passively in the background. Audio capture opens only while you press and hold (or deliberately start) a voice session with runtime microphone permission.',
+                body: 'EvenBill Voice never records passively in the background. Audio capture opens only while you press and hold (or deliberately start) a voice session with runtime microphone permission.',
               ),
               Divider(height: 1),
               SettingsDetailParagraph(
                 icon: Icons.fact_check_outlined,
                 title: 'No Automatic Financial Execution',
-                body:
-                    'Spoken expenses and settlement intents only populate draft suggestions or open review forms. Nothing saves to your ledger until you review and confirm explicitly.',
+                body: 'Spoken expenses and settlement intents only populate draft suggestions or open review forms. Nothing saves to your ledger until you review and confirm explicitly.',
               ),
             ],
           ),
@@ -100,8 +94,7 @@ class PrivacyDataProtectionScreen extends StatelessWidget {
               SettingsDetailParagraph(
                 icon: Icons.delete_sweep_outlined,
                 title: 'Account Erasure & Shared Ledger Invariant',
-                body:
-                    'When an account is deleted via the GDPR erasure endpoint, personal profile details and active device push tokens are scrubbed and login access is deactivated, while shared mathematical ledger totals remain consistent for remaining group members.',
+                body: 'When an account is deleted via the GDPR erasure endpoint, personal profile details and active device push tokens are scrubbed and login access is deactivated, while shared mathematical ledger totals remain consistent for remaining group members.',
                 iconColor: AppColors.warningCol(isDark),
               ),
             ],

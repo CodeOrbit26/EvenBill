@@ -46,9 +46,9 @@ class _DataExportSheetState extends State<_DataExportSheet> {
       _errorMessage = null;
     });
     try {
-      final data = await Injection.authRepository
-          .exportUserData()
-          .timeout(const Duration(seconds: 25));
+      final data = await Injection.authRepository.exportUserData().timeout(
+        const Duration(seconds: 25),
+      );
       if (!mounted) return;
       setState(() {
         _exportData = data;
@@ -99,7 +99,9 @@ class _DataExportSheetState extends State<_DataExportSheet> {
       if (mounted) {
         AppSnackbar.showSuccess(
           context,
-          csv ? 'CSV export ready to save or share.' : 'JSON export ready to save or share.',
+          csv
+              ? 'CSV export ready to save or share.'
+              : 'JSON export ready to save or share.',
         );
       }
     } catch (e) {
@@ -122,7 +124,8 @@ class _DataExportSheetState extends State<_DataExportSheet> {
 
     final groupsCount = (_exportData?['groups'] as List?)?.length ?? 0;
     final expensesCount = (_exportData?['expenses'] as List?)?.length ?? 0;
-    final settlementsCount = (_exportData?['settlements'] as List?)?.length ?? 0;
+    final settlementsCount =
+        (_exportData?['settlements'] as List?)?.length ?? 0;
     final receiptsCount = (_exportData?['receipts'] as List?)?.length ?? 0;
 
     return Container(
@@ -153,14 +156,18 @@ class _DataExportSheetState extends State<_DataExportSheet> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Export Your Data', style: AppTypography.titleLarge(isDark)),
+                    Text(
+                      'Export Your Data',
+                      style: AppTypography.titleLarge(isDark),
+                    ),
                     Text(
                       _isPreparing
                           ? 'Preparing your personal archive...'
                           : (_errorMessage != null
-                              ? 'Export interrupted'
-                              : 'Export ready • JSON & CSV'),
-                      style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 12.5),
+                                ? 'Export interrupted'
+                                : 'Export ready • JSON & CSV'),
+                      style: AppTypography.bodyMedium(isDark)
+                          .copyWith(fontSize: 12.5),
                     ),
                   ],
                 ),
@@ -197,19 +204,25 @@ class _DataExportSheetState extends State<_DataExportSheet> {
               decoration: BoxDecoration(
                 color: AppColors.negative(isDark).withValues(alpha: 0.08),
                 borderRadius: AppRadius.roundedMd,
-                border: Border.all(color: AppColors.negative(isDark).withValues(alpha: 0.3)),
+                border: Border.all(
+                  color: AppColors.negative(isDark).withValues(alpha: 0.3),
+                ),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      Icon(Icons.error_outline_rounded, color: AppColors.negative(isDark)),
+                      Icon(
+                        Icons.error_outline_rounded,
+                        color: AppColors.negative(isDark),
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           'Unable to prepare export',
-                          style: AppTypography.titleLarge(isDark).copyWith(fontSize: 15),
+                          style: AppTypography.titleLarge(isDark)
+                              .copyWith(fontSize: 15),
                         ),
                       ),
                     ],
@@ -217,7 +230,8 @@ class _DataExportSheetState extends State<_DataExportSheet> {
                   const SizedBox(height: 8),
                   Text(
                     _errorMessage!,
-                    style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 12.5),
+                    style: AppTypography.bodyMedium(isDark)
+                        .copyWith(fontSize: 12.5),
                   ),
                   const SizedBox(height: 14),
                   SizedBox(
@@ -238,7 +252,10 @@ class _DataExportSheetState extends State<_DataExportSheet> {
               children: [
                 _CountChip(label: '$groupsCount Groups', isDark: isDark),
                 _CountChip(label: '$expensesCount Expenses', isDark: isDark),
-                _CountChip(label: '$settlementsCount Settlements', isDark: isDark),
+                _CountChip(
+                  label: '$settlementsCount Settlements',
+                  isDark: isDark,
+                ),
                 _CountChip(label: '$receiptsCount Receipts', isDark: isDark),
               ],
             ),
@@ -248,7 +265,9 @@ class _DataExportSheetState extends State<_DataExportSheet> {
               constraints: const BoxConstraints(maxHeight: 190),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: (isDark ? AppColors.darkBackground : AppColors.warmBackground),
+                color: (isDark
+                    ? AppColors.darkBackground
+                    : AppColors.warmBackground),
                 borderRadius: AppRadius.roundedMd,
                 border: Border.all(color: border),
               ),
@@ -260,7 +279,9 @@ class _DataExportSheetState extends State<_DataExportSheet> {
                   style: TextStyle(
                     fontFamily: 'monospace',
                     fontSize: 11,
-                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                    color: isDark
+                        ? AppColors.darkTextSecondary
+                        : AppColors.lightTextSecondary,
                   ),
                 ),
               ),
@@ -272,11 +293,19 @@ class _DataExportSheetState extends State<_DataExportSheet> {
                   child: ElevatedButton.icon(
                     key: const Key('export_save_json_button'),
                     style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 12,
+                      ),
                     ),
-                    onPressed: _isSavingFile ? null : () => _downloadOrShare(csv: false),
+                    onPressed: _isSavingFile
+                        ? null
+                        : () => _downloadOrShare(csv: false),
                     icon: const Icon(Icons.download_rounded, size: 17),
-                    label: const Text('Save JSON', overflow: TextOverflow.ellipsis),
+                    label: const Text(
+                      'Save JSON',
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -284,11 +313,19 @@ class _DataExportSheetState extends State<_DataExportSheet> {
                   child: OutlinedButton.icon(
                     key: const Key('export_save_csv_button'),
                     style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 12,
+                      ),
                     ),
-                    onPressed: _isSavingFile ? null : () => _downloadOrShare(csv: true),
+                    onPressed: _isSavingFile
+                        ? null
+                        : () => _downloadOrShare(csv: true),
                     icon: const Icon(Icons.table_chart_outlined, size: 17),
-                    label: const Text('Save CSV', overflow: TextOverflow.ellipsis),
+                    label: const Text(
+                      'Save CSV',
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
               ],
@@ -301,7 +338,10 @@ class _DataExportSheetState extends State<_DataExportSheet> {
                 onPressed: () async {
                   await Clipboard.setData(ClipboardData(text: _prettyJson));
                   if (mounted) {
-                    AppSnackbar.showSuccess(context, 'Export JSON copied to clipboard.');
+                    AppSnackbar.showSuccess(
+                      context,
+                      'Export JSON copied to clipboard.',
+                    );
                   }
                 },
                 icon: const Icon(Icons.copy_rounded, size: 17),
@@ -328,14 +368,18 @@ class _CountChip extends StatelessWidget {
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkBackground : AppColors.warmBackground,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+        ),
       ),
       child: Text(
         label,
         style: TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.w600,
-          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+          color: isDark
+              ? AppColors.darkTextPrimary
+              : AppColors.lightTextPrimary,
         ),
       ),
     );

@@ -4,18 +4,12 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import 'settings_section_widgets.dart';
 
-enum LegalDocumentType {
-  termsOfService,
-  privacyPolicy,
-}
+enum LegalDocumentType { termsOfService, privacyPolicy }
 
 class LegalDocumentScreen extends StatelessWidget {
   final LegalDocumentType documentType;
 
-  const LegalDocumentScreen({
-    super.key,
-    required this.documentType,
-  });
+  const LegalDocumentScreen({super.key, required this.documentType});
 
   @override
   Widget build(BuildContext context) {
@@ -73,8 +67,7 @@ class LegalDocumentScreen extends StatelessWidget {
           SettingsDetailParagraph(
             icon: Icons.calculate_outlined,
             title: 'Expense Tracking & Ledger Tool Only',
-            body:
-                'EvenBill helps groups and friends record shared bills, track multi-currency balances, and calculate settlement amounts. EvenBill is not a bank, digital wallet, escrow agent, payment transmitter, or financial institution.',
+            body: 'EvenBill helps groups and friends record shared bills, track multi-currency balances, and calculate settlement amounts. EvenBill is not a bank, digital wallet, escrow agent, payment transmitter, or financial institution.',
           ),
         ],
       ),
@@ -85,8 +78,7 @@ class LegalDocumentScreen extends StatelessWidget {
           SettingsDetailParagraph(
             icon: Icons.badge_outlined,
             title: 'Accurate Membership Identity',
-            body:
-                'You are responsible for maintaining accurate email and profile details associated with your authenticated Supabase account and keeping your login credentials and devices secure.',
+            body: 'You are responsible for maintaining accurate email and profile details associated with your authenticated Supabase account and keeping your login credentials and devices secure.',
           ),
         ],
       ),
@@ -97,8 +89,7 @@ class LegalDocumentScreen extends StatelessWidget {
           SettingsDetailParagraph(
             icon: Icons.handshake_outlined,
             title: 'Manual Settlement Recording',
-            body:
-                'Recording a settlement in EvenBill updates your shared group or bilateral balance ledger based on entries confirmed by participating members. Transfers completed via UPI, cash, bank transfer, or third-party payment apps occur directly between members outside EvenBill.',
+            body: 'Recording a settlement in EvenBill updates your shared group or bilateral balance ledger based on entries confirmed by participating members. Transfers completed via UPI, cash, bank transfer, or third-party payment apps occur directly between members outside EvenBill.',
           ),
         ],
       ),
@@ -109,8 +100,7 @@ class LegalDocumentScreen extends StatelessWidget {
           SettingsDetailParagraph(
             icon: Icons.record_voice_over_outlined,
             title: 'User Review Required',
-            body:
-                'EvenBill Voice parses spoken amounts, descriptions, and split intent into draft entries for convenience. You must verify all prefilled amounts, participants, currencies, and settlement partners before saving.',
+            body: 'EvenBill Voice parses spoken amounts, descriptions, and split intent into draft entries for convenience. You must verify all prefilled amounts, participants, currencies, and settlement partners before saving.',
           ),
         ],
       ),
@@ -121,8 +111,7 @@ class LegalDocumentScreen extends StatelessWidget {
           SettingsDetailParagraph(
             icon: Icons.shield_outlined,
             title: 'Permitted Conduct & Service Modifications',
-            body:
-                'Do not attempt unauthorized access, automated abuse, or tampering with other users\' groups or ledgers. Service features, API quotas, and Pro entitlements may evolve over time.',
+            body: 'Do not attempt unauthorized access, automated abuse, or tampering with other users\' groups or ledgers. Service features, API quotas, and Pro entitlements may evolve over time.',
           ),
         ],
       ),
@@ -137,8 +126,7 @@ class LegalDocumentScreen extends StatelessWidget {
           SettingsDetailParagraph(
             icon: Icons.folder_shared_outlined,
             title: 'Account & Shared Ledger Records',
-            body:
-                'We process your authenticated account identifier, email address, display name, optional phone number, avatar URL, preferred currency, groups, expenses, splits, receipts metadata, settlement entries, and notification preferences.',
+            body: 'We process your authenticated account identifier, email address, display name, optional phone number, avatar URL, preferred currency, groups, expenses, splits, receipts metadata, settlement entries, and notification preferences.',
           ),
         ],
       ),
@@ -149,8 +137,7 @@ class LegalDocumentScreen extends StatelessWidget {
           SettingsDetailParagraph(
             icon: Icons.mic_outlined,
             title: 'User-Initiated Voice Sessions',
-            body:
-                'Microphone access is requested only when you actively engage Hold-to-Talk voice features. Temporary voice audio and turn transcripts are processed to construct editable drafts and are not used to create unconfirmed ledger writes.',
+            body: 'Microphone access is requested only when you actively engage Hold-to-Talk voice features. Temporary voice audio and turn transcripts are processed to construct editable drafts and are not used to create unconfirmed ledger writes.',
           ),
         ],
       ),
@@ -161,8 +148,7 @@ class LegalDocumentScreen extends StatelessWidget {
           SettingsDetailParagraph(
             icon: Icons.notifications_none_rounded,
             title: 'In-App & Push Delivery Preferences',
-            body:
-                'In-app notifications stay scoped to your account and honor your category toggles. When Firebase Cloud Messaging (FCM) is configured and you grant device notification permission, your device registration token is stored while signed in and deactivated upon sign-out.',
+            body: 'In-app notifications stay scoped to your account and honor your category toggles. When Firebase Cloud Messaging (FCM) is configured and you grant device notification permission, your device registration token is stored while signed in and deactivated upon sign-out.',
           ),
         ],
       ),
@@ -173,8 +159,7 @@ class LegalDocumentScreen extends StatelessWidget {
           SettingsDetailParagraph(
             icon: Icons.dns_outlined,
             title: 'Infrastructure & Processors',
-            body:
-                'EvenBill relies on Supabase (authentication & PostgreSQL database), Render (backend API & Redis caching), OpenAI (optional voice session and receipt/draft parsing), and Google/Apple push/OAuth services when enabled.',
+            body: 'EvenBill relies on Supabase (authentication & PostgreSQL database), Render (backend API & Redis caching), OpenAI (optional voice session and receipt/draft parsing), and Google/Apple push/OAuth services when enabled.',
           ),
         ],
       ),
@@ -185,8 +170,7 @@ class LegalDocumentScreen extends StatelessWidget {
           SettingsDetailParagraph(
             icon: Icons.download_done_rounded,
             title: 'Export & Account Deletion',
-            body:
-                'You can export your authorized account ledger in JSON or CSV formats from Settings. Account deletion scrubs your personal profile fields and deactivates login and push device tokens while retaining anonymized transaction integrity for remaining group members.',
+            body: 'You can export your authorized account ledger in JSON or CSV formats from Settings. Account deletion scrubs your personal profile fields and deactivates login and push device tokens while retaining anonymized transaction integrity for remaining group members.',
           ),
         ],
       ),

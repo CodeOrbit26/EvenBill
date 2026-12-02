@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../core/constants/group_styles.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
@@ -35,7 +36,9 @@ class GroupAppearancePicker extends StatelessWidget {
       iconKey: selectedIconKey,
       accentColor: selectedAccentColor,
     );
-    final displayTitle = previewName.trim().isEmpty ? 'Untitled Group' : previewName.trim();
+    final displayTitle = previewName.trim().isEmpty
+        ? 'Untitled Group'
+        : previewName.trim();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -68,7 +71,8 @@ class GroupAppearancePicker extends StatelessWidget {
                       displayTitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTypography.titleMedium(isDark).copyWith(fontSize: 15),
+                      style: AppTypography.titleMedium(isDark)
+                          .copyWith(fontSize: 15),
                     ),
                     const SizedBox(height: 2),
                     Text(
@@ -106,7 +110,8 @@ class GroupAppearancePicker extends StatelessWidget {
             itemBuilder: (_, idx) {
               final opt = GroupStyles.colorOptions[idx];
               final isSelected =
-                  (selectedAccentColor ?? '').toUpperCase() == opt.hex.toUpperCase();
+                  (selectedAccentColor ?? '').toUpperCase() ==
+                  opt.hex.toUpperCase();
               return GestureDetector(
                 onTap: () => onAccentChanged(isSelected ? null : opt.hex),
                 child: Semantics(
@@ -126,7 +131,11 @@ class GroupAppearancePicker extends StatelessWidget {
                       ),
                     ),
                     child: isSelected
-                        ? const Icon(Icons.check_rounded, size: 18, color: Colors.white)
+                        ? const Icon(
+                            Icons.check_rounded,
+                            size: 18,
+                            color: Colors.white,
+                          )
                         : null,
                   ),
                 ),
@@ -147,23 +156,31 @@ class GroupAppearancePicker extends StatelessWidget {
             itemBuilder: (_, idx) {
               final opt = GroupStyles.iconOptions[idx];
               final isSelected =
-                  (selectedIconKey ?? '').toLowerCase() == opt.key.toLowerCase();
+                  (selectedIconKey ?? '').toLowerCase() ==
+                  opt.key.toLowerCase();
               return InkWell(
                 onTap: () => onIconChanged(isSelected ? null : opt.key),
                 borderRadius: BorderRadius.circular(12),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
                   decoration: BoxDecoration(
                     color: isSelected
                         ? (isDark
-                            ? AppColors.darkAccentSubtle
-                            : resolved.color.withValues(alpha: 0.16))
-                        : (isDark ? AppColors.darkCard : AppColors.lightCardSubtle),
+                              ? AppColors.darkAccentSubtle
+                              : resolved.color.withValues(alpha: 0.16))
+                        : (isDark
+                              ? AppColors.darkCard
+                              : AppColors.lightCardSubtle),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
                       color: isSelected
                           ? (isDark ? AppColors.darkAccent : resolved.color)
-                          : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                          : (isDark
+                                ? AppColors.darkBorder
+                                : AppColors.lightBorder),
                     ),
                   ),
                   child: Row(
@@ -174,17 +191,23 @@ class GroupAppearancePicker extends StatelessWidget {
                         size: 18,
                         color: isSelected
                             ? (isDark ? AppColors.darkAccent : resolved.color)
-                            : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+                            : (isDark
+                                  ? AppColors.darkTextSecondary
+                                  : AppColors.lightTextSecondary),
                       ),
                       const SizedBox(width: 5),
                       Text(
                         opt.label,
                         style: TextStyle(
                           fontSize: 12,
-                          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                          fontWeight: isSelected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
                           color: isSelected
                               ? (isDark ? Colors.white : resolved.color)
-                              : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+                              : (isDark
+                                    ? AppColors.darkTextSecondary
+                                    : AppColors.lightTextSecondary),
                         ),
                       ),
                     ],
