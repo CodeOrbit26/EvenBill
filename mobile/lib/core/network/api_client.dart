@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:dio/dio.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../constants/api_constants.dart';
 import '../services/startup_perf.dart';
 import '../services/supabase_service.dart';
@@ -13,6 +15,7 @@ class ApiException implements Exception {
   final int? statusCode;
   final dynamic details;
   final bool isConnectionError;
+  final bool isTimeout;
   final bool isAuthError;
   final bool isForbidden;
 
@@ -21,9 +24,13 @@ class ApiException implements Exception {
     this.statusCode,
     this.details,
     this.isConnectionError = false,
+    this.isTimeout = false,
     this.isAuthError = false,
     this.isForbidden = false,
   });
+
+  bool get isNotFound => statusCode == 404;
+  bool get isServerError => statusCode != null && statusCode! >= 500;
 
   @override
   String toString() => message;
@@ -48,20 +55,21 @@ class ApiClient {
     Dio? customDio,
     TokenStorage? customTokenStorage,
     this.onSessionExpired,
-  })  : tokenStorage = customTokenStorage ?? TokenStorage(),
-        dio = customDio ??
-            Dio(
-              BaseOptions(
-                baseUrl: ApiConstants.baseUrl,
-                connectTimeout: const Duration(seconds: 30),
-                sendTimeout: const Duration(seconds: 30),
-                receiveTimeout: const Duration(seconds: 65),
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Accept': 'application/json',
-                },
-              ),
-            ) {
+  }) : tokenStorage = customTokenStorage ?? TokenStorage(),
+       dio =
+           customDio ??
+           Dio(
+             BaseOptions(
+               baseUrl: ApiConstants.baseUrl,
+               connectTimeout: const Duration(seconds: 30),
+               sendTimeout: const Duration(seconds: 30),
+               receiveTimeout: const Duration(seconds: 65),
+               headers: {
+                 'Content-Type': 'application/json',
+                 'Accept': 'application/json',
+               },
+             ),
+           ) {
     _setupInterceptors();
   }
 
@@ -101,10 +109,13 @@ class ApiClient {
     final client = SupabaseService.client;
     final hasSupabaseSession = client?.auth.currentSession != null;
 
-    if (!hasSupabaseSession && (storedRefresh == null || storedRefresh.isEmpty)) {
+    if (!hasSupabaseSession &&
+        (storedRefresh == null || storedRefresh.isEmpty)) {
       if (clearSessionOnRejection && hadAccess) {
         await tokenStorage.clearAll();
-        onSessionExpired?.call('Your session has expired. Please sign in again.');
+        onSessionExpired?.call(
+          'Your session has expired. Please sign in again.',
+        );
       }
       return null;
     }
@@ -142,7 +153,8 @@ class ApiClient {
       }
 
       // 2. Fall back to backend refresh for legacy JWT sessions or uninitialized Supabase tests
-      final shouldTryBackendRefresh = (newAccess == null || newAccess.isEmpty) &&
+      final shouldTryBackendRefresh =
+          (newAccess == null || newAccess.isEmpty) &&
           !isNetworkFailure &&
           storedRefresh != null &&
           storedRefresh.isNotEmpty &&
@@ -165,12 +177,16 @@ class ApiClient {
           );
 
           if (res.statusCode == 200 && res.data != null) {
-            final data = res.data is Map<String, dynamic> && res.data.containsKey('data')
+            final data =
+                res.data is Map<String, dynamic> && res.data.containsKey('data')
                 ? res.data['data']
                 : res.data;
             newAccess = data['access_token'] as String;
             final newRefresh = data['refresh_token'] as String;
-            await tokenStorage.saveTokens(accessToken: newAccess, refreshToken: newRefresh);
+            await tokenStorage.saveTokens(
+              accessToken: newAccess,
+              refreshToken: newRefresh,
+            );
           }
         } on DioException catch (e) {
           if (e.type == DioExceptionType.connectionTimeout ||
@@ -190,14 +206,18 @@ class ApiClient {
       completer.complete(null);
       if (!isNetworkFailure && clearSessionOnRejection && hadAccess) {
         await tokenStorage.clearAll();
-        onSessionExpired?.call('Your session has expired. Please sign in again.');
+        onSessionExpired?.call(
+          'Your session has expired. Please sign in again.',
+        );
       }
       return null;
     } catch (_) {
       completer.complete(null);
       if (clearSessionOnRejection && hadAccess) {
         await tokenStorage.clearAll();
-        onSessionExpired?.call('Your session has expired. Please sign in again.');
+        onSessionExpired?.call(
+          'Your session has expired. Please sign in again.',
+        );
       }
       return null;
     } finally {
@@ -210,7 +230,8 @@ class ApiClient {
       InterceptorsWrapper(
         onRequest: (options, handler) async {
           StartupPerf.recordStartupApiCall(options.path);
-          final isPublicAuth = options.path.contains('/auth/login') ||
+          final isPublicAuth =
+              options.path.contains('/auth/login') ||
               options.path.contains('/auth/register') ||
               options.path.contains('/auth/refresh') ||
               options.path.contains('/auth/oauth') ||
@@ -238,15 +259,19 @@ class ApiClient {
           return handler.next(options);
         },
         onError: (DioException error, handler) async {
-          final isAuthEndpoint = error.requestOptions.path.contains('/auth/login') ||
+          final isAuthEndpoint =
+              error.requestOptions.path.contains('/auth/login') ||
               error.requestOptions.path.contains('/auth/register') ||
               error.requestOptions.path.contains('/auth/refresh') ||
               error.requestOptions.path.contains('/auth/oauth') ||
               error.requestOptions.path.contains('/auth/logout');
-          final alreadyRetried = error.requestOptions.extra['_authRetried'] == true;
+          final alreadyRetried =
+              error.requestOptions.extra['_authRetried'] == true;
 
           // Automatic token refresh on 401 for protected endpoints (at most once per request)
-          if (error.response?.statusCode == 401 && !isAuthEndpoint && !alreadyRetried) {
+          if (error.response?.statusCode == 401 &&
+              !isAuthEndpoint &&
+              !alreadyRetried) {
             try {
               final newAccess = await _refreshTokenSingleFlight(
                 clearSessionOnRejection: true,
@@ -269,13 +294,32 @@ class ApiClient {
   ApiException _handleError(dynamic error) {
     if (error is ApiException) return error;
 
+    if (error is TimeoutException) {
+      return ApiException(
+        'Request timed out while waiting for EvenBill server.',
+        isConnectionError: true,
+        isTimeout: true,
+      );
+    }
+
     if (error is DioException) {
       final res = error.response;
       final statusCode = res?.statusCode;
-      final isConnection = error.type == DioExceptionType.connectionTimeout ||
+      final isTimeoutError =
+          error.type == DioExceptionType.connectionTimeout ||
           error.type == DioExceptionType.receiveTimeout ||
-          error.type == DioExceptionType.sendTimeout ||
-          error.type == DioExceptionType.connectionError;
+          error.type == DioExceptionType.sendTimeout;
+      final isConnection =
+          isTimeoutError || error.type == DioExceptionType.connectionError;
+
+      if (isTimeoutError) {
+        return ApiException(
+          'Request timed out while contacting EvenBill server. Please try again.',
+          statusCode: statusCode,
+          isConnectionError: true,
+          isTimeout: true,
+        );
+      }
 
       if (isConnection) {
         return ApiException(
@@ -285,26 +329,26 @@ class ApiClient {
         );
       }
 
-      if (res != null && res.data is Map<String, dynamic>) {
-        final data = res.data as Map<String, dynamic>;
+      if (res != null && res.data is Map) {
+        final data = Map<String, dynamic>.from(res.data as Map);
         String? message;
         if (data.containsKey('detail') && data['detail'] != null) {
           final rawDetail = data['detail'];
-          if (rawDetail is Map<String, dynamic> && rawDetail['detail'] != null) {
+          if (rawDetail is Map && rawDetail['detail'] != null) {
             message = rawDetail['detail'].toString();
           } else {
             message = rawDetail.toString();
           }
         } else if (data.containsKey('error') && data['error'] != null) {
           final rawError = data['error'];
-          if (rawError is Map<String, dynamic> && rawError['detail'] != null) {
+          if (rawError is Map && rawError['detail'] != null) {
             message = rawError['detail'].toString();
           } else {
             message = rawError.toString();
           }
         }
 
-        if (message != null) {
+        if (message != null && message.trim().isNotEmpty) {
           return ApiException(
             message,
             statusCode: statusCode,
@@ -331,6 +375,20 @@ class ApiClient {
         );
       }
 
+      if (statusCode == 404) {
+        return ApiException(
+          'Requested endpoint or resource was not found (HTTP 404).',
+          statusCode: 404,
+        );
+      }
+
+      if (statusCode != null && statusCode >= 500) {
+        return ApiException(
+          'EvenBill server encountered an error (HTTP $statusCode). Please try again shortly.',
+          statusCode: statusCode,
+        );
+      }
+
       return ApiException(
         error.message ?? 'A network error occurred. Please try again.',
         statusCode: statusCode,
@@ -339,7 +397,10 @@ class ApiClient {
     return ApiException(error.toString());
   }
 
-  Future<dynamic> get(String path, {Map<String, dynamic>? queryParameters}) async {
+  Future<dynamic> get(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+  }) async {
     try {
       final res = await dio.get(path, queryParameters: queryParameters);
       return _extractData(res);
@@ -368,27 +429,51 @@ class ApiClient {
     }
   }
 
-  Future<dynamic> post(String path, {dynamic data, Map<String, dynamic>? queryParameters}) async {
+  Future<dynamic> post(
+    String path, {
+    dynamic data,
+    Map<String, dynamic>? queryParameters,
+  }) async {
     try {
-      final res = await dio.post(path, data: data, queryParameters: queryParameters);
+      final res = await dio.post(
+        path,
+        data: data,
+        queryParameters: queryParameters,
+      );
       return _extractData(res);
     } catch (e) {
       throw _handleError(e);
     }
   }
 
-  Future<dynamic> put(String path, {dynamic data, Map<String, dynamic>? queryParameters}) async {
+  Future<dynamic> put(
+    String path, {
+    dynamic data,
+    Map<String, dynamic>? queryParameters,
+  }) async {
     try {
-      final res = await dio.put(path, data: data, queryParameters: queryParameters);
+      final res = await dio.put(
+        path,
+        data: data,
+        queryParameters: queryParameters,
+      );
       return _extractData(res);
     } catch (e) {
       throw _handleError(e);
     }
   }
 
-  Future<dynamic> delete(String path, {dynamic data, Map<String, dynamic>? queryParameters}) async {
+  Future<dynamic> delete(
+    String path, {
+    dynamic data,
+    Map<String, dynamic>? queryParameters,
+  }) async {
     try {
-      final res = await dio.delete(path, data: data, queryParameters: queryParameters);
+      final res = await dio.delete(
+        path,
+        data: data,
+        queryParameters: queryParameters,
+      );
       return _extractData(res);
     } catch (e) {
       throw _handleError(e);

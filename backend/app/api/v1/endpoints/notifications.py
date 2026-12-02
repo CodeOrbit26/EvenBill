@@ -57,6 +57,7 @@ def _serialize_notification(n: Notification) -> NotificationResponse:
     )
 
 
+@router.get("", response_model=APIResponse[NotificationListResponse], include_in_schema=False)
 @router.get("/", response_model=APIResponse[NotificationListResponse])
 async def list_notifications(
     unread_only: bool = Query(False, description="Return only unread notifications"),

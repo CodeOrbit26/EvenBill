@@ -1,8 +1,11 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../../core/di/injection.dart';
 import '../../core/models/group_invitation_model.dart';
 import '../../core/models/notification_model.dart';
+import '../../core/network/api_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -40,6 +43,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   bool _hasCachedContent = false;
   bool _unreadOnly = false;
   bool _pushConfigured = false;
+  String _errorTitle = 'Unable to Load Notifications';
   String? _errorMessage;
   List<AppNotificationModel> _items = [];
   List<GroupInvitationModel> _pendingInvitations = [];
@@ -68,19 +72,36 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         _isRefreshing = true;
       } else {
         _isLoading = true;
+        _errorTitle = 'Unable to Load Notifications';
         _errorMessage = null;
       }
     });
 
     try {
+      final useFreshInvites =
+          Injection.dataCache.isPendingInvitationsFresh() &&
+          Injection.dataCache.cachedPendingInvitations != null;
+      final Future<List<GroupInvitationModel>> pendingFuture = useFreshInvites
+          ? Future<List<GroupInvitationModel>>.value(
+              Injection.dataCache.cachedPendingInvitations!,
+            )
+          : Injection.dataCache
+                .deduplicate(
+                  'pending_invitations',
+                  () => Injection.groupRepository.listMyPendingInvitations(),
+                )
+                .timeout(_timeout)
+                .catchError((_) => <GroupInvitationModel>[]);
+
       final results = await Future.wait([
         Injection.notificationRepository
-            .listNotifications(unreadOnly: _unreadOnly, limit: _pageSize, offset: 0)
+            .listNotifications(
+              unreadOnly: _unreadOnly,
+              limit: _pageSize,
+              offset: 0,
+            )
             .timeout(_timeout),
-        Injection.groupRepository
-            .listMyPendingInvitations()
-            .timeout(_timeout)
-            .catchError((_) => <GroupInvitationModel>[]),
+        pendingFuture,
       ]);
 
       final feed = results[0] as NotificationFeedPage;
@@ -102,20 +123,98 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           _hasCachedContent = true;
           _isLoading = false;
           _isRefreshing = false;
+          _errorTitle = 'Unable to Load Notifications';
           _errorMessage = null;
         });
       }
     } catch (e) {
+      final (title, detail) = _classifyLoadError(e);
       if (mounted) {
         setState(() {
           _isLoading = false;
           _isRefreshing = false;
           if (!_hasCachedContent) {
-            _errorMessage = e.toString();
+            _errorTitle = title;
+            _errorMessage = detail;
           }
         });
       }
     }
+  }
+
+  static (String title, String message) _classifyLoadError(Object error) {
+    if (error is TimeoutException) {
+      return (
+        'Request Timed Out',
+        'The server took too long to respond. Tap Try Again in a few seconds.',
+      );
+    }
+    if (error is ApiException) {
+      final status = error.statusCode;
+      if (error.isAuthError || status == 401) {
+        return (
+          'Session Expired',
+          'Your session expired or requires authentication (HTTP 401). Please sign in again.',
+        );
+      }
+      if (error.isForbidden || status == 403) {
+        return (
+          'Access Denied',
+          'You do not have permission to view notifications (HTTP 403).',
+        );
+      }
+      if (error.isNotFound || status == 404) {
+        final raw = error.message.trim();
+        final lower = raw.toLowerCase();
+        if (lower.contains('account does not exist') ||
+            lower.contains('user profile') ||
+            lower.contains('user account') ||
+            lower.contains('profile not found')) {
+          return (
+            'Account Profile Not Found',
+            'Your authenticated user profile was not found on the server (HTTP 404). Please complete account setup or sign in again.',
+          );
+        }
+        if (lower == 'notification not found') {
+          return ('Notification Not Found', raw);
+        }
+        final detail = (lower == 'not found' || lower.isEmpty)
+            ? 'The server returned HTTP 404 (Not Found) for the notifications endpoint. Ensure the latest backend routes are deployed.'
+            : raw;
+        return ('Notifications Endpoint Unavailable', detail);
+      }
+      if (error.isServerError || (status != null && status >= 500)) {
+        return (
+          'Server Error',
+          'EvenBill server encountered an internal error (HTTP ${status ?? 500}). Please try again shortly.',
+        );
+      }
+      if (error.isTimeout) {
+        return (
+          'Request Timed Out',
+          'The server took too long to respond. Tap Try Again in a few seconds.',
+        );
+      }
+      if (error.isConnectionError) {
+        return (
+          'Connection Error',
+          'Unable to reach the EvenBill server. Check your internet connection and try again.',
+        );
+      }
+      return ('Unable to Load Notifications', error.message);
+    }
+    final text = error.toString();
+    if (text.contains('SocketException') ||
+        text.contains('Connection refused')) {
+      return (
+        'Connection Error',
+        'Unable to reach the EvenBill server. Check your internet connection and try again.',
+      );
+    }
+    return (
+      'Unable to Load Notifications',
+      text.replaceFirst(RegExp(r'^Exception:\s*'), ''),
+    );
   }
 
   Future<void> _loadMore() async {
@@ -131,10 +230,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           .timeout(_timeout);
       if (mounted) {
         final seen = _items.map((n) => n.id).toSet();
-        final next = [
-          ..._items,
-          ...feed.items.where((n) => seen.add(n.id)),
-        ];
+        final next = [..._items, ...feed.items.where((n) => seen.add(n.id))];
         setState(() {
           _items = next;
           _hasMore = feed.hasMore;
@@ -144,7 +240,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isLoadingMore = false);
-        AppSnackbar.showError(context, 'Could not load older notifications: $e');
+        AppSnackbar.showError(
+          context,
+          'Could not load older notifications: $e',
+        );
       }
     }
   }
@@ -169,13 +268,17 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     if (!notif.isRead) {
       setState(() {
         _items = _items
-            .map((item) => item.id == notif.id
-                ? item.copyWith(isRead: true, readAt: DateTime.now())
-                : item)
+            .map(
+              (item) => item.id == notif.id
+                  ? item.copyWith(isRead: true, readAt: DateTime.now())
+                  : item,
+            )
             .toList();
       });
       try {
-        await Injection.notificationRepository.markAsRead(notif.id).timeout(_timeout);
+        await Injection.notificationRepository
+            .markAsRead(notif.id)
+            .timeout(_timeout);
         final nextUnread = _items.where((n) => !n.isRead).length;
         Injection.dataCache.setUnreadNotificationsCount(nextUnread);
       } catch (_) {}
@@ -187,7 +290,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         notif.notificationType == 'GROUP_MEMBER_REMOVED' ||
         (notif.notificationType == 'GROUP_MEMBERSHIP_CHANGED' &&
             notif.metadata['change']?.toString() == 'REMOVED');
-    final matchingPendingInvite = notif.notificationType == 'GROUP_INVITATION_SENT'
+    final matchingPendingInvite =
+        notif.notificationType == 'GROUP_INVITATION_SENT'
         ? _pendingInvitations.where((inv) {
             if (notif.invitationId != null && notif.invitationId!.isNotEmpty) {
               return inv.id == notif.invitationId;
@@ -198,7 +302,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
     if (matchingPendingInvite != null) {
       if (mounted) {
-        _showNotificationDetailsSheet(notif, pendingInvite: matchingPendingInvite);
+        _showNotificationDetailsSheet(
+          notif,
+          pendingInvite: matchingPendingInvite,
+        );
       }
       return;
     }
@@ -210,9 +317,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       return;
     }
 
-    if (eid != null &&
-        eid.isNotEmpty &&
-        widget.onOpenExpense != null) {
+    if (eid != null && eid.isNotEmpty && widget.onOpenExpense != null) {
       widget.onOpenExpense!(eid, gid);
       return;
     }
@@ -230,7 +335,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     GroupInvitationModel? pendingInvite,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+    final accent = AppColors.accent(isDark);
     showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(
@@ -246,13 +351,18 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               children: [
                 CircleAvatar(
                   backgroundColor: accent.withValues(alpha: 0.14),
-                  child: Icon(_iconForType(notif.notificationType), color: accent, size: 20),
+                  child: Icon(
+                    _iconForType(notif.notificationType),
+                    color: accent,
+                    size: 20,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     notif.title,
-                    style: AppTypography.titleMedium(isDark).copyWith(fontWeight: FontWeight.w700),
+                    style: AppTypography.titleMedium(isDark)
+                        .copyWith(fontWeight: FontWeight.w700),
                   ),
                 ),
                 IconButton(
@@ -310,14 +420,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Future<void> _acceptInvitation(GroupInvitationModel inv) async {
     setState(() => _processingInvIds.add(inv.id));
     try {
-      await Injection.groupRepository.acceptInvitation(inv.id).timeout(_timeout);
+      await Injection.groupRepository
+          .acceptInvitation(inv.id)
+          .timeout(_timeout);
       Injection.dataCache.invalidateAfterMutation();
       Injection.dataCache.invalidateNotifications();
       if (mounted) {
-        AppSnackbar.showSuccess(
-          context,
-          'Joined ${inv.groupName ?? 'group'}!',
-        );
+        AppSnackbar.showSuccess(context, 'Joined ${inv.groupName ?? 'group'}!');
         await _loadData();
         if (widget.onOpenGroup != null) {
           widget.onOpenGroup!(inv.groupId);
@@ -337,7 +446,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Future<void> _declineInvitation(GroupInvitationModel inv) async {
     setState(() => _processingInvIds.add(inv.id));
     try {
-      await Injection.groupRepository.declineInvitation(inv.id).timeout(_timeout);
+      await Injection.groupRepository
+          .declineInvitation(inv.id)
+          .timeout(_timeout);
       Injection.dataCache.invalidateNotifications();
       if (mounted) {
         AppSnackbar.showInfo(context, 'Invitation declined');
@@ -411,7 +522,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: _loadData,
-        color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+        color: AppColors.accent(isDark),
         child: _buildBody(isDark),
       ),
     );
@@ -419,7 +530,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   Widget _buildBody(bool isDark) {
     if (_isLoading && !_hasCachedContent) {
-      return const GroupsListSkeleton();
+      return const GroupsListSkeleton(syncLabel: 'Loading notifications...');
     }
 
     if (_errorMessage != null && !_hasCachedContent) {
@@ -429,7 +540,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           Padding(
             padding: const EdgeInsets.all(24.0),
             child: ErrorStateView(
-              title: 'Unable to Load Notifications',
+              title: _errorTitle,
               message: _errorMessage!,
               onRetry: _loadData,
             ),
@@ -463,7 +574,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 Icon(
                   Icons.info_outline_rounded,
                   size: 16,
-                  color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                  color: AppColors.accent(isDark),
                 ),
                 const SizedBox(width: 8),
                 const Expanded(
@@ -478,7 +589,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         if (_pendingInvitations.isNotEmpty) ...[
           Text(
             'Pending Group Invitations (${_pendingInvitations.length})',
-            style: AppTypography.labelLarge(isDark).copyWith(fontWeight: FontWeight.w700),
+            style: AppTypography.labelLarge(isDark)
+                .copyWith(fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: AppSpacing.xs),
           ..._pendingInvitations.map((inv) {
@@ -493,11 +605,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     Row(
                       children: [
                         CircleAvatar(
-                          backgroundColor: (isDark ? AppColors.mintAccent : AppColors.forestGreen)
-                              .withValues(alpha: 0.14),
+                          backgroundColor: AppColors.accentSubtle(isDark),
                           child: Icon(
                             Icons.group_add_rounded,
-                            color: isDark ? AppColors.mintAccent : AppColors.forestGreen,
+                            color: AppColors.accent(isDark),
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -507,11 +618,17 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                             children: [
                               Text(
                                 inv.groupName ?? 'Group Invitation',
-                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14,
+                                ),
                               ),
                               Text(
                                 'Invited by ${inv.inviterName ?? 'Group Admin'}',
-                                style: const TextStyle(fontSize: 12, color: Colors.grey),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.grey,
+                                ),
                               ),
                             ],
                           ),
@@ -523,7 +640,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
                         TextButton(
-                          onPressed: busy ? null : () => _declineInvitation(inv),
+                          onPressed: busy
+                              ? null
+                              : () => _declineInvitation(inv),
                           child: const Text('Decline'),
                         ),
                         const SizedBox(width: 8),
@@ -533,7 +652,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                               ? const SizedBox(
                                   width: 16,
                                   height: 16,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
                                 )
                               : const Text('Accept'),
                         ),
@@ -551,7 +673,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           children: [
             Text(
               'Notification History',
-              style: AppTypography.labelLarge(isDark).copyWith(fontWeight: FontWeight.w700),
+              style: AppTypography.labelLarge(isDark)
+                  .copyWith(fontWeight: FontWeight.w700),
             ),
             ChoiceChip(
               label: Text(_unreadOnly ? 'Unread Only' : 'All'),
@@ -574,7 +697,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           ...() {
             final widgets = <Widget>[];
             String? currentSection;
-            final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+            final accent = AppColors.accent(isDark);
             for (final notif in _items) {
               final section = _sectionLabelFor(notif.createdAt);
               if (section != currentSection) {
@@ -586,7 +709,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                       section,
                       style: AppTypography.labelLarge(isDark).copyWith(
                         fontSize: 12,
-                        color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                        color: isDark
+                            ? AppColors.darkTextSecondary
+                            : AppColors.lightTextSecondary,
                       ),
                     ),
                   ),
@@ -597,10 +722,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   (notif.notificationType == 'GROUP_MEMBERSHIP_CHANGED' &&
                       notif.metadata['change']?.toString() == 'REMOVED') ||
                   notif.notificationType == 'EXPENSE_DELETED';
-              final canOpen = !isRemovedOrDeleted &&
+              final canOpen =
+                  !isRemovedOrDeleted &&
                   (notif.groupId != null ||
                       notif.invitationId != null ||
-                      notif.metadata['expense_id']?.toString().isNotEmpty == true);
+                      notif.metadata['expense_id']?.toString().isNotEmpty ==
+                          true);
               widgets.add(
                 Card(
                   margin: const EdgeInsets.only(bottom: AppSpacing.xs),
@@ -611,7 +738,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     onTap: () => _onTapNotification(notif),
                     leading: CircleAvatar(
                       backgroundColor: accent.withValues(alpha: 0.14),
-                      child: Icon(_iconForType(notif.notificationType), color: accent, size: 20),
+                      child: Icon(
+                        _iconForType(notif.notificationType),
+                        color: accent,
+                        size: 20,
+                      ),
                     ),
                     title: Row(
                       children: [
@@ -619,7 +750,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                           child: Text(
                             notif.title,
                             style: TextStyle(
-                              fontWeight: notif.isRead ? FontWeight.w600 : FontWeight.w800,
+                              fontWeight: notif.isRead
+                                  ? FontWeight.w600
+                                  : FontWeight.w800,
                               fontSize: 14,
                             ),
                           ),
@@ -644,12 +777,17 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         const SizedBox(height: 4),
                         Text(
                           notif.createdAt.toLocal().toString().substring(0, 16),
-                          style: const TextStyle(fontSize: 11, color: Colors.grey),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey,
+                          ),
                         ),
                       ],
                     ),
                     trailing: Icon(
-                      canOpen ? Icons.chevron_right_rounded : Icons.info_outline_rounded,
+                      canOpen
+                          ? Icons.chevron_right_rounded
+                          : Icons.info_outline_rounded,
                       size: 18,
                     ),
                   ),
@@ -660,7 +798,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           }(),
           if (_hasMore)
             Padding(
-              padding: const EdgeInsets.only(top: AppSpacing.sm, bottom: AppSpacing.md),
+              padding: const EdgeInsets.only(
+                top: AppSpacing.sm,
+                bottom: AppSpacing.md,
+              ),
               child: OutlinedButton.icon(
                 onPressed: _isLoadingMore ? null : _loadMore,
                 icon: _isLoadingMore
@@ -670,7 +811,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.expand_more_rounded),
-                label: Text(_isLoadingMore ? 'Loading...' : 'Load Older Notifications'),
+                label: Text(
+                  _isLoadingMore ? 'Loading...' : 'Load Older Notifications',
+                ),
               ),
             ),
         ],

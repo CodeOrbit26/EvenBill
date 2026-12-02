@@ -404,10 +404,10 @@ async def test_performance_sql_pushdown_pagination_and_query_bounds(
                 headers=_headers(tok_1),
                 json={
                     "description": f"U1 Personal {idx}",
-                    "total_amount": "10.00",
-                    "currency": "USD",
+                    "total_amount": "100.00",
+                    "currency": "INR",
                     "split_type": "EQUAL",
-                    "payers": [{"user_id": uid_1, "amount_paid": "10.00"}],
+                    "payers": [{"user_id": uid_1, "amount_paid": "100.00"}],
                     "participant_ids": [uid_1],
                 },
             )
@@ -419,10 +419,10 @@ async def test_performance_sql_pushdown_pagination_and_query_bounds(
                 headers=_headers(tok_2),
                 json={
                     "description": f"U2 Secret {idx}",
-                    "total_amount": "20.00",
-                    "currency": "USD",
+                    "total_amount": "200.00",
+                    "currency": "INR",
                     "split_type": "EQUAL",
-                    "payers": [{"user_id": uid_2, "amount_paid": "20.00"}],
+                    "payers": [{"user_id": uid_2, "amount_paid": "200.00"}],
                     "participant_ids": [uid_2],
                 },
             )
@@ -568,3 +568,146 @@ async def test_friends_shared_groups_and_activity_overview_endpoint(
     assert {g["name"] for g in ov["groups"]} == {"Alpha Trip", "Flat 4B"}
     assert "Outsider Secret Group" not in {g["name"] for g in ov["groups"]}
     assert isinstance(ov["activities"], list)
+
+
+@pytest.mark.asyncio
+async def test_notification_routes_contract_auth_empty_feed_and_error_codes(
+    client: AsyncClient,
+):
+    """
+    Regression coverage for notification route mounting under /api/v1,
+    strict authentication, empty-feed responses, device lifecycle, and
+    distinct 401/403/404 status codes (never confusing missing ID with unmounted route).
+    """
+    from app.main import app
+
+    schema_paths = set(app.openapi()["paths"].keys())
+    expected_paths = {
+        "/api/v1/notifications/",
+        "/api/v1/notifications/unread-count",
+        "/api/v1/notifications/push-status",
+        "/api/v1/notifications/preferences",
+        "/api/v1/notifications/devices",
+        "/api/v1/notifications/read-all",
+        "/api/v1/notifications/{notification_id}/read",
+    }
+    assert expected_paths.issubset(schema_paths)
+
+    # Unauthenticated calls must strictly return 401 (never 404 or 200)
+    assert (await client.get("/api/v1/notifications")).status_code == 401
+    assert (await client.get("/api/v1/notifications/")).status_code == 401
+    assert (await client.get("/api/v1/notifications/unread-count")).status_code == 401
+    assert (await client.get("/api/v1/notifications/push-status")).status_code == 401
+    assert (await client.get("/api/v1/notifications/preferences")).status_code == 401
+    assert (await client.put("/api/v1/notifications/preferences", json={"push_enabled": False})).status_code == 401
+    assert (
+        await client.post(
+            "/api/v1/notifications/devices",
+            json={"token": "tok_" + ("x" * 24), "platform": "android"},
+        )
+    ).status_code == 401
+    assert (await client.delete("/api/v1/notifications/devices")).status_code == 401
+
+    uid_user = str(uuid.uuid4())
+    uid_other = str(uuid.uuid4())
+    tok_user = _mint_supabase_jwt(user_id=uid_user, email="notif_empty@example.com", full_name="Empty User", verified=True)
+    tok_other = _mint_supabase_jwt(user_id=uid_other, email="notif_other@example.com", full_name="Other User", verified=True)
+
+    assert (await client.get("/api/v1/auth/me", headers=_headers(tok_user))).status_code == 200
+    assert (await client.get("/api/v1/auth/me", headers=_headers(tok_other))).status_code == 200
+
+    # Both non-slash and trailing-slash GET return direct 200 empty feed cleanly
+    feed_no_slash = await client.get("/api/v1/notifications?unread_only=false&limit=30&offset=0", headers=_headers(tok_user))
+    assert feed_no_slash.status_code == 200
+    feed_data = feed_no_slash.json()["data"]
+    assert feed_data["items"] == []
+    assert feed_data["unread_count"] == 0
+    assert feed_data["total_count"] == 0
+    assert feed_data["has_more"] is False
+
+    feed_slash = await client.get("/api/v1/notifications/?unread_only=false&limit=30&offset=0", headers=_headers(tok_user))
+    assert feed_slash.status_code == 200
+    assert feed_slash.json()["data"]["items"] == []
+
+    # Unread count, push status, and preferences endpoints work for authenticated user
+    unread_res = await client.get("/api/v1/notifications/unread-count", headers=_headers(tok_user))
+    assert unread_res.status_code == 200
+    assert unread_res.json()["data"]["unread_count"] == 0
+
+    push_status_res = await client.get("/api/v1/notifications/push-status", headers=_headers(tok_user))
+    assert push_status_res.status_code == 200
+    assert "push_configured" in push_status_res.json()["data"]
+
+    prefs_res = await client.get("/api/v1/notifications/preferences", headers=_headers(tok_user))
+    assert prefs_res.status_code == 200
+    assert prefs_res.json()["data"]["user_id"] == uid_user
+
+    prefs_put = await client.put(
+        "/api/v1/notifications/preferences",
+        headers=_headers(tok_user),
+        json={"weekly_digest": False},
+    )
+    assert prefs_put.status_code == 200
+    assert prefs_put.json()["data"]["weekly_digest"] is False
+
+    # Device registration & deletion work independently of feed retrieval
+    reg_res = await client.post(
+        "/api/v1/notifications/devices",
+        headers=_headers(tok_user),
+        json={"token": "reg_tok_" + ("y" * 24), "platform": "android", "device_id": "emu-5554"},
+    )
+    assert reg_res.status_code == 200
+    assert reg_res.json()["data"]["is_active"] is True
+
+    del_res = await client.delete(
+        "/api/v1/notifications/devices",
+        params={"device_id": "emu-5554"},
+        headers=_headers(tok_user),
+    )
+    assert del_res.status_code == 200
+    assert del_res.json()["data"]["deactivated"] == 1
+
+    # Missing notification ID yields 404 with domain detail (not route-missing)
+    missing_id = str(uuid.uuid4())
+    missing_res = await client.post(f"/api/v1/notifications/{missing_id}/read", headers=_headers(tok_user))
+    assert missing_res.status_code == 404
+    assert missing_res.json()["detail"] == "Notification not found"
+
+    # Cross-user notification access still blocked with 403
+    grp = await client.post(
+        "/api/v1/groups/",
+        headers=_headers(tok_other),
+        json={"name": "Access Check Group", "base_currency": "USD"},
+    )
+    gid = grp.json()["data"]["id"]
+    await client.post(
+        f"/api/v1/groups/{gid}/members",
+        headers=_headers(tok_other),
+        json={"email": "notif_empty@example.com"},
+    )
+    user_notifs = (await client.get("/api/v1/notifications/", headers=_headers(tok_user))).json()["data"]["items"]
+    assert len(user_notifs) == 1
+    nid = user_notifs[0]["id"]
+    forbidden_res = await client.post(f"/api/v1/notifications/{nid}/read", headers=_headers(tok_other))
+    assert forbidden_res.status_code == 403
+
+    # Missing user profile (valid JWT with no email metadata -> cannot auto-sync profile -> 404 profile error)
+    missing_profile_tok = jwt.encode(
+        {
+            "sub": str(uuid.uuid4()),
+            "aud": "authenticated",
+            "role": "authenticated",
+            "exp": int(datetime.now(timezone.utc).timestamp()) + 3600,
+        },
+        settings.SECRET_KEY,
+        algorithm="HS256",
+    )
+    missing_prof_res = await client.get("/api/v1/notifications/", headers=_headers(missing_profile_tok))
+    assert missing_prof_res.status_code == 404
+    assert "does not exist" in missing_prof_res.json()["detail"].lower()
+
+    # Invalid notification sub-endpoint returns FastAPI route 404 ("Not Found")
+    invalid_ep_res = await client.get("/api/v1/notifications/nonexistent-endpoint", headers=_headers(tok_user))
+    assert invalid_ep_res.status_code == 404
+    assert invalid_ep_res.json()["detail"] == "Not Found"
+

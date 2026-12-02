@@ -362,6 +362,13 @@ async def test_push_device_lifecycle_delivery_preferences_and_token_cleanup(
 
     assert (await client.get("/api/v1/auth/me", headers=_headers(tok_a))).status_code == 200
     assert (await client.get("/api/v1/auth/me", headers=_headers(tok_b))).status_code == 200
+    assert (
+        await client.post(
+            "/api/v1/subscriptions/mock-upgrade",
+            json={"tier": "PRO_ANNUAL"},
+            headers=_headers(tok_a),
+        )
+    ).status_code == 200
 
     # Without credentials, backend reports push_configured=False honestly
     status_off = await client.get("/api/v1/notifications/push-status", headers=_headers(tok_a))
@@ -402,9 +409,17 @@ async def test_push_device_lifecycle_delivery_preferences_and_token_cleanup(
             return False, "UNREGISTERED"
         return True, None
 
+    is_pg = db_session.bind is not None and db_session.bind.dialect.name == "postgresql"
+
     @asynccontextmanager
     async def _shared_test_session():
-        yield db_session
+        if is_pg:
+            from tests.conftest import TestSessionLocal
+
+            async with TestSessionLocal() as isolated_session:
+                yield isolated_session
+        else:
+            yield db_session
 
     PushService.set_test_hooks(
         configured=True,

@@ -3,6 +3,7 @@ EvenBill In-App Notification Service
 Handles preference enforcement, recipient isolation, idempotent deduplication, and deep links.
 """
 
+import hashlib
 import json
 import uuid
 from datetime import datetime, timezone
@@ -161,6 +162,10 @@ class NotificationService:
             return None
 
         if dedupe_key:
+            # Keep keys within Notification.dedupe_key String(128) bound strictly
+            # enforced by PostgreSQL while preserving deterministic deduplication.
+            if len(dedupe_key) > 120:
+                dedupe_key = f"sha256:{hashlib.sha256(dedupe_key.encode('utf-8')).hexdigest()}"
             existing = await db.execute(
                 select(Notification).where(
                     Notification.recipient_user_id == recipient_user_id,
@@ -180,7 +185,7 @@ class NotificationService:
             notification_type=notification_type,
             title=title[:160],
             body=body,
-            deep_link=deep_link,
+            deep_link=deep_link[:255] if deep_link else None,
             metadata_json=json.dumps(metadata or {}),
             dedupe_key=dedupe_key,
             is_read=False,
