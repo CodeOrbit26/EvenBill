@@ -29,6 +29,8 @@ async def register_and_login(client: AsyncClient, email: str, name: str) -> dict
     })
     assert login_resp.status_code == 200
     token_data = login_resp.json()["data"]
+    headers = {"Authorization": f"Bearer {token_data['access_token']}"}
+    await client.post("/api/v1/subscriptions/mock-upgrade", json={"tier": "PRO_ANNUAL"}, headers=headers)
 
     return {
         "id": user_id,
@@ -36,7 +38,7 @@ async def register_and_login(client: AsyncClient, email: str, name: str) -> dict
         "name": name,
         "access_token": token_data["access_token"],
         "refresh_token": token_data["refresh_token"],
-        "headers": {"Authorization": f"Bearer {token_data['access_token']}"}
+        "headers": headers
     }
 
 

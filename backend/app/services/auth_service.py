@@ -222,6 +222,7 @@ class AuthService:
             user.full_name = data.full_name.strip()
             user.phone_number = phone
             user.default_currency = data.default_currency.upper()
+            user.timezone = data.timezone
             user.is_active = True
             user.is_verified = bool(user.is_verified or is_confirmed_registration)
         else:
@@ -232,6 +233,7 @@ class AuthService:
                 full_name=data.full_name.strip(),
                 phone_number=phone,
                 default_currency=data.default_currency.upper(),
+                timezone=data.timezone,
                 is_active=True,
                 is_verified=is_confirmed_registration
             )

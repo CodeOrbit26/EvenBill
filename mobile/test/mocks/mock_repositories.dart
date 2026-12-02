@@ -362,6 +362,33 @@ class MockGroupRepository extends GroupRepository {
   }
 
   @override
+  Future<GroupDashboardModel> getGroupDashboard(
+    String groupId, {
+    int expenseLimit = 20,
+  }) async {
+    final results = await Future.wait<dynamic>([
+      getGroupDetails(groupId),
+      Injection.expenseRepository.listGroupExpenses(
+        groupId,
+        limit: expenseLimit + 1,
+        offset: 0,
+      ),
+      listInvitations(groupId).catchError((_) => <GroupInvitationModel>[]),
+    ]);
+    final detail = results[0] as GroupDetailModel;
+    final all = results[1] as List<ExpenseModel>;
+    final invites = (results[2] as List<GroupInvitationModel>)
+        .where((i) => i.status == 'PENDING')
+        .toList();
+    return GroupDashboardModel(
+      detail: detail,
+      expenses: all.take(expenseLimit).toList(),
+      hasMoreExpenses: all.length > expenseLimit,
+      pendingInvitations: invites,
+    );
+  }
+
+  @override
   Future<GroupModel> createGroup({
     required String name,
     String groupType = 'OTHER',
@@ -789,10 +816,14 @@ class MockExpenseRepository extends ExpenseRepository {
         list.sort((a, b) => a.expenseDate.compareTo(b.expenseDate));
         break;
       case 'amount_desc':
-        list.sort((a, b) => b.baseCurrencyAmount.compareTo(a.baseCurrencyAmount));
+        list.sort(
+          (a, b) => b.baseCurrencyAmount.compareTo(a.baseCurrencyAmount),
+        );
         break;
       case 'amount_asc':
-        list.sort((a, b) => a.baseCurrencyAmount.compareTo(b.baseCurrencyAmount));
+        list.sort(
+          (a, b) => a.baseCurrencyAmount.compareTo(b.baseCurrencyAmount),
+        );
         break;
       default:
         list.sort((a, b) => b.expenseDate.compareTo(a.expenseDate));
@@ -1058,9 +1089,9 @@ class MockSubscriptionRepository extends SubscriptionRepository {
   EntitlementModel currentEntitlement = const EntitlementModel(
     plan: 'FREE',
     isPro: false,
-    dailyLimit: 4,
-    dailyUsed: 0,
-    dailyRemaining: 4,
+    dailyLimitInr: 1500.0,
+    dailyUsedInr: 0.0,
+    dailyRemainingInr: 1500.0,
     windowHours: 24,
   );
 
@@ -1075,8 +1106,8 @@ class MockSubscriptionRepository extends SubscriptionRepository {
     currentEntitlement = currentEntitlement.copyWith(
       plan: tier.toUpperCase(),
       isPro: isPro,
-      dailyLimit: isPro ? null : 4,
-      dailyRemaining: isPro ? null : 4,
+      dailyLimitInr: isPro ? null : 1500.0,
+      dailyRemainingInr: isPro ? null : 1500.0,
       receiptOcrEnabled: isPro,
       crossGroupSimplificationEnabled: isPro,
     );
@@ -1534,7 +1565,9 @@ class MockNotificationRepository extends NotificationRepository {
 
   @override
   Future<Map<String, dynamic>> getPushStatus() async {
-    final activeCount = registeredDevices.where((d) => d['is_active'] == true).length;
+    final activeCount = registeredDevices
+        .where((d) => d['is_active'] == true)
+        .length;
     return {
       'push_configured': prefs.pushConfigured,
       'registered_devices_count': registeredDevices.length,

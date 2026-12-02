@@ -4,6 +4,7 @@ EvenBill User and Subscription Pydantic Schemas
 
 from typing import Optional
 from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator
 
 
@@ -13,6 +14,17 @@ class UserCreate(BaseModel):
     full_name: str = Field(..., min_length=1, max_length=120)
     phone_number: Optional[str] = Field(None, max_length=32, description="Optional phone number")
     default_currency: str = Field(default="USD", min_length=3, max_length=3)
+    timezone: str = Field(default="Asia/Kolkata", max_length=64)
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_create_timezone(cls, v: str) -> str:
+        cleaned = (v or "").strip() or "Asia/Kolkata"
+        try:
+            ZoneInfo(cleaned)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError(f"Unsupported IANA timezone: {cleaned}") from exc
+        return cleaned
 
     @field_validator("password")
     @classmethod
@@ -51,7 +63,22 @@ class UserUpdate(BaseModel):
     full_name: Optional[str] = Field(None, min_length=1, max_length=120)
     phone_number: Optional[str] = Field(None, max_length=32)
     default_currency: Optional[str] = Field(None, min_length=3, max_length=3)
+    timezone: Optional[str] = Field(None, max_length=64)
     avatar_url: Optional[str] = Field(None, max_length=512)
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_update_timezone(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = str(v).strip()
+        if not cleaned:
+            return "Asia/Kolkata"
+        try:
+            ZoneInfo(cleaned)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError(f"Unsupported IANA timezone: {cleaned}") from exc
+        return cleaned
 
     @field_validator("phone_number", mode="before")
     @classmethod
@@ -83,6 +110,7 @@ class UserResponse(BaseModel):
     phone_number: Optional[str] = None
     avatar_url: Optional[str] = None
     default_currency: str
+    timezone: str = "Asia/Kolkata"
     is_active: bool
     is_verified: bool
     has_password: bool = False
@@ -98,6 +126,8 @@ def apply_user_profile_update(user: object, data: UserUpdate) -> None:
         user.phone_number = data.phone_number
     if data.default_currency is not None:
         user.default_currency = data.default_currency.upper().strip()
+    if data.timezone is not None:
+        user.timezone = data.timezone
     if "avatar_url" in data.model_fields_set:
         user.avatar_url = data.avatar_url
 
@@ -112,6 +142,7 @@ def build_user_response(user: object) -> UserResponse:
         phone_number=user.phone_number,
         avatar_url=user.avatar_url,
         default_currency=user.default_currency,
+        timezone=(getattr(user, "timezone", None) or "Asia/Kolkata"),
         is_active=user.is_active,
         is_verified=user.is_verified,
         has_password=bool(user.hashed_password or getattr(user, "_token_has_password", False)),

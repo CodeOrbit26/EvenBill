@@ -18,6 +18,7 @@ class Expense(Base):
     __table_args__ = (
         Index("ix_expenses_group_deleted_date", "group_id", "is_deleted", "expense_date", "created_at"),
         Index("ix_expenses_creator_deleted_group", "created_by", "is_deleted", "group_id"),
+        Index("ix_expenses_creator_daily_usage", "created_by", "is_deleted", "transaction_type", "created_at"),
     )
 
     id: Mapped[str] = mapped_column(UID_TYPE, primary_key=True, default=lambda: str(uuid.uuid4()))

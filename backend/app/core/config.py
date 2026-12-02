@@ -102,6 +102,14 @@ class Settings(BaseSettings):
 
     # Plan Limits & Monetization
     FREE_DAILY_EXPENSE_LIMIT: int = Field(default=4, validation_alias="FREE_DAILY_EXPENSE_LIMIT")
+    FREE_DAILY_EXPENSE_LIMIT_INR: Decimal = Field(
+        default=Decimal("1500.00"),
+        validation_alias="FREE_DAILY_EXPENSE_LIMIT_INR",
+    )
+    DAILY_LIMIT_TIMEZONE: str = Field(
+        default="Asia/Kolkata",
+        validation_alias="DAILY_LIMIT_TIMEZONE",
+    )
     EXPENSE_LIMIT_WINDOW_HOURS: int = Field(default=24, validation_alias="EXPENSE_LIMIT_WINDOW_HOURS")
     FREE_OCR_LIMIT_MONTHLY: int = 3
     PRO_PRICE_MONTHLY_USD: Decimal = Decimal("4.99")

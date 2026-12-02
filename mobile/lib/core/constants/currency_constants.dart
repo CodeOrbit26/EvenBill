@@ -33,24 +33,9 @@ class CurrencyConstants {
       decimalDigits: 2,
       quickAddDeltas: [100, 500, 1000, 2000, 5000],
     ),
-    CurrencyMeta(
-      code: 'USD',
-      name: 'US Dollar',
-      symbol: '\$',
-      flag: '🇺🇸',
-    ),
-    CurrencyMeta(
-      code: 'EUR',
-      name: 'Euro',
-      symbol: '€',
-      flag: '🇪🇺',
-    ),
-    CurrencyMeta(
-      code: 'GBP',
-      name: 'British Pound',
-      symbol: '£',
-      flag: '🇬🇧',
-    ),
+    CurrencyMeta(code: 'USD', name: 'US Dollar', symbol: '\$', flag: '🇺🇸'),
+    CurrencyMeta(code: 'EUR', name: 'Euro', symbol: '€', flag: '🇪🇺'),
+    CurrencyMeta(code: 'GBP', name: 'British Pound', symbol: '£', flag: '🇬🇧'),
     CurrencyMeta(
       code: 'JPY',
       name: 'Japanese Yen',
@@ -71,12 +56,7 @@ class CurrencyConstants {
       symbol: 'A\$',
       flag: '🇦🇺',
     ),
-    CurrencyMeta(
-      code: 'AED',
-      name: 'UAE Dirham',
-      symbol: 'AED ',
-      flag: '🇦🇪',
-    ),
+    CurrencyMeta(code: 'AED', name: 'UAE Dirham', symbol: 'AED ', flag: '🇦🇪'),
     CurrencyMeta(
       code: 'SGD',
       name: 'Singapore Dollar',
@@ -97,8 +77,20 @@ class CurrencyConstants {
     ),
   ];
 
-  static const Set<String> _zeroDecimalCurrencies = {'JPY', 'KRW', 'VND', 'IDR', 'CLP'};
-  static const Set<String> _threeDecimalCurrencies = {'BHD', 'KWD', 'OMR', 'JOD', 'TND'};
+  static const Set<String> _zeroDecimalCurrencies = {
+    'JPY',
+    'KRW',
+    'VND',
+    'IDR',
+    'CLP',
+  };
+  static const Set<String> _threeDecimalCurrencies = {
+    'BHD',
+    'KWD',
+    'OMR',
+    'JOD',
+    'TND',
+  };
 
   static String normalize(String? code, {String fallback = defaultCurrency}) {
     final cleaned = code?.trim().toUpperCase() ?? '';
@@ -167,5 +159,42 @@ class CurrencyConstants {
       if (amount < 0) return '-$formatted';
     }
     return amount < 0 ? '-$formatted' : formatted;
+  }
+
+  // Matches backend FXService ECB daily reference benchmarks (1 EUR in currency)
+  static const Map<String, double> _ecbEurBenchmarks = {
+    'EUR': 1.0,
+    'USD': 1.085,
+    'GBP': 0.854,
+    'JPY': 163.2,
+    'CAD': 1.472,
+    'AUD': 1.645,
+    'CHF': 0.968,
+    'INR': 90.45,
+    'SGD': 1.458,
+    'CNY': 7.865,
+    'AED': 3.984663,
+  };
+
+  /// Estimates the INR equivalent for UX preview using backend ECB benchmark ratios.
+  static double estimateInr(double amount, String? currency) {
+    final norm = normalize(currency, fallback: 'INR');
+    if (norm == 'INR') return amount;
+    final fromEur = _ecbEurBenchmarks[norm];
+    final inrEur = _ecbEurBenchmarks['INR']!;
+    if (fromEur == null || fromEur <= 0) return amount;
+    return (amount * (inrEur / fromEur));
+  }
+
+  /// Formats INR allowance cleanly (e.g. ₹1,500 or ₹1,100.50).
+  static String formatInr(double amount) {
+    final rounded = (amount * 100).round() / 100.0;
+    final isWhole = (rounded - rounded.roundToDouble()).abs() < 0.005;
+    final formatter = NumberFormat.currency(
+      locale: 'en_IN',
+      symbol: '₹',
+      decimalDigits: isWhole ? 0 : 2,
+    );
+    return formatter.format(rounded.abs());
   }
 }

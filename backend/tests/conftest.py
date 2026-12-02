@@ -2,21 +2,24 @@
 Pytest Fixtures for EvenBill Integration Testing
 """
 
+import os
 import pytest
 import pytest_asyncio
 from typing import AsyncGenerator
 from httpx import AsyncClient, ASGITransport
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
+from sqlalchemy.pool import NullPool
 from app.core.config import settings
 from app.db.session import Base, get_db
 import app.models  # Ensure all models are registered
 from app.main import app
 
-TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "sqlite+aiosqlite:///:memory:")
 
+_is_sqlite = TEST_DATABASE_URL.startswith("sqlite")
 test_engine = create_async_engine(
     TEST_DATABASE_URL,
-    connect_args={"check_same_thread": False}
+    **({"connect_args": {"check_same_thread": False}} if _is_sqlite else {"poolclass": NullPool}),
 )
 
 TestSessionLocal = async_sessionmaker(

@@ -87,11 +87,13 @@ async def get_current_user(
 
             full_name = payload.get("user_metadata", {}).get("full_name") or clean_email.split("@")[0]
             default_currency = payload.get("user_metadata", {}).get("default_currency") or "USD"
+            default_timezone = payload.get("user_metadata", {}).get("timezone") or "Asia/Kolkata"
             new_user = User(
                 id=user_id,
                 email=clean_email,
                 full_name=full_name,
                 default_currency=default_currency,
+                timezone=default_timezone,
                 is_active=True,
                 is_verified=is_email_verified
             )

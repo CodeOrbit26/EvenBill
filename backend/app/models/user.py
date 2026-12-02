@@ -23,6 +23,7 @@ class Profile(Base):
     phone_number: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     avatar_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     default_currency: Mapped[str] = mapped_column(String(3), default="USD", nullable=False)
+    timezone: Mapped[Optional[str]] = mapped_column(String(64), default="Asia/Kolkata", nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_pro: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

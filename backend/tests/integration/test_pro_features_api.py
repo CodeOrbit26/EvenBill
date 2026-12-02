@@ -148,6 +148,7 @@ async def test_search_and_filtering_expenses(client: AsyncClient):
     Verifies search and filtering across past expenses (query, category, amounts, dates).
     """
     user = await register_user(client, "search_user@evenbill.app", "Search User")
+    await client.post("/api/v1/subscriptions/mock-upgrade", json={"tier": "PRO_ANNUAL"}, headers=user["headers"])
 
     # Create 3 distinct expenses
     await client.post("/api/v1/expenses/", json={

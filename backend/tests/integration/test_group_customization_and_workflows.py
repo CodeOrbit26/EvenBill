@@ -166,6 +166,13 @@ async def test_group_customization_validation_update_clear_and_notification(
 
     assert (await client.get("/api/v1/auth/me", headers=_headers(tok_a))).status_code == 200
     assert (await client.get("/api/v1/auth/me", headers=_headers(tok_b))).status_code == 200
+    assert (
+        await client.post(
+            "/api/v1/subscriptions/mock-upgrade",
+            json={"tier": "PRO_ANNUAL"},
+            headers=_headers(tok_a),
+        )
+    ).status_code == 200
 
     # Invalid icon_key / malformed accent_color rejected cleanly
     assert (
@@ -239,6 +246,13 @@ async def test_expense_lifecycle_and_settlement_notifications_respect_preference
 
     assert (await client.get("/api/v1/auth/me", headers=_headers(tok_a))).status_code == 200
     assert (await client.get("/api/v1/auth/me", headers=_headers(tok_b))).status_code == 200
+    assert (
+        await client.post(
+            "/api/v1/subscriptions/mock-upgrade",
+            json={"tier": "PRO_ANNUAL"},
+            headers=_headers(tok_a),
+        )
+    ).status_code == 200
 
     grp_id = (
         await client.post(

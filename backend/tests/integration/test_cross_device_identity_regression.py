@@ -72,6 +72,13 @@ async def test_expense_creation_with_authenticated_uuid_and_multiple_members(
         me_resp = await client.get("/api/v1/auth/me", headers=_auth_headers(tok))
         assert me_resp.status_code == 200, me_resp.text
         assert _unwrap(me_resp.json())["id"] == expected_id
+    for tok in (tok1, tok2):
+        up = await client.post(
+            "/api/v1/subscriptions/mock-upgrade",
+            json={"tier": "PRO_ANNUAL"},
+            headers=_auth_headers(tok),
+        )
+        assert up.status_code == 200, up.text
 
     # User 1 creates a group and adds User 2 & User 3
     grp_resp = await client.post(
@@ -140,6 +147,12 @@ async def test_same_supabase_account_on_two_devices_restores_data_without_duplic
     me1 = await client.get("/api/v1/auth/me", headers=_auth_headers(phone1_token))
     assert me1.status_code == 200, me1.text
     assert _unwrap(me1.json())["id"] == canonical_uuid
+    up = await client.post(
+        "/api/v1/subscriptions/mock-upgrade",
+        json={"tier": "PRO_ANNUAL"},
+        headers=_auth_headers(phone1_token),
+    )
+    assert up.status_code == 200, up.text
 
     grp = await client.post(
         "/api/v1/groups/",

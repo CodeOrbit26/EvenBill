@@ -1,9 +1,13 @@
 class EntitlementModel {
+  static const double defaultFreeDailyLimitInr = 1500.0;
+
   final String plan;
   final bool isPro;
-  final int? dailyLimit;
-  final int dailyUsed;
-  final int? dailyRemaining;
+  final double? dailyLimitInr;
+  final double dailyUsedInr;
+  final double? dailyRemainingInr;
+  final String dailyCurrency;
+  final String dailyTimezone;
   final DateTime? resetsAt;
   final int? resetsInSeconds;
   final int windowHours;
@@ -15,9 +19,11 @@ class EntitlementModel {
   const EntitlementModel({
     required this.plan,
     required this.isPro,
-    this.dailyLimit,
-    this.dailyUsed = 0,
-    this.dailyRemaining,
+    this.dailyLimitInr,
+    this.dailyUsedInr = 0.0,
+    this.dailyRemainingInr,
+    this.dailyCurrency = 'INR',
+    this.dailyTimezone = 'Asia/Kolkata',
     this.resetsAt,
     this.resetsInSeconds,
     this.windowHours = 24,
@@ -32,26 +38,36 @@ class EntitlementModel {
     final isPro = json['is_pro'] as bool? ?? (plan == 'PRO');
     final features = json['features'] as Map<String, dynamic>? ?? {};
 
-    final dailyCreation = features['DAILY_EXPENSE_CREATION'] as Map<String, dynamic>? ?? {};
-    final dailyLimit = dailyCreation['limit'] as int?;
-    final dailyUsed = dailyCreation['used'] as int? ?? 0;
-    final dailyRemaining = dailyCreation['remaining'] as int?;
+    final dailyCreation =
+        features['DAILY_EXPENSE_CREATION'] as Map<String, dynamic>? ?? {};
+    final dailyLimitInr = (dailyCreation['limit'] as num?)?.toDouble();
+    final dailyUsedInr = (dailyCreation['used'] as num?)?.toDouble() ?? 0.0;
+    final dailyRemainingInr = (dailyCreation['remaining'] as num?)?.toDouble();
+    final dailyCurrency =
+        (dailyCreation['currency'] as String?)?.toUpperCase() ?? 'INR';
+    final dailyTimezone =
+        (dailyCreation['timezone'] as String?) ?? 'Asia/Kolkata';
     final resetsAtStr = dailyCreation['resets_at'] as String?;
-    final resetsInSeconds = dailyCreation['resets_in_seconds'] as int?;
-    final windowHours = dailyCreation['window_hours'] as int? ?? 24;
+    final resetsInSeconds = (dailyCreation['resets_in_seconds'] as num?)
+        ?.toInt();
+    final windowHours = (dailyCreation['window_hours'] as num?)?.toInt() ?? 24;
 
     final ocr = features['RECEIPT_OCR'] as Map<String, dynamic>? ?? {};
     final receiptOcrEnabled = ocr['enabled'] as bool? ?? isPro;
 
-    final crossGroup = features['CROSS_GROUP_SIMPLIFICATION'] as Map<String, dynamic>? ?? {};
-    final crossGroupSimplificationEnabled = crossGroup['enabled'] as bool? ?? isPro;
+    final crossGroup =
+        features['CROSS_GROUP_SIMPLIFICATION'] as Map<String, dynamic>? ?? {};
+    final crossGroupSimplificationEnabled =
+        crossGroup['enabled'] as bool? ?? isPro;
 
     return EntitlementModel(
       plan: plan,
       isPro: isPro,
-      dailyLimit: dailyLimit,
-      dailyUsed: dailyUsed,
-      dailyRemaining: dailyRemaining,
+      dailyLimitInr: dailyLimitInr,
+      dailyUsedInr: dailyUsedInr,
+      dailyRemainingInr: dailyRemainingInr,
+      dailyCurrency: dailyCurrency,
+      dailyTimezone: dailyTimezone,
       resetsAt: resetsAtStr != null ? DateTime.tryParse(resetsAtStr) : null,
       resetsInSeconds: resetsInSeconds,
       windowHours: windowHours,
@@ -63,9 +79,11 @@ class EntitlementModel {
   EntitlementModel copyWith({
     String? plan,
     bool? isPro,
-    int? dailyLimit,
-    int? dailyUsed,
-    int? dailyRemaining,
+    double? dailyLimitInr,
+    double? dailyUsedInr,
+    double? dailyRemainingInr,
+    String? dailyCurrency,
+    String? dailyTimezone,
     DateTime? resetsAt,
     int? resetsInSeconds,
     int? windowHours,
@@ -77,14 +95,18 @@ class EntitlementModel {
     return EntitlementModel(
       plan: plan ?? this.plan,
       isPro: isPro ?? this.isPro,
-      dailyLimit: dailyLimit ?? this.dailyLimit,
-      dailyUsed: dailyUsed ?? this.dailyUsed,
-      dailyRemaining: dailyRemaining ?? this.dailyRemaining,
+      dailyLimitInr: dailyLimitInr ?? this.dailyLimitInr,
+      dailyUsedInr: dailyUsedInr ?? this.dailyUsedInr,
+      dailyRemainingInr: dailyRemainingInr ?? this.dailyRemainingInr,
+      dailyCurrency: dailyCurrency ?? this.dailyCurrency,
+      dailyTimezone: dailyTimezone ?? this.dailyTimezone,
       resetsAt: resetsAt ?? this.resetsAt,
       resetsInSeconds: resetsInSeconds ?? this.resetsInSeconds,
       windowHours: windowHours ?? this.windowHours,
       receiptOcrEnabled: receiptOcrEnabled ?? this.receiptOcrEnabled,
-      crossGroupSimplificationEnabled: crossGroupSimplificationEnabled ?? this.crossGroupSimplificationEnabled,
+      crossGroupSimplificationEnabled:
+          crossGroupSimplificationEnabled ??
+          this.crossGroupSimplificationEnabled,
       monthlyPrice: monthlyPrice ?? this.monthlyPrice,
       annualPrice: annualPrice ?? this.annualPrice,
     );

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -27,7 +28,7 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
   final List<Map<String, dynamic>> _features = [
     {
       'title': 'Unlimited Daily Expenses',
-      'subtitle': 'Create unlimited new expenses every day across all your groups and friendships. (Free tier reference limit: 4 / day).',
+      'subtitle': 'Create unlimited new expenses every day across all your groups and friendships. (Free plan daily limit: ₹1,500 INR / calendar day).',
       'icon': Icons.all_inclusive_rounded,
     },
     {
@@ -62,14 +63,17 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
     try {
       final tier = _isAnnual ? 'PRO_ANNUAL' : 'PRO_MONTHLY';
       await Injection.subscriptionRepository.mockUpgrade(tier: tier);
-      
+
       // Refresh current user cache
       try {
         await Injection.authRepository.getMe();
       } catch (_) {}
 
       if (mounted) {
-        AppSnackbar.showSuccess(context, 'EvenBill Pro activated! Unlimited expenses unlocked.');
+        AppSnackbar.showSuccess(
+          context,
+          'EvenBill Pro activated! Unlimited expenses unlocked.',
+        );
         widget.onUpgradeSuccess?.call();
         widget.onBack();
       }
@@ -104,11 +108,18 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
               // Pro Badge & Header
               Container(
                 padding: const EdgeInsets.all(12),
-                decoration: const BoxDecoration(
-                  color: AppColors.mintAccent,
-                  shape: BoxShape.circle,
+                decoration: BoxDecoration(
+                  color: isDark ? AppColors.darkElevated : AppColors.mintAccent,
+                  borderRadius: BorderRadius.circular(isDark ? 12 : 999),
+                  border: isDark
+                      ? Border.all(color: AppColors.darkBorder)
+                      : null,
                 ),
-                child: const Icon(Icons.star_rounded, color: AppColors.forestGreen, size: 36),
+                child: Icon(
+                  Icons.star_rounded,
+                  color: isDark ? AppColors.darkAccent : AppColors.forestGreen,
+                  size: 36,
+                ),
               ),
               const SizedBox(height: AppSpacing.md),
               Text(
@@ -127,8 +138,15 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
               Container(
                 padding: const EdgeInsets.all(4),
                 decoration: BoxDecoration(
-                  color: isDark ? AppColors.darkCard : AppColors.lightCardSubtle,
-                  borderRadius: AppRadius.roundedPill,
+                  color: isDark
+                      ? AppColors.darkCard
+                      : AppColors.lightCardSubtle,
+                  borderRadius: isDark
+                      ? AppRadius.roundedMd
+                      : AppRadius.roundedPill,
+                  border: isDark
+                      ? Border.all(color: AppColors.darkBorder)
+                      : null,
                 ),
                 child: Row(
                   children: [
@@ -139,9 +157,11 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
                           padding: const EdgeInsets.symmetric(vertical: 10),
                           decoration: BoxDecoration(
                             color: _isAnnual
-                                ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
+                                ? AppColors.accent(isDark)
                                 : Colors.transparent,
-                            borderRadius: AppRadius.roundedPill,
+                            borderRadius: isDark
+                                ? AppRadius.roundedSm
+                                : AppRadius.roundedPill,
                           ),
                           alignment: Alignment.center,
                           child: Wrap(
@@ -152,21 +172,35 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
                               Text(
                                 'Annual (\$39.99/yr)',
                                 style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 11,
-                                    color: _isAnnual
-                                        ? (isDark ? AppColors.darkBackground : Colors.white)
-                                        : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary)),
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 11,
+                                  color: _isAnnual
+                                      ? AppColors.onAccent(isDark)
+                                      : AppColors.textSecondaryCol(isDark),
+                                ),
                               ),
                               Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                decoration: BoxDecoration(
-                                  color: AppColors.positiveGreen,
-                                  borderRadius: AppRadius.roundedPill,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
                                 ),
-                                child: const Text(
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? AppColors.darkBackground
+                                      : AppColors.positive(false),
+                                  borderRadius: BorderRadius.circular(
+                                    isDark ? 4 : 999,
+                                  ),
+                                ),
+                                child: Text(
                                   'SAVE 33%',
-                                  style: TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.w800),
+                                  style: TextStyle(
+                                    color: isDark
+                                        ? AppColors.darkAccent
+                                        : Colors.white,
+                                    fontSize: 8,
+                                    fontWeight: FontWeight.w800,
+                                  ),
                                 ),
                               ),
                             ],
@@ -181,9 +215,11 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
                           padding: const EdgeInsets.symmetric(vertical: 10),
                           decoration: BoxDecoration(
                             color: !_isAnnual
-                                ? (isDark ? AppColors.mintAccent : AppColors.forestGreen)
+                                ? AppColors.accent(isDark)
                                 : Colors.transparent,
-                            borderRadius: AppRadius.roundedPill,
+                            borderRadius: isDark
+                                ? AppRadius.roundedSm
+                                : AppRadius.roundedPill,
                           ),
                           alignment: Alignment.center,
                           child: Text(
@@ -192,8 +228,8 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
                               fontWeight: FontWeight.w700,
                               fontSize: 11,
                               color: !_isAnnual
-                                  ? (isDark ? AppColors.darkBackground : Colors.white)
-                                  : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+                                  ? AppColors.onAccent(isDark)
+                                  : AppColors.textSecondaryCol(isDark),
                             ),
                           ),
                         ),
@@ -209,26 +245,43 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
                 (f) => Card(
                   margin: const EdgeInsets.only(bottom: 8),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Container(
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
-                            color: (isDark ? AppColors.mintAccent : AppColors.forestGreen).withOpacity(0.12),
+                            color: AppColors.accentSubtle(isDark),
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: Icon(f['icon'] as IconData, size: 20, color: isDark ? AppColors.mintAccent : AppColors.forestGreen),
+                          child: Icon(
+                            f['icon'] as IconData,
+                            size: 20,
+                            color: AppColors.accent(isDark),
+                          ),
                         ),
                         const SizedBox(width: AppSpacing.md),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(f['title'] as String, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                              Text(
+                                f['title'] as String,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14,
+                                ),
+                              ),
                               const SizedBox(height: 2),
-                              Text(f['subtitle'] as String, style: AppTypography.bodyMedium(isDark).copyWith(fontSize: 12)),
+                              Text(
+                                f['subtitle'] as String,
+                                style: AppTypography.bodyMedium(isDark)
+                                    .copyWith(fontSize: 12),
+                              ),
                             ],
                           ),
                         ),
@@ -243,7 +296,9 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
               PrimaryButton(
                 label: _isUpgrading
                     ? 'Activating Pro...'
-                    : (_isAnnual ? 'Upgrade to Pro (\$39.99/yr)' : 'Upgrade to Pro (\$4.99/mo)'),
+                    : (_isAnnual
+                          ? 'Upgrade to Pro (\$39.99/yr)'
+                          : 'Upgrade to Pro (\$4.99/mo)'),
                 isLoading: _isUpgrading,
                 onPressed: _isUpgrading ? null : _handleUpgrade,
               ),

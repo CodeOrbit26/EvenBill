@@ -23,12 +23,14 @@ async def register_and_login(client: AsyncClient, email: str, name: str) -> dict
         "password": "Password123!"
     })
     token = login_resp.json()["data"]["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    await client.post("/api/v1/subscriptions/mock-upgrade", json={"tier": "PRO_ANNUAL"}, headers=headers)
     return {
         "id": user_id,
         "email": email,
         "name": name,
         "token": token,
-        "headers": {"Authorization": f"Bearer {token}"}
+        "headers": headers
     }
 
 

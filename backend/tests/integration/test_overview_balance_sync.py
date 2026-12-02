@@ -306,6 +306,13 @@ async def test_update_expense_currency_changes_keep_amounts_splits_and_rate_cons
     tok2 = _mint_jwt(u2, "u2.upd@evenbill.test", "Update Two")
     for tok in (tok1, tok2):
         assert (await client.get("/api/v1/auth/me", headers=_headers(tok))).status_code == 200
+    assert (
+        await client.post(
+            "/api/v1/subscriptions/mock-upgrade",
+            json={"tier": "PRO_ANNUAL"},
+            headers=_headers(tok1),
+        )
+    ).status_code == 200
 
     grp_res = await client.post(
         "/api/v1/groups/",
@@ -432,6 +439,13 @@ async def test_unsupported_currency_pair_never_silently_uses_one_to_one(
     u1 = str(uuid.uuid4())
     tok1 = _mint_jwt(u1, "u1.fxpol@evenbill.test", "FX Policy")
     assert (await client.get("/api/v1/auth/me", headers=_headers(tok1))).status_code == 200
+    assert (
+        await client.post(
+            "/api/v1/subscriptions/mock-upgrade",
+            json={"tier": "PRO_ANNUAL"},
+            headers=_headers(tok1),
+        )
+    ).status_code == 200
 
     # Quote endpoint preserves UNAVAILABLE status transparency with null rate (never 1.0)
     quote_res = await client.get("/api/v1/fx/rate?from_currency=XYZ&to_currency=USD", headers=_headers(tok1))
@@ -702,6 +716,13 @@ async def test_activity_involvement_and_balances_across_solo_payer_for_other_mul
 
     for tok in (tok1_dev_a, tok2, tok3, tok4):
         assert (await client.get("/api/v1/auth/me", headers=_headers(tok))).status_code == 200
+    assert (
+        await client.post(
+            "/api/v1/subscriptions/mock-upgrade",
+            json={"tier": "PRO_ANNUAL"},
+            headers=_headers(tok1_dev_a),
+        )
+    ).status_code == 200
 
     # 1. Single-member USD group mirroring Bahayyy with ww ($2000 USD) and dd (5000 INR)
     grp_res = await client.post(

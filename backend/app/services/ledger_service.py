@@ -120,7 +120,50 @@ class LedgerService:
         creator: User,
         data: ExpenseCreate
     ) -> Expense:
-        # 1. Idempotency Protection: Prevent duplicate transactions on retry
+        from app.services.entitlement_service import EntitlementService
+
+        currency = data.currency.upper().strip()
+        quantized_total = quantize_currency(data.total_amount, currency)
+        if quantized_total <= Decimal("0"):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Expense total amount must be strictly positive"
+            )
+
+        tx_type = (data.transaction_type or "EXPENSE").upper().strip()
+        if tx_type not in ("EXPENSE", "REIMBURSEMENT", "REFUND"):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Unsupported transaction_type: {data.transaction_type}",
+            )
+
+        if tx_type in ("REFUND", "REIMBURSEMENT"):
+            if not data.original_expense_id:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="original_expense_id is required for REFUND or REIMBURSEMENT transactions.",
+                )
+            orig_res = await db.execute(
+                select(Expense.id, Expense.group_id).where(
+                    Expense.id == data.original_expense_id,
+                    Expense.is_deleted == False,
+                )
+            )
+            orig_row = orig_res.first()
+            if not orig_row:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Referenced original expense not found",
+                )
+            if data.group_id and orig_row[1] and orig_row[1] != data.group_id:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Refund/reimbursement must belong to the same group as the original expense",
+                )
+
+        # 1. Acquire atomic user allowance row lock, then evaluate idempotency & daily INR cap
+        await EntitlementService.lock_user_allowance(db, creator.id)
+
         if data.idempotency_key:
             existing_stmt = (
                 select(Expense)
@@ -135,17 +178,15 @@ class LedgerService:
             if existing:
                 return existing
 
-        # 2. Subscription Entitlement Enforcement: Check daily expense allowance for Free tier
-        from app.services.entitlement_service import EntitlementService
-        await EntitlementService.check_expense_creation_allowance(db, creator, data.idempotency_key)
-
-        currency = data.currency.upper().strip()
-        quantized_total = quantize_currency(data.total_amount, currency)
-        if quantized_total <= Decimal("0"):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Expense total amount must be strictly positive"
-            )
+        await EntitlementService.check_expense_creation_allowance(
+            db,
+            creator,
+            quantized_total,
+            currency,
+            transaction_type=tx_type,
+            idempotency_key=data.idempotency_key,
+            lock_acquired=True,
+        )
 
         # 2. Group Membership and Multi-Currency Resolution
         if data.exchange_rate is not None and data.exchange_rate <= Decimal("0"):
@@ -487,16 +528,6 @@ class LedgerService:
         prev_total = expense.total_amount
         prev_split_type = expense.split_type.upper().strip()
 
-        # Apply field changes
-        if data.description is not None:
-            expense.description = data.description.strip()
-        if data.category is not None:
-            expense.category = data.category.upper().strip()
-        if data.notes is not None:
-            expense.notes = data.notes
-        if data.expense_date is not None:
-            expense.expense_date = data.expense_date
-
         raw_total = data.total_amount if data.total_amount is not None else prev_total
         currency = data.currency.upper().strip() if data.currency is not None else prev_currency
         split_type = data.split_type.upper().strip() if data.split_type is not None else prev_split_type
@@ -509,6 +540,28 @@ class LedgerService:
                 detail="Expense total amount must be strictly positive",
             )
         total_changed = data.total_amount is not None or quantized_total != prev_total
+
+        # Authoritative Free-plan daily INR delta enforcement BEFORE mutating any rows
+        from app.services.entitlement_service import EntitlementService
+        await EntitlementService.check_expense_update_allowance(
+            db,
+            actor=user,
+            expense=expense,
+            prev_total=prev_total,
+            prev_currency=prev_currency,
+            new_total=quantized_total,
+            new_currency=currency,
+        )
+
+        # Apply field changes
+        if data.description is not None:
+            expense.description = data.description.strip()
+        if data.category is not None:
+            expense.category = data.category.upper().strip()
+        if data.notes is not None:
+            expense.notes = data.notes
+        if data.expense_date is not None:
+            expense.expense_date = data.expense_date
 
         expense.total_amount = quantized_total
         expense.currency = currency
@@ -1196,6 +1249,7 @@ class LedgerService:
             select(Expense)
             .where(Expense.group_id == group_id, Expense.is_deleted == False)
             .options(selectinload(Expense.payers), selectinload(Expense.splits))
+            .order_by(Expense.expense_date.desc(), Expense.created_at.desc())
         )
         exp_res = await db.execute(exp_stmt)
         expenses = list(exp_res.scalars().all())
@@ -1228,21 +1282,11 @@ class LedgerService:
         )
 
     @staticmethod
-    async def get_group_dashboard_summary(
-        db: AsyncSession,
-        group_id: str,
-        *,
-        preloaded_group: Optional[Group] = None,
+    def _summarize_group_from_records(
+        group: Group,
+        expenses: List[Expense],
+        settlements: List[Settlement],
     ) -> Tuple[Dict[str, Decimal], List[SimplifiedDebt], List[BilateralDebt], str, Decimal, int]:
-        """
-        Computes authoritative group balances plus base-currency total expense volume
-        and non-deleted expense count in a single ledger load.
-        """
-        group, expenses, settlements = await LedgerService._load_group_ledger_records(
-            db,
-            group_id,
-            preloaded_group=preloaded_group,
-        )
         net_balances, simplified_debts, bilateral_debts, currency = LedgerService._compute_group_ledger_from_records(
             group=group,
             expenses=expenses,
@@ -1267,6 +1311,79 @@ class LedgerService:
             currency,
             quantize_currency(total_expenses_amount, currency),
             expense_count,
+        )
+
+    @staticmethod
+    async def get_group_dashboard_summary(
+        db: AsyncSession,
+        group_id: str,
+        *,
+        preloaded_group: Optional[Group] = None,
+    ) -> Tuple[Dict[str, Decimal], List[SimplifiedDebt], List[BilateralDebt], str, Decimal, int]:
+        """
+        Computes authoritative group balances plus base-currency total expense volume
+        and non-deleted expense count in a single ledger load.
+        """
+        group, expenses, settlements = await LedgerService._load_group_ledger_records(
+            db,
+            group_id,
+            preloaded_group=preloaded_group,
+        )
+        return LedgerService._summarize_group_from_records(
+            group=group,
+            expenses=expenses,
+            settlements=settlements,
+        )
+
+    @staticmethod
+    async def get_group_dashboard_bundle(
+        db: AsyncSession,
+        group_id: str,
+        *,
+        preloaded_group: Optional[Group] = None,
+        expense_limit: int = 20,
+    ) -> Tuple[
+        Dict[str, Decimal],
+        List[SimplifiedDebt],
+        List[BilateralDebt],
+        str,
+        Decimal,
+        int,
+        List[Expense],
+        bool,
+    ]:
+        """
+        Loads authoritative group summary AND the newest [expense_limit] expenses in one pass,
+        eliminating duplicate queries on Group Details initialization.
+        """
+        group, expenses, settlements = await LedgerService._load_group_ledger_records(
+            db,
+            group_id,
+            preloaded_group=preloaded_group,
+        )
+        (
+            net_balances,
+            simplified_debts,
+            bilateral_debts,
+            currency,
+            total_expenses_amount,
+            expense_count,
+        ) = LedgerService._summarize_group_from_records(
+            group=group,
+            expenses=expenses,
+            settlements=settlements,
+        )
+        page_expenses = expenses[:expense_limit]
+        has_more_expenses = len(expenses) > expense_limit
+        return (
+            net_balances,
+            simplified_debts,
+            bilateral_debts,
+            currency,
+            total_expenses_amount,
+            expense_count,
+            page_expenses,
+            has_more_expenses,
         )
 
     @staticmethod

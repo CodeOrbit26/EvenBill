@@ -70,7 +70,8 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   bool _groupInviteNotifications = true;
   bool _emailDigests = true;
   bool _pushConfigured = false;
-  PushNotificationSnapshot _pushSnapshot = PushNotificationService.currentSnapshot;
+  PushNotificationSnapshot _pushSnapshot =
+      PushNotificationService.currentSnapshot;
 
   @override
   void initState() {
@@ -121,7 +122,8 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
 
   Future<void> _handleEnablePushWithPermission() async {
     final currentPrefs = Injection.dataCache.cachedNotificationPreferences;
-    final prefs = currentPrefs ??
+    final prefs =
+        currentPrefs ??
         NotificationPreferenceModel(
           userId: _user?.id ?? '',
           pushConfigured: _pushConfigured,
@@ -356,7 +358,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDark ? AppColors.mintAccent : AppColors.forestGreen;
+    final accent = AppColors.accent(isDark);
     final userName = _user?.fullName ?? 'EvenBill User';
     final userEmail = _user?.email ?? 'loading...';
     final isPro = _user?.isPro ?? false;
@@ -420,18 +422,20 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                         vertical: 8,
                       ),
                       decoration: BoxDecoration(
-                        color: AppColors.warningAmber.withValues(alpha: 0.12),
+                        color: AppColors.warningCol(isDark)
+                            .withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
-                          color: AppColors.warningAmber.withValues(alpha: 0.35),
+                          color: AppColors.warningCol(isDark)
+                              .withValues(alpha: 0.35),
                         ),
                       ),
                       child: Row(
                         children: [
-                          const Icon(
+                          Icon(
                             Icons.wifi_off_rounded,
                             size: 16,
-                            color: AppColors.warningAmber,
+                            color: AppColors.warningCol(isDark),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -461,13 +465,12 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                             : AppColors.lightBorder,
                       ),
                       boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(
-                            alpha: isDark ? 0.25 : 0.04,
+                        if (!isDark)
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.04),
+                            blurRadius: 12,
+                            offset: const Offset(0, 3),
                           ),
-                          blurRadius: 12,
-                          offset: const Offset(0, 3),
-                        ),
                       ],
                     ),
                     padding: const EdgeInsets.all(16),
@@ -509,17 +512,26 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                                             vertical: 2,
                                           ),
                                           decoration: BoxDecoration(
-                                            color: AppColors.mintAccent,
+                                            color: isDark
+                                                ? AppColors.darkElevated
+                                                : AppColors.mintAccent,
                                             borderRadius: BorderRadius.circular(
                                               6,
                                             ),
+                                            border: isDark
+                                                ? Border.all(
+                                                    color: AppColors.darkBorder,
+                                                  )
+                                                : null,
                                           ),
-                                          child: const Text(
+                                          child: Text(
                                             'PRO',
                                             style: TextStyle(
                                               fontSize: 10,
                                               fontWeight: FontWeight.w900,
-                                              color: AppColors.forestGreen,
+                                              color: isDark
+                                                  ? AppColors.darkAccent
+                                                  : AppColors.forestGreen,
                                             ),
                                           ),
                                         ),
@@ -554,21 +566,30 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                                       vertical: 3,
                                     ),
                                     decoration: BoxDecoration(
-                                      color:
-                                          (isPro
-                                                  ? AppColors.mintAccent
-                                                  : AppColors.forestGreen)
-                                              .withValues(alpha: 0.12),
-                                      borderRadius: AppRadius.roundedPill,
+                                      color: isDark
+                                          ? AppColors.darkElevated
+                                          : AppColors.forestGreen.withValues(
+                                              alpha: 0.12,
+                                            ),
+                                      borderRadius: isDark
+                                          ? BorderRadius.circular(6)
+                                          : AppRadius.roundedPill,
+                                      border: isDark
+                                          ? Border.all(
+                                              color: AppColors.darkBorder,
+                                            )
+                                          : null,
                                     ),
                                     child: Text(
                                       isPro
                                           ? 'Pro Member • Unlimited'
-                                          : 'Free Plan • ${_entitlement != null ? "${_entitlement!.dailyRemaining ?? 4} of ${_entitlement!.dailyLimit ?? 4} left today" : "4 / day"}',
+                                          : 'Free Plan • ${CurrencyConstants.formatInr(_entitlement?.dailyRemainingInr ?? 1500)} of ${CurrencyConstants.formatInr(_entitlement?.dailyLimitInr ?? 1500)} left today',
                                       style: TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.w700,
-                                        color: accent,
+                                        color: isDark
+                                            ? AppColors.darkTextSecondary
+                                            : accent,
                                       ),
                                     ),
                                   ),
@@ -588,10 +609,13 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                           ClipRRect(
                             borderRadius: BorderRadius.circular(4),
                             child: LinearProgressIndicator(
-                              value:
-                                  ((_entitlement!.dailyLimit ?? 4) -
-                                      (_entitlement!.dailyRemaining ?? 4)) /
-                                  (_entitlement!.dailyLimit ?? 4),
+                              value: (_entitlement!.dailyUsedInr /
+                                      ((_entitlement!.dailyLimitInr ?? 1500.0) <=
+                                              0
+                                          ? 1500.0
+                                          : (_entitlement!.dailyLimitInr ??
+                                                1500.0)))
+                                  .clamp(0.0, 1.0),
                               minHeight: 4,
                               backgroundColor: Colors.grey.withValues(
                                 alpha: 0.2,
@@ -609,21 +633,35 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                   if (!isPro) ...[
                     InkWell(
                       onTap: widget.onOpenPaywall,
-                      borderRadius: BorderRadius.circular(18),
+                      borderRadius: isDark
+                          ? AppRadius.roundedLg
+                          : BorderRadius.circular(18),
                       child: Container(
                         decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFF0F3B30), Color(0xFF1D5A4A)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          borderRadius: BorderRadius.circular(18),
+                          color: isDark ? AppColors.darkCard : null,
+                          gradient: isDark
+                              ? null
+                              : const LinearGradient(
+                                  colors: [
+                                    Color(0xFF0F3B30),
+                                    Color(0xFF1D5A4A),
+                                  ],
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                ),
+                          border: isDark
+                              ? Border.all(color: AppColors.darkBorder)
+                              : null,
+                          borderRadius: isDark
+                              ? AppRadius.roundedLg
+                              : BorderRadius.circular(18),
                           boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.15),
-                              blurRadius: 10,
-                              offset: const Offset(0, 3),
-                            ),
+                            if (!isDark)
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.15),
+                                blurRadius: 10,
+                                offset: const Offset(0, 3),
+                              ),
                           ],
                         ),
                         padding: const EdgeInsets.all(16),
@@ -631,43 +669,58 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                           children: [
                             Container(
                               padding: const EdgeInsets.all(10),
-                              decoration: const BoxDecoration(
-                                color: AppColors.mintAccent,
-                                shape: BoxShape.circle,
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? AppColors.darkElevated
+                                    : AppColors.mintAccent,
+                                borderRadius: BorderRadius.circular(
+                                  isDark ? 10 : 999,
+                                ),
+                                border: isDark
+                                    ? Border.all(color: AppColors.darkBorder)
+                                    : null,
                               ),
-                              child: const Icon(
+                              child: Icon(
                                 Icons.star_rounded,
-                                color: AppColors.forestGreen,
+                                color: isDark
+                                    ? AppColors.darkAccent
+                                    : AppColors.forestGreen,
                                 size: 24,
                               ),
                             ),
                             const SizedBox(width: AppSpacing.md),
-                            const Expanded(
+                            Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
                                     'Upgrade to EvenBill Pro',
                                     style: TextStyle(
-                                      color: Colors.white,
+                                      color: isDark
+                                          ? AppColors.darkTextPrimary
+                                          : Colors.white,
                                       fontWeight: FontWeight.w800,
                                       fontSize: 16,
                                     ),
                                   ),
-                                  SizedBox(height: 2),
+                                  const SizedBox(height: 2),
                                   Text(
                                     'AI receipt OCR, cross-group debt netting, live FX & 5GB vault.',
                                     style: TextStyle(
-                                      color: Color(0xFF9BE5C3),
+                                      color: isDark
+                                          ? AppColors.darkTextSecondary
+                                          : const Color(0xFF9BE5C3),
                                       fontSize: 12,
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                            const Icon(
+                            Icon(
                               Icons.chevron_right_rounded,
-                              color: Colors.white,
+                              color: isDark
+                                  ? AppColors.darkTextMuted
+                                  : Colors.white,
                             ),
                           ],
                         ),
@@ -702,8 +755,10 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                                 : Icons.lock_outline_rounded,
                             size: 18,
                             color: _user?.isVerified == true
-                                ? AppColors.positiveGreen
-                                : Colors.grey,
+                                ? (isDark
+                                      ? AppColors.darkAccent
+                                      : AppColors.positive(isDark))
+                                : AppColors.textMutedCol(isDark),
                           ),
                         ),
                         const Divider(height: 1),
@@ -725,32 +780,37 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                             style: const TextStyle(fontSize: 12),
                           ),
                           trailing: isPro
-                              ? const Icon(
+                              ? Icon(
                                   Icons.check_circle_rounded,
                                   size: 18,
-                                  color: AppColors.positiveGreen,
+                                  color: isDark
+                                      ? AppColors.darkAccent
+                                      : AppColors.positive(isDark),
                                 )
                               : const Icon(Icons.chevron_right_rounded),
                           onTap: isPro
                               ? () => showDialog<void>(
-                                    context: context,
-                                    builder: (ctx) => AlertDialog(
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(18),
-                                      ),
-                                      title: const Text('EvenBill Pro Active'),
-                                      content: const Text(
-                                        'Your Pro membership unlocks OCR receipt scanning, recurring split presets, spending insights, and sandbox bank import previews.',
-                                        style: TextStyle(fontSize: 13.5, height: 1.45),
-                                      ),
-                                      actions: [
-                                        TextButton(
-                                          onPressed: () => Navigator.pop(ctx),
-                                          child: const Text('Close'),
-                                        ),
-                                      ],
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(18),
                                     ),
-                                  )
+                                    title: const Text('EvenBill Pro Active'),
+                                    content: const Text(
+                                      'Your Pro membership unlocks OCR receipt scanning, recurring split presets, spending insights, and sandbox bank import previews.',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        height: 1.45,
+                                      ),
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(ctx),
+                                        child: const Text('Close'),
+                                      ),
+                                    ],
+                                  ),
+                                )
                               : widget.onOpenPaywall,
                         ),
                       ],
@@ -792,7 +852,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                                         Text(
                                           widget.currentThemeMode ==
                                                   ThemeMode.dark
-                                              ? 'Dark Forest'
+                                              ? 'Dark Charcoal'
                                               : (widget.currentThemeMode ==
                                                         ThemeMode.light
                                                     ? 'Light Daylight'
@@ -813,7 +873,8 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                                   showSelectedIcon: false,
                                   style: const ButtonStyle(
                                     visualDensity: VisualDensity.compact,
-                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
                                     padding: WidgetStatePropertyAll(
                                       EdgeInsets.symmetric(horizontal: 2),
                                     ),
@@ -887,15 +948,22 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                                   vertical: 3,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: accent.withValues(alpha: 0.12),
+                                  color: isDark
+                                      ? AppColors.darkElevated
+                                      : accent.withValues(alpha: 0.12),
                                   borderRadius: BorderRadius.circular(6),
+                                  border: isDark
+                                      ? Border.all(color: AppColors.darkBorder)
+                                      : null,
                                 ),
                                 child: Text(
                                   currencyCode,
                                   style: TextStyle(
                                     fontWeight: FontWeight.w700,
                                     fontSize: 12,
-                                    color: accent,
+                                    color: isDark
+                                        ? AppColors.darkTextPrimary
+                                        : accent,
                                   ),
                                 ),
                               ),
@@ -935,18 +1003,27 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                               ),
                               SettingsStatusPill(
                                 label: _pushSnapshot.status.label,
-                                color: _pushSnapshot.status ==
-                                        PushNotificationStatus.pushDeliveryActive
-                                    ? AppColors.positiveGreen
+                                color:
+                                    _pushSnapshot.status ==
+                                        PushNotificationStatus
+                                            .pushDeliveryActive
+                                    ? (isDark
+                                          ? AppColors.darkAccent
+                                          : AppColors.positive(isDark))
                                     : (_pushSnapshot.status ==
-                                                PushNotificationStatus.deviceRegistered
-                                            ? accent
-                                            : (_pushSnapshot.status ==
-                                                        PushNotificationStatus.permissionDenied ||
+                                              PushNotificationStatus
+                                                  .deviceRegistered
+                                          ? accent
+                                          : (_pushSnapshot.status ==
+                                                        PushNotificationStatus
+                                                            .permissionDenied ||
                                                     _pushSnapshot.status ==
-                                                        PushNotificationStatus.temporarilyUnavailable
-                                                ? AppColors.warningAmber
-                                                : Colors.grey)),
+                                                        PushNotificationStatus
+                                                            .temporarilyUnavailable
+                                                ? AppColors.warningCol(isDark)
+                                                : AppColors.textMutedCol(
+                                                    isDark,
+                                                  ))),
                               ),
                             ],
                           ),
@@ -954,12 +1031,16 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                             _pushSnapshot.detailMessage,
                             style: const TextStyle(fontSize: 12),
                           ),
-                          value: _pushSnapshot.status ==
+                          value:
+                              _pushSnapshot.status ==
                                   PushNotificationStatus.pushDeliveryActive
                               ? _pushNotifications
                               : false,
-                          activeThumbColor: accent,
-                          onChanged: _pushSnapshot.status ==
+                          activeThumbColor: isDark
+                              ? AppColors.darkBackground
+                              : accent,
+                          onChanged:
+                              _pushSnapshot.status ==
                                   PushNotificationStatus.permissionRequired
                               ? (val) {
                                   if (val) {
@@ -967,21 +1048,24 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                                   }
                                 }
                               : (_pushSnapshot.status.canTogglePreference
-                                  ? (val) {
-                                      final prev = _pushNotifications;
-                                      _updateNotificationPref(
-                                        applyOptimistic: () =>
-                                            _pushNotifications = val,
-                                        rollback: () => _pushNotifications = prev,
-                                        request: () => Injection
-                                            .notificationRepository
-                                            .updatePreferences(pushEnabled: val),
-                                        successMessage: val
-                                            ? 'Push notifications enabled'
-                                            : 'Push notifications paused',
-                                      );
-                                    }
-                                  : null),
+                                    ? (val) {
+                                        final prev = _pushNotifications;
+                                        _updateNotificationPref(
+                                          applyOptimistic: () =>
+                                              _pushNotifications = val,
+                                          rollback: () =>
+                                              _pushNotifications = prev,
+                                          request: () => Injection
+                                              .notificationRepository
+                                              .updatePreferences(
+                                                pushEnabled: val,
+                                              ),
+                                          successMessage: val
+                                              ? 'Push notifications enabled'
+                                              : 'Push notifications paused',
+                                        );
+                                      }
+                                    : null),
                         ),
                         if (_pushSnapshot.status ==
                                 PushNotificationStatus.permissionDenied ||
@@ -994,24 +1078,26 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                               child: TextButton.icon(
                                 icon: Icon(
                                   _pushSnapshot.status ==
-                                          PushNotificationStatus.permissionDenied
+                                          PushNotificationStatus
+                                              .permissionDenied
                                       ? Icons.settings_outlined
                                       : Icons.refresh_rounded,
                                   size: 16,
                                 ),
                                 label: Text(
                                   _pushSnapshot.status ==
-                                          PushNotificationStatus.permissionDenied
+                                          PushNotificationStatus
+                                              .permissionDenied
                                       ? 'Open Device Settings'
                                       : 'Retry Push Registration',
                                 ),
                                 onPressed: () {
                                   if (_pushSnapshot.status ==
                                       PushNotificationStatus.permissionDenied) {
-                                    PushNotificationService
-                                        .openSystemNotificationSettings();
+                                    PushNotificationService.openSystemNotificationSettings();
                                   } else {
-                                    final prefs = Injection.dataCache
+                                    final prefs = Injection
+                                        .dataCache
                                         .cachedNotificationPreferences;
                                     if (prefs != null) {
                                       _syncPushStatus(
@@ -1038,7 +1124,9 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                             style: TextStyle(fontSize: 12),
                           ),
                           value: _expenseNotifications,
-                          activeThumbColor: accent,
+                          activeThumbColor: isDark
+                              ? AppColors.darkBackground
+                              : accent,
                           onChanged: (val) {
                             final prev = _expenseNotifications;
                             _updateNotificationPref(
@@ -1065,7 +1153,9 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                             style: TextStyle(fontSize: 12),
                           ),
                           value: _settlementNotifications,
-                          activeThumbColor: accent,
+                          activeThumbColor: isDark
+                              ? AppColors.darkBackground
+                              : accent,
                           onChanged: (val) {
                             final prev = _settlementNotifications;
                             _updateNotificationPref(
@@ -1092,7 +1182,9 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                             style: TextStyle(fontSize: 12),
                           ),
                           value: _groupInviteNotifications,
-                          activeThumbColor: accent,
+                          activeThumbColor: isDark
+                              ? AppColors.darkBackground
+                              : accent,
                           onChanged: (val) {
                             final prev = _groupInviteNotifications;
                             _updateNotificationPref(
@@ -1119,7 +1211,9 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                             style: TextStyle(fontSize: 12),
                           ),
                           value: _emailDigests,
-                          activeThumbColor: accent,
+                          activeThumbColor: isDark
+                              ? AppColors.darkBackground
+                              : accent,
                           onChanged: (val) {
                             final prev = _emailDigests;
                             _updateNotificationPref(
@@ -1259,14 +1353,14 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                         ),
                         const Divider(height: 1),
                         ListTile(
-                          leading: const Icon(
+                          leading: Icon(
                             Icons.logout_rounded,
-                            color: AppColors.negativeRed,
+                            color: AppColors.negative(isDark),
                           ),
-                          title: const Text(
+                          title: Text(
                             'Sign Out',
                             style: TextStyle(
-                              color: AppColors.negativeRed,
+                              color: AppColors.negative(isDark),
                               fontWeight: FontWeight.w700,
                             ),
                           ),
@@ -1348,7 +1442,9 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                                 ? Icons.verified_rounded
                                 : Icons.block_rounded,
                             color: isPro
-                                ? AppColors.positiveGreen
+                                ? (isDark
+                                      ? AppColors.darkAccent
+                                      : AppColors.positiveGreen)
                                 : Colors.grey,
                           ),
                           title: const Text(
@@ -1470,9 +1566,8 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                   Center(
                     child: Text(
                       'EvenBill v$_appVersion • Made with care by Abhay',
-                      style: AppTypography.bodySmall(isDark).copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                      style: AppTypography.bodySmall(isDark)
+                          .copyWith(fontWeight: FontWeight.w600),
                     ),
                   ),
                   const SizedBox(height: 28),
@@ -1498,7 +1593,9 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.negativeRed,
+              backgroundColor: AppColors.negative(
+                Theme.of(ctx).brightness == Brightness.dark,
+              ),
             ),
             onPressed: () async {
               Navigator.pop(ctx);
