@@ -174,7 +174,7 @@ class _AppNavigationShellState extends State<AppNavigationShell>
       final ent = await Injection.dataCache.deduplicate<EntitlementModel>(
         'profile:entitlements',
         () => Injection.subscriptionRepository.getEntitlements().timeout(
-          const Duration(seconds: 12),
+          const Duration(seconds: 35),
         ),
       );
       Injection.dataCache.setEntitlement(ent);
@@ -201,6 +201,9 @@ class _AppNavigationShellState extends State<AppNavigationShell>
             latest.avatarUrl != _currentUser?.avatarUrl)) {
       setState(() => _currentUser = latest);
     }
+    if (mounted && _entitlement == null) {
+      unawaited(_refreshEntitlementInBackground());
+    }
   }
 
   void _onInitialOverviewSettled() {
@@ -221,6 +224,7 @@ class _AppNavigationShellState extends State<AppNavigationShell>
     if (_backgroundStartupSynced || !mounted) return;
     _backgroundStartupSynced = true;
     _refreshUnreadCount();
+    unawaited(_refreshEntitlementInBackground());
     unawaited(_syncPushRegistrationInBackground());
   }
 

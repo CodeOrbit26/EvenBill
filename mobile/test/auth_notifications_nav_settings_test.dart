@@ -182,7 +182,8 @@ void main() {
             },
           );
         }
-        if ((options.method == 'DELETE' && options.path.contains('/users/me')) ||
+        if ((options.method == 'DELETE' &&
+                options.path.contains('/users/me')) ||
             (options.method == 'POST' &&
                 options.path.contains('/users/me/delete'))) {
           deletedCalled = true;
