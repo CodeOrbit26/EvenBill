@@ -1,15 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../core/di/injection.dart';
 import '../../core/models/entitlement_model.dart';
 import '../../core/models/user_model.dart';
 import '../../core/providers/auth_provider.dart';
+import '../../core/services/avatar_resolver.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/avatars/user_avatar.dart';
 import '../../core/widgets/buttons/primary_button.dart';
+import '../../core/widgets/dialogs/evenbill_bottom_sheet.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 
 class EditProfileScreen extends StatefulWidget {
@@ -34,15 +37,20 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   late final TextEditingController _avatarController;
   late final TextEditingController _emailController;
 
+  final ImagePicker _imagePicker = ImagePicker();
+  late UserModel _currentUser;
+
   String? _nameError;
   String? _phoneError;
   String? _avatarError;
   String? _submitError;
   bool _isSaving = false;
+  bool _isUploadingPhoto = false;
 
   @override
   void initState() {
     super.initState();
+    _currentUser = widget.user;
     _nameController = TextEditingController(text: widget.user.fullName);
     _phoneController = TextEditingController(
       text: widget.user.phoneNumber ?? '',
@@ -51,6 +59,117 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       text: widget.user.avatarUrl ?? '',
     );
     _emailController = TextEditingController(text: widget.user.email);
+  }
+
+  String _inferMimeType(String filename) {
+    final lower = filename.toLowerCase();
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    return 'image/png';
+  }
+
+  Future<void> _pickAndUploadPhoto(ImageSource source) async {
+    if (_isUploadingPhoto || _isSaving) return;
+    try {
+      final file = await _imagePicker.pickImage(
+        source: source,
+        imageQuality: 85,
+        maxWidth: 1024,
+        maxHeight: 1024,
+      );
+      if (file == null || !mounted) return;
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty) return;
+
+      setState(() => _isUploadingPhoto = true);
+      final name = file.name.isNotEmpty ? file.name : 'avatar.jpg';
+      final updated = await Injection.authRepository.uploadAvatar(
+        bytes: bytes,
+        fileName: name,
+        mimeType: file.mimeType ?? _inferMimeType(name),
+      );
+      if (!mounted) return;
+      setState(() {
+        _currentUser = updated;
+        _isUploadingPhoto = false;
+      });
+      try {
+        ProviderScope.containerOf(
+          context,
+          listen: false,
+        ).read(authProvider.notifier).setUser(updated);
+      } catch (_) {}
+      widget.onProfileUpdated?.call(updated);
+      AppSnackbar.showSuccess(context, 'Profile photo uploaded!');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isUploadingPhoto = false);
+      AppSnackbar.showError(
+        context,
+        'Could not upload profile photo: ${e.toString().replaceFirst('Exception: ', '')}',
+      );
+    }
+  }
+
+  Future<void> _removeUploadedPhoto() async {
+    if (_isUploadingPhoto || _isSaving) return;
+    setState(() => _isUploadingPhoto = true);
+    try {
+      final updated = await Injection.authRepository.removeUploadedAvatar();
+      if (!mounted) return;
+      setState(() {
+        _currentUser = updated;
+        _avatarController.text = updated.avatarUrl ?? '';
+        _isUploadingPhoto = false;
+      });
+      try {
+        ProviderScope.containerOf(
+          context,
+          listen: false,
+        ).read(authProvider.notifier).setUser(updated);
+      } catch (_) {}
+      widget.onProfileUpdated?.call(updated);
+      AppSnackbar.showSuccess(context, 'Uploaded photo removed.');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isUploadingPhoto = false);
+      AppSnackbar.showError(context, 'Failed to remove photo: $e');
+    }
+  }
+
+  Future<void> _openPhotoOptionsSheet() async {
+    final choice = await showEvenBillOptionsSheet<String>(
+      context: context,
+      title: 'Profile Photo',
+      subtitle: 'Upload a custom photo or fall back to Google / initials.',
+      icon: Icons.account_circle_outlined,
+      options: [
+        const EvenBillSheetOption(
+          value: 'gallery',
+          label: 'Choose from Gallery',
+          icon: Icons.photo_library_outlined,
+        ),
+        const EvenBillSheetOption(
+          value: 'camera',
+          label: 'Take a Photo',
+          icon: Icons.photo_camera_outlined,
+        ),
+        if (_currentUser.uploadedAvatarUrl != null)
+          const EvenBillSheetOption(
+            value: 'remove_uploaded',
+            label: 'Remove Uploaded Photo',
+            icon: Icons.delete_outline_rounded,
+            isDestructive: true,
+          ),
+      ],
+    );
+    if (choice == 'gallery') {
+      await _pickAndUploadPhoto(ImageSource.gallery);
+    } else if (choice == 'camera') {
+      await _pickAndUploadPhoto(ImageSource.camera);
+    } else if (choice == 'remove_uploaded') {
+      await _removeUploadedPhoto();
+    }
   }
 
   @override
@@ -169,9 +288,25 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final accent = AppColors.accent(isDark);
     final previewName = _nameController.text.trim().isNotEmpty
         ? _nameController.text.trim()
-        : widget.user.fullName;
-    final previewAvatar = _validatedPreviewAvatarUrl();
-    final isPro = widget.user.isPro;
+        : _currentUser.fullName;
+    final typedCustomUrl = _validatedPreviewAvatarUrl();
+    final previewUser = _currentUser.copyWith(
+      fullName: previewName,
+      avatarUrl: typedCustomUrl ?? _currentUser.avatarUrl,
+      clearAvatarUrl:
+          _avatarController.text.trim().isEmpty &&
+          _currentUser.googleAvatarUrl == null &&
+          _currentUser.uploadedAvatarUrl == null,
+    );
+    final avatarCandidates = AvatarResolver.resolveCandidates(previewUser);
+    final activeSourceLabel = _currentUser.googleAvatarUrl != null
+        ? 'Google profile photo priority active'
+        : (_currentUser.uploadedAvatarUrl != null
+              ? 'Uploaded EvenBill photo active'
+              : (avatarCandidates.isNotEmpty
+                    ? 'Profile photo URL active'
+                    : 'Showing initials fallback'));
+    final isPro = _currentUser.isPro;
 
     return Scaffold(
       appBar: AppBar(
@@ -206,9 +341,14 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       children: [
                         UserAvatar(
                           name: previewName,
-                          imageUrl: previewAvatar,
+                          imageUrl: avatarCandidates.isNotEmpty
+                              ? avatarCandidates.first
+                              : null,
+                          fallbackUrls: avatarCandidates.length > 1
+                              ? avatarCandidates.sublist(1)
+                              : const [],
                           size: 72,
-                          showBadge: widget.user.isVerified,
+                          showBadge: _currentUser.isVerified,
                         ),
                         const SizedBox(width: AppSpacing.md),
                         Expanded(
@@ -227,47 +367,85 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                previewAvatar != null
-                                    ? 'Custom HTTPS profile photo active'
-                                    : 'Showing initials fallback',
+                                activeSourceLabel,
                                 style: AppTypography.bodySmall(isDark),
                               ),
-                              if (_avatarController.text.trim().isNotEmpty) ...[
-                                const SizedBox(height: 6),
-                                TextButton.icon(
-                                  key: const Key('remove_avatar_button'),
-                                  style: TextButton.styleFrom(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 4,
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  OutlinedButton.icon(
+                                    key: const Key(
+                                      'upload_avatar_photo_button',
                                     ),
-                                    minimumSize: Size.zero,
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                  icon: Icon(
-                                    Icons.delete_outline_rounded,
-                                    size: 16,
-                                    color: AppColors.negative(isDark),
-                                  ),
-                                  label: Text(
-                                    'Remove Photo',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: AppColors.negative(isDark),
-                                      fontWeight: FontWeight.w600,
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 6,
+                                      ),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    onPressed: (_isUploadingPhoto || _isSaving)
+                                        ? null
+                                        : _openPhotoOptionsSheet,
+                                    icon: _isUploadingPhoto
+                                        ? const SizedBox(
+                                            width: 14,
+                                            height: 14,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.add_a_photo_outlined,
+                                            size: 15,
+                                          ),
+                                    label: Text(
+                                      _isUploadingPhoto
+                                          ? 'Uploading...'
+                                          : 'Change Photo',
+                                      style: const TextStyle(fontSize: 12),
                                     ),
                                   ),
-                                  onPressed: _isSaving
-                                      ? null
-                                      : () {
-                                          setState(() {
-                                            _avatarController.clear();
-                                            _avatarError = null;
-                                          });
-                                        },
-                                ),
-                              ],
+                                  if (_avatarController.text.trim().isNotEmpty)
+                                    TextButton.icon(
+                                      key: const Key('remove_avatar_button'),
+                                      style: TextButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 4,
+                                        ),
+                                        minimumSize: Size.zero,
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      icon: Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 16,
+                                        color: AppColors.negative(isDark),
+                                      ),
+                                      label: Text(
+                                        'Clear URL',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: AppColors.negative(isDark),
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      onPressed: _isSaving
+                                          ? null
+                                          : () {
+                                              setState(() {
+                                                _avatarController.clear();
+                                                _avatarError = null;
+                                              });
+                                            },
+                                    ),
+                                ],
+                              ),
                             ],
                           ),
                         ),

@@ -595,16 +595,6 @@ class AuthNotifier extends Notifier<AuthState> {
     }
   }
 
-  /// Permanently anonymizes & deletes the user's account and resets local auth state.
-  Future<void> deleteAccount() async {
-    _authEpoch++;
-    _pendingExternalOAuthSignIn = false;
-    await _authRepository.deleteAccount();
-    if (ref.mounted) {
-      state = const AuthState.unauthenticated();
-    }
-  }
-
   /// Requests password recovery instructions without disturbing current UI state
   Future<void> resetPasswordForEmail(String email) async {
     await _authRepository.resetPasswordForEmail(email);
@@ -653,6 +643,38 @@ class AuthNotifier extends Notifier<AuthState> {
     Injection.dataCache.clear();
     Injection.currencyPreference.clear();
     await _authRepository.signOut();
+    if (ref.mounted) {
+      state = const AuthState.unauthenticated();
+    }
+  }
+
+  /// Invalidates all sessions across devices and signs out locally
+  Future<void> revokeAllSessions() async {
+    _authEpoch++;
+    _pendingExternalOAuthSignIn = false;
+    await _authRepository.revokeAllSessions();
+    Injection.dataCache.clear();
+    Injection.currencyPreference.clear();
+    if (ref.mounted) {
+      state = const AuthState.unauthenticated();
+    }
+  }
+
+  /// Permanently deletes the account after reauthentication and resets local state
+  Future<void> deleteAccount({
+    String confirmationText = 'DELETE',
+    String? password,
+    String? reason,
+  }) async {
+    _authEpoch++;
+    _pendingExternalOAuthSignIn = false;
+    await _authRepository.deleteAccount(
+      confirmationText: confirmationText,
+      password: password,
+      reason: reason,
+    );
+    Injection.dataCache.clear();
+    Injection.currencyPreference.clear();
     if (ref.mounted) {
       state = const AuthState.unauthenticated();
     }

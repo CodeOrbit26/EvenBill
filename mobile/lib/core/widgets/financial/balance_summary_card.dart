@@ -11,7 +11,8 @@ class BalanceSummaryCard extends StatelessWidget {
   final double youOwe;
   final String currency;
   final VoidCallback onSettleUp;
-  final VoidCallback onScanReceipt;
+  final VoidCallback? onScanReceipt;
+  final bool showScanAndPay;
   final VoidCallback? onCurrencyTap;
 
   const BalanceSummaryCard({
@@ -21,7 +22,8 @@ class BalanceSummaryCard extends StatelessWidget {
     required this.youOwe,
     this.currency = 'USD',
     required this.onSettleUp,
-    required this.onScanReceipt,
+    this.onScanReceipt,
+    this.showScanAndPay = false,
     this.onCurrencyTap,
   });
 
@@ -329,46 +331,49 @@ class BalanceSummaryCard extends StatelessWidget {
                     onPressed: onSettleUp,
                   ),
                 ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      minimumSize: const Size(0, 44),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 11,
+                if (showScanAndPay && onScanReceipt != null) ...[
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      key: const Key('scan_and_pay_button'),
+                      style: ElevatedButton.styleFrom(
+                        minimumSize: const Size(0, 44),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                        backgroundColor: isDark
+                            ? AppColors.darkElevated
+                            : AppColors.forestGreen,
+                        foregroundColor: isDark
+                            ? AppColors.darkTextPrimary
+                            : Colors.white,
+                        elevation: 0,
+                        side: isDark
+                            ? const BorderSide(
+                                color: AppColors.darkBorder,
+                                width: 1.0,
+                              )
+                            : BorderSide.none,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: AppRadius.roundedMd,
+                        ),
                       ),
-                      backgroundColor: isDark
-                          ? AppColors.darkElevated
-                          : AppColors.forestGreen,
-                      foregroundColor: isDark
-                          ? AppColors.darkTextPrimary
-                          : Colors.white,
-                      elevation: 0,
-                      side: isDark
-                          ? const BorderSide(
-                              color: AppColors.darkBorder,
-                              width: 1.0,
-                            )
-                          : BorderSide.none,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: AppRadius.roundedMd,
+                      icon: Icon(
+                        Icons.qr_code_scanner_rounded,
+                        size: 18,
+                        color: isDark ? AppColors.darkAccent : Colors.white,
                       ),
+                      label: const Text(
+                        'Scan & Pay',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      onPressed: onScanReceipt,
                     ),
-                    icon: Icon(
-                      Icons.qr_code_scanner_rounded,
-                      size: 18,
-                      color: isDark ? AppColors.darkAccent : Colors.white,
-                    ),
-                    label: const Text(
-                      'Scan & Pay',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    onPressed: onScanReceipt,
                   ),
-                ),
+                ],
               ],
             ),
           ],

@@ -38,14 +38,19 @@ class ActivityRepository {
 
     final res = await apiClient.get('/activity/', queryParameters: params);
     final list = res as List<dynamic>? ?? [];
-    return list.map((a) => ActivityItemModel.fromJson(a as Map<String, dynamic>)).toList();
+    return list
+        .map((a) => ActivityItemModel.fromJson(a as Map<String, dynamic>))
+        .toList();
   }
 
   Future<ActivitySummaryModel> getActivitySummary({String? currency}) async {
     final params = <String, dynamic>{
       if (currency != null && currency.isNotEmpty) 'currency': currency,
     };
-    final res = await apiClient.get('/activity/summary', queryParameters: params);
+    final res = await apiClient.get(
+      '/activity/summary',
+      queryParameters: params,
+    );
     return ActivitySummaryModel.fromJson(res as Map<String, dynamic>);
   }
 
@@ -63,8 +68,12 @@ class ActivityRepository {
           'limit': limit,
           if (currency != null && currency.isNotEmpty) 'currency': currency,
         };
-        final res = await apiClient.get('/activity/overview', queryParameters: params);
-        if (res is Map<String, dynamic> && res['summary'] is Map<String, dynamic>) {
+        final res = await apiClient.get(
+          '/activity/overview',
+          queryParameters: params,
+        );
+        if (res is Map<String, dynamic> &&
+            res['summary'] is Map<String, dynamic>) {
           final summary = ActivitySummaryModel.fromJson(
             Map<String, dynamic>.from(res['summary'] as Map),
           );
@@ -78,7 +87,10 @@ class ActivityRepository {
                 .toList(),
             activities: activitiesRaw
                 .whereType<Map>()
-                .map((a) => ActivityItemModel.fromJson(Map<String, dynamic>.from(a)))
+                .map(
+                  (a) =>
+                      ActivityItemModel.fromJson(Map<String, dynamic>.from(a)),
+                )
                 .toList(),
           );
         }

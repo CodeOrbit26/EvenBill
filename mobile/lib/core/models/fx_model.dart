@@ -60,11 +60,14 @@ class FXConversionModel {
 
   factory FXConversionModel.fromJson(Map<String, dynamic> json) {
     return FXConversionModel(
-      originalAmount: double.tryParse(json['original_amount']?.toString() ?? '0') ?? 0.0,
+      originalAmount:
+          double.tryParse(json['original_amount']?.toString() ?? '0') ?? 0.0,
       originalCurrency: json['original_currency'] as String? ?? 'USD',
-      convertedAmount: double.tryParse(json['converted_amount']?.toString() ?? '0') ?? 0.0,
+      convertedAmount:
+          double.tryParse(json['converted_amount']?.toString() ?? '0') ?? 0.0,
       targetCurrency: json['target_currency'] as String? ?? 'USD',
-      exchangeRate: double.tryParse(json['exchange_rate']?.toString() ?? '1.0') ?? 1.0,
+      exchangeRate:
+          double.tryParse(json['exchange_rate']?.toString() ?? '1.0') ?? 1.0,
       source: json['source'] as String? ?? 'IDENTITY',
       timestamp: json['timestamp'] != null
           ? DateTime.tryParse(json['timestamp'] as String) ?? DateTime.now()

@@ -176,28 +176,28 @@ void main() {
       await tester.pumpAndSettle();
       expect(mockNotification.prefs.settlementRecorded, isFalse);
 
-      await tester.scrollUntilVisible(
-        find.text('Sandbox'),
-        -200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Sandbox'), findsOneWidget);
+      expect(find.text('Bank Transaction Import'), findsNothing);
+      expect(find.text('Sandbox Preview'), findsNothing);
+      expect(find.text('Sandbox'), findsNothing);
 
       // Support section present
       await tester.scrollUntilVisible(
-        find.text('About EvenBill'),
+        find.text('Help Center'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
       expect(find.text('Help Center'), findsOneWidget);
+      expect(find.text('Report a Problem'), findsOneWidget);
     },
   );
 
   testWidgets(
     'Shell places Voice FAB on Overview/Groups and removes Voice & History icons from AppBar',
     (tester) async {
+      final proSub = MockSubscriptionRepository.pro();
+      Injection.setMockRepositories(subscription: proSub);
+      Injection.dataCache.setEntitlement(proSub.currentEntitlement);
       tester.view.physicalSize = const Size(430, 932);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -481,6 +481,9 @@ void main() {
   testWidgets(
     'Hold-to-Talk FAB ignores quick tap recording, starts on press-and-hold, and hands off Settlement proposal cleanly',
     (tester) async {
+      final proSub = MockSubscriptionRepository.pro();
+      Injection.setMockRepositories(subscription: proSub);
+      Injection.dataCache.setEntitlement(proSub.currentEntitlement);
       tester.view.physicalSize = const Size(430, 932);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);

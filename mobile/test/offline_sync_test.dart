@@ -57,38 +57,41 @@ void main() {
       expect(restoredOp.type, equals(SyncOperationType.updateExpense));
     });
 
-    test('Offline writes are not promised as synced until server confirms', () async {
-      bool serverConfirmed = false;
+    test(
+      'Offline writes are not promised as synced until server confirms',
+      () async {
+        bool serverConfirmed = false;
 
-      final engine = SyncEngine(
-        queue: queue,
-        executor: (op) async {
-          if (!serverConfirmed) {
-            throw Exception('Network unreachable');
-          }
-          return {'id': 'exp_999', 'status': 'confirmed'};
-        },
-      );
+        final engine = SyncEngine(
+          queue: queue,
+          executor: (op) async {
+            if (!serverConfirmed) {
+              throw Exception('Network unreachable');
+            }
+            return {'id': 'exp_999', 'status': 'confirmed'};
+          },
+        );
 
-      final op = SyncOperation(
-        type: SyncOperationType.createExpense,
-        payload: {'description': 'Lunch', 'amount': 15.00},
-      );
-      queue.enqueue(op);
+        final op = SyncOperation(
+          type: SyncOperationType.createExpense,
+          payload: {'description': 'Lunch', 'amount': 15.00},
+        );
+        queue.enqueue(op);
 
-      // Attempt sync while offline -> fails, stays pending
-      await engine.processQueue();
-      expect(op.isSynchronized, isFalse);
-      expect(op.retryCount, equals(1));
-      expect(op.status, equals(SyncOperationStatus.pending));
+        // Attempt sync while offline -> fails, stays pending
+        await engine.processQueue();
+        expect(op.isSynchronized, isFalse);
+        expect(op.retryCount, equals(1));
+        expect(op.status, equals(SyncOperationStatus.pending));
 
-      // Network restored -> server confirms
-      serverConfirmed = true;
-      await engine.processQueue();
-      expect(op.isSynchronized, isTrue);
-      expect(op.status, equals(SyncOperationStatus.synced));
-      expect(queue.pendingCount, equals(0));
-    });
+        // Network restored -> server confirms
+        serverConfirmed = true;
+        await engine.processQueue();
+        expect(op.isSynchronized, isTrue);
+        expect(op.status, equals(SyncOperationStatus.synced));
+        expect(queue.pendingCount, equals(0));
+      },
+    );
 
     test('Conflicting edits are flagged explicitly rather than silently overwriting', () async {
       int attempt = 0;
@@ -139,7 +142,9 @@ void main() {
         queue: queue,
         executor: (op) async {
           // Server enforces plan limit
-          throw PlanLimitSyncException('Free tier limit of 4 daily expenses reached. Upgrade to Pro.');
+          throw PlanLimitSyncException(
+            'Free tier limit of 4 daily expenses reached. Upgrade to Pro.',
+          );
         },
       );
 
@@ -156,38 +161,46 @@ void main() {
       expect(op.isSynchronized, isFalse);
     });
 
-    testWidgets('SyncStatusIndicator displays synced, offline, and conflict states', (tester) async {
-      final engine = SyncEngine(
-        queue: queue,
-        executor: (op) async => {},
-      );
+    testWidgets(
+      'SyncStatusIndicator displays synced, offline, and conflict states',
+      (tester) async {
+        final engine = SyncEngine(queue: queue, executor: (op) async => {});
 
-      // State 1: All synced
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(body: SyncStatusIndicator(syncEngine: engine)),
-      ));
-      expect(find.text('All synced'), findsOneWidget);
+        // State 1: All synced
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(body: SyncStatusIndicator(syncEngine: engine)),
+          ),
+        );
+        expect(find.text('All synced'), findsOneWidget);
 
-      // State 2: 1 queued offline
-      queue.enqueue(SyncOperation(
-        type: SyncOperationType.createExpense,
-        payload: {'description': 'Taxi'},
-      ));
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(body: SyncStatusIndicator(syncEngine: engine)),
-      ));
-      expect(find.text('Offline: 1 queued'), findsOneWidget);
+        // State 2: 1 queued offline
+        queue.enqueue(
+          SyncOperation(
+            type: SyncOperationType.createExpense,
+            payload: {'description': 'Taxi'},
+          ),
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(body: SyncStatusIndicator(syncEngine: engine)),
+          ),
+        );
+        expect(find.text('Offline: 1 queued'), findsOneWidget);
 
-      // State 3: Conflict detected
-      queue.markConflict(
-        queue.pendingOperations.first.operationId,
-        serverVersion: 2,
-        detail: 'Version conflict',
-      );
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(body: SyncStatusIndicator(syncEngine: engine)),
-      ));
-      expect(find.text('Conflict detected (tap to resolve)'), findsOneWidget);
-    });
+        // State 3: Conflict detected
+        queue.markConflict(
+          queue.pendingOperations.first.operationId,
+          serverVersion: 2,
+          detail: 'Version conflict',
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(body: SyncStatusIndicator(syncEngine: engine)),
+          ),
+        );
+        expect(find.text('Conflict detected (tap to resolve)'), findsOneWidget);
+      },
+    );
   });
 }

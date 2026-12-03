@@ -1,7 +1,8 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' hide MultipartFile;
 
 import '../config/app_config.dart';
 import '../di/injection.dart';
@@ -10,6 +11,7 @@ import '../network/token_storage.dart';
 import '../models/user_model.dart';
 import '../constants/api_constants.dart';
 import '../constants/currency_constants.dart';
+import '../services/avatar_resolver.dart';
 import '../services/google_auth_service.dart';
 import '../services/push_notification_service.dart';
 import '../services/supabase_service.dart';
@@ -136,9 +138,30 @@ class AuthRepository {
     if (sbUser == null || (user.id.isNotEmpty && sbUser.id != user.id)) {
       return user;
     }
+    final googlePhoto =
+        user.googleAvatarUrl ??
+        AvatarResolver.extractGoogleAvatarFromSupabase(sbUser);
+    final sbPhoto = AvatarResolver.extractSupabaseMetadataAvatar(sbUser);
+    final rawProviders = sbUser.appMetadata['providers'];
+    final sbProviders = <String>[
+      if (sbUser.appMetadata['provider'] != null)
+        sbUser.appMetadata['provider'].toString().trim().toLowerCase(),
+      if (rawProviders is List)
+        ...rawProviders.map((e) => e.toString().trim().toLowerCase()),
+    ].where((e) => e.isNotEmpty).toSet().toList();
+    final mergedProviders = <String>{
+      ...user.authProviders,
+      ...sbProviders,
+    }.toList();
+
     return user.copyWith(
       hasPassword: user.hasPassword || _supabaseUserHasPassword(sbUser),
       isVerified: user.isVerified || _supabaseUserIsVerified(sbUser),
+      googleAvatarUrl: googlePhoto,
+      avatarUrl: (user.avatarUrl != null && user.avatarUrl!.trim().isNotEmpty)
+          ? user.avatarUrl
+          : sbPhoto,
+      authProviders: mergedProviders,
     );
   }
 
@@ -674,13 +697,71 @@ class AuthRepository {
     }
   }
 
-  Future<void> deleteAccount() async {
+  Future<UserModel> uploadAvatar({
+    required List<int> bytes,
+    required String fileName,
+    required String mimeType,
+    void Function(int sent, int total)? onSendProgress,
+  }) async {
+    final formData = FormData.fromMap({
+      'file': MultipartFile.fromBytes(
+        bytes,
+        filename: fileName,
+        contentType: DioMediaType.parse(mimeType),
+      ),
+    });
+    final res = await apiClient.postMultipart(
+      ApiConstants.userAvatar,
+      formData: formData,
+      onSendProgress: onSendProgress,
+    );
+    final user = _enrichWithSupabaseIdentity(
+      UserModel.fromJson(res as Map<String, dynamic>),
+    );
+    await tokenStorage.saveUser(user);
+    Injection.dataCache.bindOwner(user.id);
+    Injection.dataCache.setProfile(user);
+    return user;
+  }
+
+  Future<UserModel> removeUploadedAvatar() async {
+    final res = await apiClient.delete(ApiConstants.userAvatar);
+    final user = _enrichWithSupabaseIdentity(
+      UserModel.fromJson(res as Map<String, dynamic>),
+    );
+    await tokenStorage.saveUser(user);
+    Injection.dataCache.bindOwner(user.id);
+    Injection.dataCache.setProfile(user);
+    return user;
+  }
+
+  Future<Map<String, dynamic>> getSessionStatus() async {
+    final res = await apiClient.get(ApiConstants.userSessions);
+    return res is Map<String, dynamic> ? res : <String, dynamic>{};
+  }
+
+  Future<void> revokeAllSessions() async {
+    await apiClient.post(ApiConstants.userSessionsRevokeAll);
+    await signOut();
+  }
+
+  Future<void> deleteAccount({
+    String confirmationText = 'DELETE',
+    String? password,
+    String? reason,
+  }) async {
+    await apiClient.post(
+      ApiConstants.userDeleteConfirm,
+      data: <String, dynamic>{
+        'confirmation_text': confirmationText.trim(),
+        if (password != null && password.isNotEmpty) 'password': password,
+        if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+      },
+    );
+
     try {
       await PushNotificationService.unregisterOnLogout();
     } catch (_) {}
-
-    await apiClient.delete(ApiConstants.userMe);
-
     try {
       await GoogleAuthService.signOut();
     } catch (_) {}

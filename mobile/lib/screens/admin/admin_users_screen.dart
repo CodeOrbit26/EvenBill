@@ -180,9 +180,7 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                           },
                         )
                       : null,
-                  border: OutlineInputBorder(
-                    borderRadius: AppRadius.roundedMd,
-                  ),
+                  border: OutlineInputBorder(borderRadius: AppRadius.roundedMd),
                 ),
               ),
             ),
@@ -213,9 +211,8 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                 children: [
                   Text(
                     'Showing ${_users.length} of $_total users',
-                    style: AppTypography.bodySmall(isDark).copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: AppTypography.bodySmall(isDark)
+                        .copyWith(fontWeight: FontWeight.w600),
                   ),
                 ],
               ),
@@ -224,108 +221,96 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
                   : _error != null && _users.isEmpty
-                      ? ErrorStateView(
-                          title: 'Unable to Load Users',
-                          message: _error!,
-                          onRetry: () => _loadUsers(reset: true),
-                        )
-                      : _users.isEmpty
-                          ? Center(
+                  ? ErrorStateView(
+                      title: 'Unable to Load Users',
+                      message: _error!,
+                      onRetry: () => _loadUsers(reset: true),
+                    )
+                  : _users.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          'No matching user accounts found.',
+                          style: AppTypography.bodyMedium(isDark),
+                        ),
+                      ),
+                    )
+                  : RefreshIndicator(
+                      onRefresh: () => _loadUsers(reset: true),
+                      child: ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                        itemCount: _users.length + (_hasMore ? 1 : 0),
+                        separatorBuilder: (_, _) => const SizedBox(height: 8),
+                        itemBuilder: (context, index) {
+                          if (index >= _users.length) {
+                            return Center(
                               child: Padding(
-                                padding: const EdgeInsets.all(24),
-                                child: Text(
-                                  'No matching user accounts found.',
-                                  style: AppTypography.bodyMedium(isDark),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 12,
+                                ),
+                                child: OutlinedButton(
+                                  onPressed: _isLoadingMore
+                                      ? null
+                                      : () => _loadUsers(reset: false),
+                                  child: _isLoadingMore
+                                      ? const SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Text('Load More Users'),
                                 ),
                               ),
-                            )
-                          : RefreshIndicator(
-                              onRefresh: () => _loadUsers(reset: true),
-                              child: ListView.separated(
-                                padding: const EdgeInsets.fromLTRB(
-                                  16,
-                                  8,
-                                  16,
-                                  24,
-                                ),
-                                itemCount: _users.length + (_hasMore ? 1 : 0),
-                                separatorBuilder: (_, _) =>
-                                    const SizedBox(height: 8),
-                                itemBuilder: (context, index) {
-                                  if (index >= _users.length) {
-                                    return Center(
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: 12,
-                                        ),
-                                        child: OutlinedButton(
-                                          onPressed: _isLoadingMore
-                                              ? null
-                                              : () => _loadUsers(reset: false),
-                                          child: _isLoadingMore
-                                              ? const SizedBox(
-                                                  width: 18,
-                                                  height: 18,
-                                                  child:
-                                                      CircularProgressIndicator(
-                                                    strokeWidth: 2,
-                                                  ),
-                                                )
-                                              : const Text('Load More Users'),
-                                        ),
-                                      ),
-                                    );
-                                  }
+                            );
+                          }
 
-                                  final u = _users[index];
-                                  final expLabel = u.isLifetime
-                                      ? 'Lifetime'
-                                      : (u.expiresAt != null
-                                          ? 'Exp ${formatAdminDateTime(u.expiresAt, includeTime: false)}'
-                                          : 'No expiry');
-                                  return Card(
-                                    margin: EdgeInsets.zero,
-                                    child: ListTile(
-                                      leading: UserAvatar(
-                                        name: u.fullName,
-                                        size: 40,
+                          final u = _users[index];
+                          final expLabel = u.isLifetime
+                              ? 'Lifetime'
+                              : (u.expiresAt != null
+                                    ? 'Exp ${formatAdminDateTime(u.expiresAt, includeTime: false)}'
+                                    : 'No expiry');
+                          return Card(
+                            margin: EdgeInsets.zero,
+                            child: ListTile(
+                              leading: UserAvatar(name: u.fullName, size: 40),
+                              title: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      u.fullName,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
                                       ),
-                                      title: Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              u.fullName,
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          AdminPlanPill(
-                                            isPro: u.isPro,
-                                            status: u.subscriptionStatus,
-                                          ),
-                                        ],
-                                      ),
-                                      subtitle: Padding(
-                                        padding: const EdgeInsets.only(top: 4),
-                                        child: Text(
-                                          '${u.email}\n${formatEntitlementSourceLabel(u.entitlementSource)} • $expLabel',
-                                          style: AppTypography.bodySmall(isDark),
-                                        ),
-                                      ),
-                                      isThreeLine: true,
-                                      trailing: const Icon(
-                                        Icons.chevron_right_rounded,
-                                      ),
-                                      onTap: () => _openUserSubscription(u),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                     ),
-                                  );
-                                },
+                                  ),
+                                  const SizedBox(width: 6),
+                                  AdminPlanPill(
+                                    isPro: u.isPro,
+                                    status: u.subscriptionStatus,
+                                  ),
+                                ],
                               ),
+                              subtitle: Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  '${u.email}\n${formatEntitlementSourceLabel(u.entitlementSource)} • $expLabel',
+                                  style: AppTypography.bodySmall(isDark),
+                                ),
+                              ),
+                              isThreeLine: true,
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => _openUserSubscription(u),
                             ),
+                          );
+                        },
+                      ),
+                    ),
             ),
           ],
         ),

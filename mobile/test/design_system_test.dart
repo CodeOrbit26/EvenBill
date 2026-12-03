@@ -17,13 +17,11 @@ void main() {
   }
 
   testWidgets('EvenBillLogo renders vector mark and wordmark', (tester) async {
-    await tester.pumpWidget(createTestWidget(
-      const EvenBillLogo(
-        size: 50,
-        showWordmark: true,
-        showTagline: true,
+    await tester.pumpWidget(
+      createTestWidget(
+        const EvenBillLogo(size: 50, showWordmark: true, showTagline: true),
       ),
-    ));
+    );
 
     expect(find.byType(EvenBillLogo), findsOneWidget);
     expect(find.text('Even'), findsOneWidget);
@@ -33,50 +31,64 @@ void main() {
 
   testWidgets('PrimaryButton renders and triggers callback', (tester) async {
     bool tapped = false;
-    await tester.pumpWidget(createTestWidget(
-      PrimaryButton(
-        label: 'Save Expense',
-        onPressed: () => tapped = true,
+    await tester.pumpWidget(
+      createTestWidget(
+        PrimaryButton(label: 'Save Expense', onPressed: () => tapped = true),
       ),
-    ));
+    );
 
     expect(find.text('Save Expense'), findsOneWidget);
     await tester.tap(find.text('Save Expense'));
     expect(tapped, isTrue);
   });
 
-  testWidgets('AmountDisplay formats positive, negative and zero amounts', (tester) async {
+  testWidgets('AmountDisplay formats positive, negative and zero amounts', (
+    tester,
+  ) async {
     // Positive
-    await tester.pumpWidget(createTestWidget(
-      const AmountDisplay(amount: 45.50, currency: 'USD', showSign: true),
-    ));
+    await tester.pumpWidget(
+      createTestWidget(
+        const AmountDisplay(amount: 45.50, currency: 'USD', showSign: true),
+      ),
+    );
     expect(find.text('+\$45.50'), findsOneWidget);
 
     // Negative
-    await tester.pumpWidget(createTestWidget(
-      const AmountDisplay(amount: -20.00, currency: 'USD', showSign: true),
-    ));
+    await tester.pumpWidget(
+      createTestWidget(
+        const AmountDisplay(amount: -20.00, currency: 'USD', showSign: true),
+      ),
+    );
     expect(find.text('-\$20.00'), findsOneWidget);
   });
 
-  testWidgets('DebtIndicatorBadge displays settled up badge when net balance is zero', (tester) async {
-    await tester.pumpWidget(createTestWidget(
-      const DebtIndicatorBadge(netAmount: 0.0, currency: 'USD'),
-    ));
-    expect(find.text('settled up'), findsOneWidget);
-  });
+  testWidgets(
+    'DebtIndicatorBadge displays settled up badge when net balance is zero',
+    (tester) async {
+      await tester.pumpWidget(
+        createTestWidget(
+          const DebtIndicatorBadge(netAmount: 0.0, currency: 'USD'),
+        ),
+      );
+      expect(find.text('settled up'), findsOneWidget);
+    },
+  );
 
-  testWidgets('UserAvatar computes initials and renders correctly', (tester) async {
-    await tester.pumpWidget(createTestWidget(
-      const UserAvatar(name: 'Elena Rostova'),
-    ));
+  testWidgets('UserAvatar computes initials and renders correctly', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      createTestWidget(const UserAvatar(name: 'Elena Rostova')),
+    );
     expect(find.text('ER'), findsOneWidget);
   });
 
-  testWidgets('CategoryIcon renders appropriate icons without error', (tester) async {
-    await tester.pumpWidget(createTestWidget(
-      const CategoryIcon(category: 'FOOD'),
-    ));
+  testWidgets('CategoryIcon renders appropriate icons without error', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      createTestWidget(const CategoryIcon(category: 'FOOD')),
+    );
     expect(find.byType(CategoryIcon), findsOneWidget);
   });
 }

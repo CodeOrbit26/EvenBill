@@ -97,25 +97,25 @@ class GoogleSignInButton extends StatelessWidget {
             : Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CustomPaint(painter: GoogleLogoPainter()),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.2,
-                    color: isDark
-                        ? AppColors.darkTextPrimary
-                        : const Color(0xFF1F2937),
+                  SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CustomPaint(painter: GoogleLogoPainter()),
                   ),
-                ),
-              ],
-            ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.2,
+                      color: isDark
+                          ? AppColors.darkTextPrimary
+                          : const Color(0xFF1F2937),
+                    ),
+                  ),
+                ],
+              ),
       ),
     );
   }
@@ -141,42 +141,44 @@ class AppleSignInButton extends StatelessWidget {
       width: double.infinity,
       child: ElevatedButton(
         onPressed: isLoading ? null : onPressed,
-      style: ElevatedButton.styleFrom(
-        foregroundColor: isDark ? Colors.black : Colors.white,
-        backgroundColor: isDark ? Colors.white : Colors.black,
-        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        elevation: 0,
-      ),
-      child: isLoading
-          ? SizedBox(
-              height: 20,
-              width: 20,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: isDark ? Colors.black : Colors.white,
-              ),
-            )
-          : Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.apple,
-                  size: 22,
+        style: ElevatedButton.styleFrom(
+          foregroundColor: isDark ? Colors.black : Colors.white,
+          backgroundColor: isDark ? Colors.white : Colors.black,
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          elevation: 0,
+        ),
+        child: isLoading
+            ? SizedBox(
+                height: 20,
+                width: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
                   color: isDark ? Colors.black : Colors.white,
                 ),
-                const SizedBox(width: AppSpacing.sm),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.2,
+              )
+            : Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.apple,
+                    size: 22,
                     color: isDark ? Colors.black : Colors.white,
                   ),
-                ),
-              ],
-            ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.2,
+                      color: isDark ? Colors.black : Colors.white,
+                    ),
+                  ),
+                ],
+              ),
       ),
     );
   }

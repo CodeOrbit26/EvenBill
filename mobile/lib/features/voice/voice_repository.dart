@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import '../../core/constants/api_constants.dart';
 import '../../core/network/api_client.dart';
 import 'voice_models.dart';
@@ -102,7 +103,10 @@ class ApiVoiceSessionRepository implements VoiceSessionRepository {
   @override
   Future<VoiceExpenseDraft> cancelDraft(String sessionId) async {
     final res = await apiClient
-        .post(ApiConstants.voiceSessionDraftCancel(sessionId), data: const <String, dynamic>{})
+        .post(
+          ApiConstants.voiceSessionDraftCancel(sessionId),
+          data: const <String, dynamic>{},
+        )
         .timeout(const Duration(seconds: 10));
     final payload = res is Map<String, dynamic> && res.containsKey('data')
         ? res['data'] as Map<String, dynamic>

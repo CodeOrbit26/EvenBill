@@ -8,6 +8,7 @@ import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/buttons/primary_button.dart';
 import '../../core/widgets/buttons/action_pill.dart';
+import '../../core/widgets/dialogs/evenbill_bottom_sheet.dart';
 import '../../core/widgets/inputs/app_text_field.dart';
 import '../../core/widgets/inputs/currency_amount_field.dart';
 import '../../core/widgets/inputs/currency_picker_sheet.dart';
@@ -513,30 +514,17 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
         _descriptionController.text.trim().isNotEmpty;
     if (!_isDirty || !hasContent) return true;
 
-    final discard = await showDialog<bool>(
+    final discard = await showEvenBillConfirmationSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Discard Unsaved Changes?'),
-        content: const Text(
-          'You have unsaved changes to this expense. Are you sure you want to discard them?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Keep Editing'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.negativeRed,
-            ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Discard', style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
+      icon: Icons.warning_amber_rounded,
+      title: 'Discard Unsaved Changes?',
+      message: 'You have unsaved changes to this expense. Are you sure you want to discard them?',
+      cancelLabel: 'Keep Editing',
+      confirmLabel: 'Discard',
+      isDestructive: true,
     );
 
-    return discard ?? false;
+    return discard;
   }
 
   Future<void> _handleSave() async {
@@ -983,76 +971,88 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
   void _showLimitReachedDialog(BuildContext context, String message) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final accent = AppColors.accent(isDark);
-    showDialog(
+    showEvenBillBottomSheet<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            Icon(Icons.lock_clock_rounded, color: accent),
-            const SizedBox(width: 8),
-            const Flexible(child: Text('Daily Limit Reached')),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(message, style: const TextStyle(fontSize: 14)),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: AppColors.accentSubtle(isDark),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.shield_outlined, size: 18, color: accent),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Your draft and allocations are preserved. No data will be lost.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: accent,
-                      ),
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          EvenBillBottomSheetHeader(
+            icon: Icons.lock_clock_rounded,
+            title: 'Daily Limit Reached',
+            accentColor: accent,
+          ),
+          const SizedBox(height: 10),
+          Text(message, style: const TextStyle(fontSize: 14, height: 1.4)),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppColors.accentSubtle(isDark),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.shield_outlined, size: 18, color: accent),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Your draft and allocations are preserved. No data will be lost.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: accent,
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Keep Draft'),
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: accent,
-              foregroundColor: AppColors.onAccent(isDark),
-            ),
-            onPressed: () {
-              Navigator.pop(ctx);
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => ProPaywallScreen(
-                    onBack: () => Navigator.pop(context),
-                    onUpgradeSuccess: () async {
-                      try {
-                        final ent = await Injection.subscriptionRepository
-                            .getEntitlements();
-                        if (mounted) setState(() => _entitlement = ent);
-                      } catch (_) {}
-                    },
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 46,
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Keep Draft'),
                   ),
                 ),
-              );
-            },
-            child: const Text('Upgrade to Pro'),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: SizedBox(
+                  height: 46,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: AppColors.onAccent(isDark),
+                    ),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => ProPaywallScreen(
+                            onBack: () => Navigator.pop(context),
+                            onUpgradeSuccess: () async {
+                              try {
+                                final ent = await Injection
+                                    .subscriptionRepository
+                                    .getEntitlements();
+                                if (mounted) setState(() => _entitlement = ent);
+                              } catch (_) {}
+                            },
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Text('Upgrade to Pro'),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -2195,76 +2195,91 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
     final itemAmt = TextEditingController();
     final assigned = Set<String>.from(_selectedParticipantIds);
 
-    showDialog(
+    showEvenBillBottomSheet<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (dialogCtx, setDS) => AlertDialog(
-          title: const Text('Add Line Item'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: itemDesc,
-                decoration: const InputDecoration(labelText: 'Item Name'),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: itemAmt,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(labelText: 'Price'),
-              ),
-              const SizedBox(height: 12),
-              const Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  'Assigned To:',
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
-                ),
-              ),
-              ..._availableParticipants.map((p) {
-                final isChecked = assigned.contains(p['id']);
-                return CheckboxListTile(
-                  dense: true,
-                  title: Text(p['name']!),
-                  value: isChecked,
-                  onChanged: (val) {
-                    setDS(() {
-                      if (val == true) {
-                        assigned.add(p['id']!);
-                      } else {
-                        assigned.remove(p['id']!);
-                      }
-                    });
-                  },
-                );
-              }),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
+        builder: (dialogCtx, setDS) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const EvenBillBottomSheetHeader(
+              icon: Icons.receipt_long_rounded,
+              title: 'Add Line Item',
             ),
-            ElevatedButton(
-              onPressed: () {
-                final amt = double.tryParse(itemAmt.text) ?? 0;
-                if (itemDesc.text.isNotEmpty &&
-                    amt > 0 &&
-                    assigned.isNotEmpty) {
-                  setState(() {
-                    _itemizedItems.add({
-                      'description': itemDesc.text.trim(),
-                      'amount': amt,
-                      'participant_ids': assigned.toList(),
-                    });
-                    _markDirty();
+            const SizedBox(height: 12),
+            TextField(
+              controller: itemDesc,
+              decoration: const InputDecoration(labelText: 'Item Name'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: itemAmt,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(labelText: 'Price'),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Assigned To:',
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+            ),
+            ..._availableParticipants.map((p) {
+              final isChecked = assigned.contains(p['id']);
+              return CheckboxListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(p['name']!),
+                value: isChecked,
+                onChanged: (val) {
+                  setDS(() {
+                    if (val == true) {
+                      assigned.add(p['id']!);
+                    } else {
+                      assigned.remove(p['id']!);
+                    }
                   });
-                  Navigator.pop(ctx);
-                }
-              },
-              child: const Text('Add'),
+                },
+              );
+            }),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 46,
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('Cancel'),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: SizedBox(
+                    height: 46,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        final amt = double.tryParse(itemAmt.text) ?? 0;
+                        if (itemDesc.text.isNotEmpty &&
+                            amt > 0 &&
+                            assigned.isNotEmpty) {
+                          setState(() {
+                            _itemizedItems.add({
+                              'description': itemDesc.text.trim(),
+                              'amount': amt,
+                              'participant_ids': assigned.toList(),
+                            });
+                            _markDirty();
+                          });
+                          Navigator.pop(ctx);
+                        }
+                      },
+                      child: const Text('Add'),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -2476,46 +2491,63 @@ class _AddEditExpenseScreenState extends State<AddEditExpenseScreen> {
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final accent = AppColors.accent(isDark);
-    showDialog(
+    showEvenBillBottomSheet<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            Icon(Icons.star_rounded, color: accent),
-            const SizedBox(width: 8),
-            Text(title),
-          ],
-        ),
-        content: Text(description),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          EvenBillBottomSheetHeader(
+            icon: Icons.star_rounded,
+            title: title,
+            subtitle: description,
+            accentColor: accent,
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: accent,
-              foregroundColor: AppColors.onAccent(isDark),
-            ),
-            onPressed: () {
-              Navigator.pop(ctx);
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => ProPaywallScreen(
-                    onBack: () => Navigator.pop(context),
-                    onUpgradeSuccess: () async {
-                      try {
-                        final ent = await Injection.subscriptionRepository
-                            .getEntitlements();
-                        if (mounted) setState(() => _entitlement = ent);
-                      } catch (_) {}
-                    },
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 46,
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Cancel'),
                   ),
                 ),
-              );
-            },
-            child: const Text('Unlock with Pro'),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: SizedBox(
+                  height: 46,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: AppColors.onAccent(isDark),
+                    ),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => ProPaywallScreen(
+                            onBack: () => Navigator.pop(context),
+                            onUpgradeSuccess: () async {
+                              try {
+                                final ent = await Injection
+                                    .subscriptionRepository
+                                    .getEntitlements();
+                                if (mounted) setState(() => _entitlement = ent);
+                              } catch (_) {}
+                            },
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Text('Unlock with Pro'),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),

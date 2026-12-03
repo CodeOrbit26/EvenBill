@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:math';
+
 import 'package:evenbill/core/sync/sync_queue.dart';
 
-typedef SyncExecutor = Future<Map<String, dynamic>> Function(SyncOperation operation);
+typedef SyncExecutor = Future<Map<String, dynamic>> Function(
+  SyncOperation operation,
+);
 
 class SyncConflictException implements Exception {
   final int serverVersion;
@@ -10,7 +13,8 @@ class SyncConflictException implements Exception {
   SyncConflictException({required this.serverVersion, required this.message});
 
   @override
-  String toString() => 'SyncConflictException(serverVersion: $serverVersion, message: $message)';
+  String toString() =>
+      'SyncConflictException(serverVersion: $serverVersion, message: $message)';
 }
 
 class PlanLimitSyncException implements Exception {
@@ -31,10 +35,7 @@ class SyncEngine {
 
   bool _isProcessing = false;
 
-  SyncEngine({
-    required this.queue,
-    required this.executor,
-  });
+  SyncEngine({required this.queue, required this.executor});
 
   Stream<bool> get isSyncingStream => _syncStateController.stream;
   Stream<int> get pendingCountStream => _pendingCountController.stream;
@@ -67,7 +68,10 @@ class SyncEngine {
         try {
           // Bounded retry backoff delay with jitter if retryCount > 0
           if (op.retryCount > 0) {
-            final backoffMs = min(1000 * pow(2, op.retryCount - 1).toInt(), 10000);
+            final backoffMs = min(
+              1000 * pow(2, op.retryCount - 1).toInt(),
+              10000,
+            );
             final jitter = Random().nextInt(200);
             await Future.delayed(Duration(milliseconds: backoffMs + jitter));
           }
@@ -84,10 +88,7 @@ class SyncEngine {
           _conflictController.add(op);
         } on PlanLimitSyncException catch (limitExc) {
           // Server rejected operation due to plan tier limit (cannot bypass offline)
-          queue.markPlanLimitRejected(
-            op.operationId,
-            detail: limitExc.message,
-          );
+          queue.markPlanLimitRejected(op.operationId, detail: limitExc.message);
         } catch (err) {
           queue.markFailed(op.operationId, err.toString());
         }
@@ -105,7 +106,9 @@ class SyncEngine {
     required bool acceptServerVersion,
     Map<String, dynamic>? resolvedPayload,
   }) async {
-    final op = queue.allOperations.firstWhere((o) => o.operationId == operationId);
+    final op = queue.allOperations.firstWhere(
+      (o) => o.operationId == operationId,
+    );
     if (acceptServerVersion) {
       // Discard client edit and adopt server's version
       queue.remove(operationId);

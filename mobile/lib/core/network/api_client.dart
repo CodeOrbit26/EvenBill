@@ -484,6 +484,26 @@ class ApiClient {
     }
   }
 
+  Future<dynamic> postMultipart(
+    String path, {
+    required FormData formData,
+    Map<String, dynamic>? queryParameters,
+    void Function(int sent, int total)? onSendProgress,
+  }) async {
+    try {
+      final res = await dio.post(
+        path,
+        data: formData,
+        queryParameters: queryParameters,
+        options: Options(contentType: 'multipart/form-data'),
+        onSendProgress: onSendProgress,
+      );
+      return _extractData(res);
+    } catch (e) {
+      throw _handleError(e);
+    }
+  }
+
   dynamic _extractData(Response response) {
     final body = response.data;
     if (body is Map<String, dynamic> && body.containsKey('data')) {

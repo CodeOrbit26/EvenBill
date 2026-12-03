@@ -610,26 +610,14 @@ void main() {
         expect(find.byKey(const Key('edit_profile_button')), findsOneWidget);
         expect(find.text('Profile Details'), findsNothing);
 
-        // Footer shows Made with care by Abhay
-        await tester.scrollUntilVisible(
-          find.textContaining('Made with care by Abhay'),
-          250,
-          scrollable: find.byType(Scrollable).first,
-        );
-        await tester.pumpAndSettle();
+        // Bank Transaction Import Sandbox Preview is permanently removed from Accounts
+        expect(find.text('Bank Transaction Import'), findsNothing);
+        expect(find.text('Sandbox Preview'), findsNothing);
 
-        // 1. About EvenBill page
-        await tester.tap(find.text('About EvenBill'));
-        await tester.pumpAndSettle();
-        expect(find.byType(AboutEvenBillScreen), findsOneWidget);
-        expect(find.text('Made with care by Abhay'), findsOneWidget);
-        await tester.pageBack();
-        await tester.pumpAndSettle();
-
-        // 2. Help Center page (expandable section test)
+        // Help Center stays visible outside Show more
         await tester.scrollUntilVisible(
           find.text('Help Center'),
-          -200,
+          200,
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
@@ -646,7 +634,40 @@ void main() {
         await tester.pageBack();
         await tester.pumpAndSettle();
 
+        // Privacy & Security + Legal are collapsed under "Show more" initially
+        expect(find.text('Privacy & Data Protection'), findsNothing);
+        expect(find.text('About EvenBill'), findsNothing);
+
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('accounts_show_more_toggle')),
+          -200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('accounts_show_more_toggle')));
+        await tester.pumpAndSettle();
+
+        // 1. About EvenBill page
+        await tester.scrollUntilVisible(
+          find.text('About EvenBill'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('About EvenBill'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AboutEvenBillScreen), findsOneWidget);
+        expect(find.text('Made with care by Abhay'), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
         // 3. Terms of Service page
+        await tester.scrollUntilVisible(
+          find.text('Terms of Service'),
+          -200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Terms of Service'));
         await tester.pumpAndSettle();
         expect(find.byType(LegalDocumentScreen), findsOneWidget);
@@ -658,6 +679,12 @@ void main() {
         await tester.pumpAndSettle();
 
         // 4. Privacy Policy page
+        await tester.scrollUntilVisible(
+          find.text('Privacy Policy'),
+          -200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Privacy Policy'));
         await tester.pumpAndSettle();
         expect(find.byType(LegalDocumentScreen), findsOneWidget);
@@ -683,14 +710,14 @@ void main() {
         await tester.pageBack();
         await tester.pumpAndSettle();
 
-        // 6. Account Security page (zero token exposure)
+        // 6. Account Permissions & Sessions (Account Security) page (zero token exposure)
         await tester.scrollUntilVisible(
-          find.text('Account Security'),
+          find.text('Account Permissions & Sessions'),
           -200,
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Account Security'));
+        await tester.tap(find.text('Account Permissions & Sessions'));
         await tester.pumpAndSettle();
         expect(find.byType(AccountSecurityScreen), findsOneWidget);
         expect(find.text('Active Session Status'), findsOneWidget);

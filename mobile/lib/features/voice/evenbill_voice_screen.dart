@@ -5,12 +5,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/di/injection.dart';
+import '../../core/models/entitlement_model.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/buttons/primary_button.dart';
 import '../../core/widgets/buttons/secondary_button.dart';
 import '../../screens/expenses/add_edit_expense_screen.dart';
+import '../../screens/subscription/pro_paywall_screen.dart';
 import 'voice_audio_transport.dart';
 import 'voice_draft_card.dart';
 import 'voice_models.dart';
@@ -26,6 +28,7 @@ class EvenBillVoiceScreen extends StatefulWidget {
   final VoiceSessionRepository? repository;
   final VoicePermissionService? permissionService;
   final VoiceAudioTransport? transport;
+  final EntitlementModel? entitlement;
 
   const EvenBillVoiceScreen({
     super.key,
@@ -35,6 +38,7 @@ class EvenBillVoiceScreen extends StatefulWidget {
     this.repository,
     this.permissionService,
     this.transport,
+    this.entitlement,
   });
 
   @override
@@ -48,13 +52,26 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
   final ScrollController _transcriptScrollController = ScrollController();
   final TextEditingController _manualUtteranceController =
       TextEditingController();
+  EntitlementModel? _entitlement;
+  bool _checkingAccess = false;
   bool _showManualInput = false;
   bool _isExiting = false;
+
+  bool get _hasVoiceAccess =>
+      (_entitlement?.isPro ?? false) && (_entitlement?.voiceEnabled ?? false);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _entitlement = widget.entitlement ?? Injection.dataCache.cachedEntitlement;
+    Injection.dataCache.entitlementNotifier.addListener(_onEntitlementChanged);
+    if (widget.entitlement == null) {
+      if (!_hasVoiceAccess) {
+        _checkingAccess = true;
+      }
+      unawaited(_verifyEntitlementInBackground());
+    }
     if (widget.controller != null) {
       _controller = widget.controller!;
       _ownsController = false;
@@ -74,6 +91,42 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
       _ownsController = true;
     }
     _controller.addListener(_onControllerUpdated);
+  }
+
+  void _onEntitlementChanged() {
+    if (!mounted || widget.entitlement != null) return;
+    final next = Injection.dataCache.cachedEntitlement;
+    if (next == _entitlement) return;
+    setState(() {
+      _entitlement = next;
+      _checkingAccess = false;
+    });
+    if (!_hasVoiceAccess && _controller.isSessionActive) {
+      unawaited(_controller.disconnect(clearTranscriptBuffers: true));
+    }
+  }
+
+  Future<void> _verifyEntitlementInBackground() async {
+    try {
+      final fetched = await Injection.dataCache.deduplicate<EntitlementModel>(
+        'profile:entitlements',
+        () => Injection.subscriptionRepository.getEntitlements().timeout(
+          const Duration(seconds: 12),
+        ),
+      );
+      Injection.dataCache.setEntitlement(fetched);
+      if (!mounted) return;
+      setState(() {
+        _entitlement = fetched;
+        _checkingAccess = false;
+      });
+      if (!_hasVoiceAccess && _controller.isSessionActive) {
+        unawaited(_controller.disconnect(clearTranscriptBuffers: true));
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _checkingAccess = false);
+    }
   }
 
   void _onControllerUpdated() {
@@ -116,6 +169,9 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    Injection.dataCache.entitlementNotifier.removeListener(
+      _onEntitlementChanged,
+    );
     _controller.removeListener(_onControllerUpdated);
     _transcriptScrollController.dispose();
     _manualUtteranceController.dispose();
@@ -135,149 +191,185 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
         if (didPop) return;
         await _handleExit();
       },
-      child: AnimatedBuilder(
-        animation: _controller,
-        builder: (context, _) {
-          return Scaffold(
-            appBar: AppBar(
-              leading: IconButton(
-                icon: const Icon(Icons.arrow_back_rounded),
-                tooltip: 'Back',
-                onPressed: _handleExit,
+      child: _checkingAccess
+          ? Scaffold(
+              appBar: AppBar(
+                leading: IconButton(
+                  icon: const Icon(Icons.arrow_back_rounded),
+                  tooltip: 'Back',
+                  onPressed: _handleExit,
+                ),
+                title: const Text('EvenBill Voice'),
               ),
-              title: const Text('EvenBill Voice'),
-              actions: [
-                Container(
-                  margin: const EdgeInsets.only(right: 14),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isDark
-                        ? AppColors.darkElevated
-                        : AppColors.accentSubtle(false),
-                    borderRadius: isDark
-                        ? AppRadius.roundedSm
-                        : AppRadius.roundedPill,
-                    border: isDark
-                        ? Border.all(color: AppColors.darkBorder)
-                        : null,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.shield_outlined,
-                        size: 14,
-                        color: AppColors.accent(isDark),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        'Draft AI • Safe',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.accent(isDark),
+              body: const Center(child: CircularProgressIndicator()),
+            )
+          : !_hasVoiceAccess
+          ? ProPaywallScreen(
+              onBack: () => unawaited(_handleExit()),
+              onUpgradeSuccess: () {
+                final updated = Injection.dataCache.cachedEntitlement;
+                if (!mounted) return;
+                setState(() {
+                  _entitlement = updated;
+                  _checkingAccess = false;
+                });
+                if (!_hasVoiceAccess) {
+                  unawaited(_verifyEntitlementInBackground());
+                }
+              },
+            )
+          : AnimatedBuilder(
+              animation: _controller,
+              builder: (context, _) {
+                return Scaffold(
+                  appBar: AppBar(
+                    leading: IconButton(
+                      icon: const Icon(Icons.arrow_back_rounded),
+                      tooltip: 'Back',
+                      onPressed: _handleExit,
+                    ),
+                    title: const Text('EvenBill Voice'),
+                    actions: [
+                      Container(
+                        margin: const EdgeInsets.only(right: 14),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? AppColors.darkElevated
+                              : AppColors.accentSubtle(false),
+                          borderRadius: isDark
+                              ? AppRadius.roundedSm
+                              : AppRadius.roundedPill,
+                          border: isDark
+                              ? Border.all(color: AppColors.darkBorder)
+                              : null,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.shield_outlined,
+                              size: 14,
+                              color: AppColors.accent(isDark),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'Draft AI • Safe',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.accent(isDark),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
                   ),
-                ),
-              ],
-            ),
-            body: SafeArea(
-              child: SingleChildScrollView(
-                padding: AppSpacing.screenPadding,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _buildPrivacyHeaderCard(isDark),
-                    const SizedBox(height: AppSpacing.sm),
-                    _buildLanguageChips(isDark),
-                    const SizedBox(height: AppSpacing.sm),
-                    _buildWaveformStageCard(isDark),
-                    if (_controller.state ==
-                        VoiceConnectionState.permissionDenied)
-                      Padding(
-                        padding: const EdgeInsets.only(top: AppSpacing.sm),
-                        child: _buildPermissionDeniedCard(isDark),
-                      )
-                    else if (_controller.state == VoiceConnectionState.error &&
-                        _controller.errorMessage != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: AppSpacing.sm),
-                        child: _buildErrorCard(isDark),
-                      )
-                    else if (_controller.statusNote != null &&
-                        _controller.statusNote!.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: AppSpacing.sm),
-                        child: _buildInfoNoteBanner(isDark),
-                      ),
-                    const SizedBox(height: AppSpacing.sm),
-                    if (_controller.activeDraft != null &&
-                        _controller.activeDraft!.hasVisibleContent) ...[
-                      VoiceDraftCard(
-                        draft: _controller.activeDraft!,
-                        isInterpreting: _controller.isInterpretingTurn,
-                        onClarifyWithText: _controller.isSessionActive
-                            ? (text) => _controller.submitUtterance(text)
-                            : null,
-                        onReviewDraft: () async {
-                          final draft = _controller.activeDraft;
-                          if (draft == null) return;
-                          if (_controller.isSessionActive) {
-                            await _controller.disconnect(
-                              clearTranscriptBuffers: false,
-                            );
-                          }
-                          if (!mounted) return;
-                          if (widget.onReviewDraft != null) {
-                            widget.onReviewDraft!(draft);
-                          } else {
-                            await Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (routeCtx) => AddEditExpenseScreen(
-                                  initialVoiceDraft: draft,
-                                  onSaved: () {
-                                    Injection.dataCache
-                                        .invalidateAfterMutation();
-                                    Navigator.of(routeCtx).pop();
-                                    widget.onBack();
-                                  },
-                                  onBack: () => Navigator.of(routeCtx).pop(),
-                                ),
+                  body: SafeArea(
+                    child: SingleChildScrollView(
+                      padding: AppSpacing.screenPadding,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _buildPrivacyHeaderCard(isDark),
+                          const SizedBox(height: AppSpacing.sm),
+                          _buildLanguageChips(isDark),
+                          const SizedBox(height: AppSpacing.sm),
+                          _buildWaveformStageCard(isDark),
+                          if (_controller.state ==
+                              VoiceConnectionState.permissionDenied)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                top: AppSpacing.sm,
                               ),
-                            );
-                          }
-                        },
-                        onCancelDraft: () => _controller.cancelDraft(),
+                              child: _buildPermissionDeniedCard(isDark),
+                            )
+                          else if (_controller.state ==
+                                  VoiceConnectionState.error &&
+                              _controller.errorMessage != null)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                top: AppSpacing.sm,
+                              ),
+                              child: _buildErrorCard(isDark),
+                            )
+                          else if (_controller.statusNote != null &&
+                              _controller.statusNote!.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                top: AppSpacing.sm,
+                              ),
+                              child: _buildInfoNoteBanner(isDark),
+                            ),
+                          const SizedBox(height: AppSpacing.sm),
+                          if (_controller.activeDraft != null &&
+                              _controller.activeDraft!.hasVisibleContent) ...[
+                            VoiceDraftCard(
+                              draft: _controller.activeDraft!,
+                              isInterpreting: _controller.isInterpretingTurn,
+                              onClarifyWithText: _controller.isSessionActive
+                                  ? (text) => _controller.submitUtterance(text)
+                                  : null,
+                              onReviewDraft: () async {
+                                final draft = _controller.activeDraft;
+                                if (draft == null) return;
+                                if (_controller.isSessionActive) {
+                                  await _controller.disconnect(
+                                    clearTranscriptBuffers: false,
+                                  );
+                                }
+                                if (!mounted) return;
+                                if (widget.onReviewDraft != null) {
+                                  widget.onReviewDraft!(draft);
+                                } else {
+                                  await Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (routeCtx) =>
+                                          AddEditExpenseScreen(
+                                            initialVoiceDraft: draft,
+                                            onSaved: () {
+                                              Injection.dataCache
+                                                  .invalidateAfterMutation();
+                                              Navigator.of(routeCtx).pop();
+                                              widget.onBack();
+                                            },
+                                            onBack: () =>
+                                                Navigator.of(routeCtx).pop(),
+                                          ),
+                                    ),
+                                  );
+                                }
+                              },
+                              onCancelDraft: () => _controller.cancelDraft(),
+                            ),
+                            const SizedBox(height: AppSpacing.sm),
+                          ],
+                          SizedBox(
+                            height:
+                                _controller.activeDraft != null &&
+                                    _controller.activeDraft!.hasVisibleContent
+                                ? 175
+                                : 210,
+                            child: _buildTranscriptCard(isDark),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: AppSpacing.sm),
-                    ],
-                    SizedBox(
-                      height:
-                          _controller.activeDraft != null &&
-                              _controller.activeDraft!.hasVisibleContent
-                          ? 175
-                          : 210,
-                      child: _buildTranscriptCard(isDark),
                     ),
-                  ],
-                ),
-              ),
+                  ),
+                  bottomNavigationBar: SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                      child: _buildControlsDock(isDark),
+                    ),
+                  ),
+                );
+              },
             ),
-            bottomNavigationBar: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: _buildControlsDock(isDark),
-              ),
-            ),
-          );
-        },
-      ),
     );
   }
 

@@ -6,6 +6,7 @@ import '../../core/theme/app_typography.dart';
 import '../../core/widgets/avatars/user_avatar.dart';
 import '../../core/widgets/financial/category_icon.dart';
 import '../../core/widgets/financial/amount_display.dart';
+import '../../core/widgets/dialogs/evenbill_bottom_sheet.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/di/injection.dart';
 import '../../core/models/expense_model.dart';
@@ -242,49 +243,29 @@ class ExpenseDetailsScreen extends StatelessWidget {
     );
   }
 
-  void _showDeleteDialog(BuildContext context) {
-    showDialog(
+  Future<void> _showDeleteDialog(BuildContext context) async {
+    final confirmed = await showEvenBillConfirmationSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Expense?'),
-        content: const Text(
-          'This will remove the transaction and automatically recalculate group ledger balances for all members.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.negative(
-                Theme.of(ctx).brightness == Brightness.dark,
-              ),
-            ),
-            onPressed: () async {
-              Navigator.pop(ctx);
-              try {
-                await Injection.expenseRepository.deleteExpense(expense.id);
-                if (context.mounted) {
-                  AppSnackbar.showSuccess(
-                    context,
-                    'Expense deleted and balances updated',
-                  );
-                  onDelete();
-                }
-              } catch (e) {
-                if (context.mounted) {
-                  AppSnackbar.showError(
-                    context,
-                    'Failed to delete expense: $e',
-                  );
-                }
-              }
-            },
-            child: const Text('Delete', style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
+      icon: Icons.delete_outline_rounded,
+      title: 'Delete Expense?',
+      message: 'This will remove the transaction and automatically recalculate group ledger balances for all members.',
+      confirmLabel: 'Delete',
+      isDestructive: true,
     );
+    if (!confirmed || !context.mounted) return;
+    try {
+      await Injection.expenseRepository.deleteExpense(expense.id);
+      if (context.mounted) {
+        AppSnackbar.showSuccess(
+          context,
+          'Expense deleted and balances updated',
+        );
+        onDelete();
+      }
+    } catch (e) {
+      if (context.mounted) {
+        AppSnackbar.showError(context, 'Failed to delete expense: $e');
+      }
+    }
   }
 }

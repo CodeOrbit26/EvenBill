@@ -9,6 +9,7 @@ import '../../core/di/injection.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/widgets/dialogs/evenbill_bottom_sheet.dart';
 import 'voice_audio_transport.dart';
 import 'voice_draft_card.dart';
 import 'voice_models.dart';
@@ -499,39 +500,68 @@ class _HoldToTalkVoiceOverlayState extends State<HoldToTalkVoiceOverlay>
                     // Controls: Language, Hold-to-Talk button, Accessible Tap-to-Start/Stop
                     Row(
                       children: [
-                        PopupMenuButton<VoiceLanguage>(
-                          enabled: c.canChangeLanguage,
-                          tooltip: 'Voice Language',
-                          initialValue: c.selectedLanguage,
-                          onSelected: c.setLanguage,
-                          itemBuilder: (_) => VoiceLanguage.values
-                              .map(
-                                (lang) => PopupMenuItem(
-                                  value: lang,
-                                  child: Text(
-                                    '${lang.shortLabel} · ${lang.description}',
-                                  ),
-                                ),
-                              )
-                              .toList(),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: isDark
-                                    ? AppColors.darkBorder
-                                    : AppColors.lightBorder,
+                        InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: c.canChangeLanguage
+                              ? () async {
+                                  final selected =
+                                      await showEvenBillOptionsSheet<
+                                        VoiceLanguage
+                                      >(
+                                        context: context,
+                                        title: 'Voice Language',
+                                        icon: Icons.translate_rounded,
+                                        selectedValue: c.selectedLanguage,
+                                        options: VoiceLanguage.values
+                                            .map(
+                                              (lang) =>
+                                                  EvenBillSheetOption<
+                                                    VoiceLanguage
+                                                  >(
+                                                    value: lang,
+                                                    label: lang.shortLabel,
+                                                    subtitle: lang.description,
+                                                  ),
+                                            )
+                                            .toList(),
+                                      );
+                                  if (selected != null) {
+                                    c.setLanguage(selected);
+                                  }
+                                }
+                              : null,
+                          child: Semantics(
+                            label: 'Voice Language',
+                            button: true,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
                               ),
-                            ),
-                            child: Text(
-                              c.selectedLanguage.shortLabel,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: isDark
+                                      ? AppColors.darkBorder
+                                      : AppColors.lightBorder,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    c.selectedLanguage.shortLabel,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  const Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    size: 16,
+                                  ),
+                                ],
                               ),
                             ),
                           ),

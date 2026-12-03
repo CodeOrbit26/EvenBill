@@ -5,16 +5,18 @@ import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../inputs/app_text_field.dart';
 import 'evenbill_action_dialog.dart';
+import 'evenbill_bottom_sheet.dart';
 
-/// Displays a clean, centered, keyboard-safe Add Friend dialog with inline
+/// Displays a clean, keyboard-safe Add Friend bottom sheet with inline
 /// validation, duplicate-submission prevention, and actionable error states.
 Future<FriendModel?> showAddFriendDialog({
   required BuildContext context,
   required Future<FriendModel> Function(String email) onSubmit,
 }) {
-  return showDialog<FriendModel>(
+  return showEvenBillBottomSheet<FriendModel>(
     context: context,
-    barrierDismissible: false,
+    isDismissible: false,
+    enableDrag: false,
     builder: (_) => AddFriendDialog(onSubmit: onSubmit),
   );
 }

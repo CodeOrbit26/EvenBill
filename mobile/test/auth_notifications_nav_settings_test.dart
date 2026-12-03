@@ -182,7 +182,9 @@ void main() {
             },
           );
         }
-        if (options.method == 'DELETE' && options.path.contains('/users/me')) {
+        if ((options.method == 'DELETE' && options.path.contains('/users/me')) ||
+            (options.method == 'POST' &&
+                options.path.contains('/users/me/delete'))) {
           deletedCalled = true;
           return ResponseBody.fromString(
             '{"success": true, "data": {"deleted": true}}',
@@ -815,6 +817,19 @@ void main() {
         await tester.pumpAndSettle();
         expect(mockNotification.prefs.friendRequests, isFalse);
 
+        // Collapsed by default behind "Show more"
+        expect(find.text('PRIVACY & SECURITY'), findsNothing);
+        expect(find.text('LEGAL'), findsNothing);
+
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('accounts_show_more_toggle')),
+          180,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('accounts_show_more_toggle')));
+        await tester.pumpAndSettle();
+
         await tester.scrollUntilVisible(
           find.text('PRIVACY & SECURITY'),
           180,
@@ -823,17 +838,7 @@ void main() {
         expect(find.text('PRIVACY & SECURITY'), findsOneWidget);
 
         await tester.scrollUntilVisible(
-          find.text('SUPPORT'),
-          180,
-          scrollable: find.byType(Scrollable).first,
-        );
-        expect(find.text('SUPPORT'), findsOneWidget);
-        expect(find.text('Help Center'), findsOneWidget);
-        expect(find.text('Contact Support'), findsOneWidget);
-        expect(find.text('Report a Problem'), findsOneWidget);
-
-        await tester.scrollUntilVisible(
-          find.text('LEGAL'),
+          find.text('About EvenBill'),
           180,
           scrollable: find.byType(Scrollable).first,
         );
@@ -841,6 +846,22 @@ void main() {
         expect(find.text('Privacy Policy'), findsOneWidget);
         expect(find.text('Terms of Service'), findsOneWidget);
         expect(find.text('About EvenBill'), findsOneWidget);
+
+        await tester.scrollUntilVisible(
+          find.text('SUPPORT'),
+          180,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('SUPPORT'), findsOneWidget);
+
+        await tester.scrollUntilVisible(
+          find.text('Report a Problem'),
+          180,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('Help Center'), findsOneWidget);
+        expect(find.text('Contact Support'), findsOneWidget);
+        expect(find.text('Report a Problem'), findsOneWidget);
 
         await tester.scrollUntilVisible(
           find.byKey(const Key('settings_delete_account_tile')),
@@ -852,24 +873,40 @@ void main() {
         expect(find.text('Sign out'), findsOneWidget);
         expect(find.text('Delete account'), findsOneWidget);
 
-        // Test Delete account confirmation guard
+        // Test 3-step bottom-sheet Delete account confirmation guard
+        await tester.ensureVisible(
+          find.byKey(const Key('settings_delete_account_tile')),
+        );
         await tester.tap(find.byKey(const Key('settings_delete_account_tile')));
         await tester.pumpAndSettle();
-        expect(find.text('Delete Account?'), findsOneWidget);
+        expect(find.text('Delete Account'), findsOneWidget);
 
-        final confirmBtnBefore = tester.widget<ElevatedButton>(
-          find.byKey(const Key('confirm_delete_account_button')),
+        await tester.ensureVisible(
+          find.byKey(const Key('delete_step0_continue_btn')),
         );
-        expect(confirmBtnBefore.onPressed, isNull);
+        await tester.tap(find.byKey(const Key('delete_step0_continue_btn')));
+        await tester.pumpAndSettle();
+
+        final step1ContinueBefore = tester.widget<ElevatedButton>(
+          find.byKey(const Key('delete_step1_continue_btn')),
+        );
+        expect(step1ContinueBefore.onPressed, isNull);
 
         await tester.enterText(
           find.byKey(const Key('delete_account_confirm_input')),
           'DELETE',
         );
         await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const Key('confirm_delete_account_button')),
+        await tester.ensureVisible(
+          find.byKey(const Key('delete_step1_continue_btn')),
         );
+        await tester.tap(find.byKey(const Key('delete_step1_continue_btn')));
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(
+          find.byKey(const Key('delete_account_final_btn')),
+        );
+        await tester.tap(find.byKey(const Key('delete_account_final_btn')));
         await tester.pumpAndSettle();
 
         expect(signedOut, isTrue);

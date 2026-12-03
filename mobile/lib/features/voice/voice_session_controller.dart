@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
+
 import 'voice_audio_transport.dart';
 import 'voice_models.dart';
 import 'voice_permission_service.dart';
@@ -44,10 +46,10 @@ class VoiceSessionController extends ChangeNotifier {
     required VoicePermissionService permissionService,
     required VoiceAudioTransport transport,
     String clientPlatform = 'android',
-  })  : _repository = repository,
-        _permissionService = permissionService,
-        _transport = transport,
-        _clientPlatform = clientPlatform {
+  }) : _repository = repository,
+       _permissionService = permissionService,
+       _transport = transport,
+       _clientPlatform = clientPlatform {
     _transportSubscription = _transport.events.listen(_onTransportEvent);
   }
 
@@ -64,7 +66,8 @@ class VoiceSessionController extends ChangeNotifier {
       List<VoiceTranscriptEntry>.unmodifiable(_transcripts);
   VoiceSessionCredentials? get activeSession => _activeSession;
   VoiceExpenseDraft? get activeDraft => _activeDraft;
-  VoiceSettlementProposal? get activeSettlementProposal => _activeSettlementProposal;
+  VoiceSettlementProposal? get activeSettlementProposal =>
+      _activeSettlementProposal;
   VoiceQueryResult? get activeQueryResult => _activeQueryResult;
   bool get isInterpretingTurn => _isInterpretingTurn;
   bool get isHoldingToTalk => _isHoldingToTalk;
@@ -363,7 +366,12 @@ class VoiceSessionController extends ChangeNotifier {
   }) {
     _turnQueue = _turnQueue
         .catchError((_) {})
-        .then((_) => _interpretTurnInternal(utterance, appendUserBubble: appendUserBubble));
+        .then(
+          (_) => _interpretTurnInternal(
+            utterance,
+            appendUserBubble: appendUserBubble,
+          ),
+        );
     return _turnQueue;
   }
 
@@ -425,7 +433,8 @@ class VoiceSessionController extends ChangeNotifier {
       }
 
       final speech = result.assistantSpeech.trim();
-      final shouldSurfaceSpeech = speech.isNotEmpty &&
+      final shouldSurfaceSpeech =
+          speech.isNotEmpty &&
           (result.intent != 'CHITCHAT_OR_QUESTION' ||
               result.draft.hasVisibleContent ||
               result.settlementProposal != null ||
@@ -505,8 +514,7 @@ class VoiceSessionController extends ChangeNotifier {
       if (!_isDisposed && isSessionActive) {
         unawaited(
           disconnect(
-            statusMessage:
-                'Temporary voice session expired. Tap Start Voice to continue in a new session.',
+            statusMessage: 'Temporary voice session expired. Tap Start Voice to continue in a new session.',
           ),
         );
       }
@@ -525,7 +533,10 @@ class VoiceSessionController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> _safeEndBackendSession(String sessionId, {String? callId}) async {
+  Future<void> _safeEndBackendSession(
+    String sessionId, {
+    String? callId,
+  }) async {
     try {
       await _repository.endSession(sessionId, callId: callId);
     } catch (_) {}
@@ -585,7 +596,9 @@ class VoiceSessionController extends ChangeNotifier {
           event.isFinal &&
           event.text.trim().isNotEmpty &&
           _activeSession != null) {
-        unawaited(_enqueueTurnInterpretation(event.text, appendUserBubble: false));
+        unawaited(
+          _enqueueTurnInterpretation(event.text, appendUserBubble: false),
+        );
       }
     }
   }
@@ -604,8 +617,9 @@ class VoiceSessionController extends ChangeNotifier {
       );
     } else {
       final existing = _transcripts[idx];
-      final nextText =
-          event.isDelta ? '${existing.text}${event.text}' : event.text;
+      final nextText = event.isDelta
+          ? '${existing.text}${event.text}'
+          : event.text;
       _transcripts[idx] = existing.copyWith(
         text: nextText,
         isFinal: event.isFinal,

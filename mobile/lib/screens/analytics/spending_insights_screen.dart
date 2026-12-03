@@ -2,12 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../core/constants/currency_constants.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/buttons/primary_button.dart';
+import '../../core/widgets/inputs/currency_picker_sheet.dart';
 import '../../core/widgets/feedback/empty_state_view.dart';
 import '../../core/widgets/feedback/error_state_view.dart';
 import '../../core/widgets/feedback/loading_skeleton.dart';
@@ -138,22 +138,20 @@ class _SpendingInsightsScreenState extends State<SpendingInsightsScreen> {
           onPressed: widget.onBack,
         ),
         actions: [
-          PopupMenuButton<String>(
+          IconButton(
             icon: const Icon(Icons.currency_exchange_rounded),
             tooltip: 'Change Currency',
-            initialValue: _selectedCurrency,
-            onSelected: (curr) {
-              setState(() => _selectedCurrency = curr);
-              _loadData();
+            onPressed: () {
+              showCurrencyPickerSheet(
+                context: context,
+                selectedCurrency: _selectedCurrency,
+                title: 'Insights Currency',
+                onSelected: (curr) {
+                  setState(() => _selectedCurrency = curr.code);
+                  _loadData();
+                },
+              );
             },
-            itemBuilder: (context) => CurrencyConstants.supportedCurrencies
-                .map(
-                  (c) => PopupMenuItem<String>(
-                    value: c.code,
-                    child: Text('${c.code} (${c.symbol.trim()})'),
-                  ),
-                )
-                .toList(),
           ),
         ],
       ),

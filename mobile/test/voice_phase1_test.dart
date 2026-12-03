@@ -15,10 +15,13 @@ import 'package:evenbill/features/voice/voice_permission_service.dart';
 import 'package:evenbill/features/voice/voice_repository.dart';
 import 'package:evenbill/features/voice/voice_session_controller.dart';
 import 'package:evenbill/screens/shell/app_navigation_shell.dart';
+
 import 'mocks/mock_repositories.dart';
 
 class _FakePermissionService implements VoicePermissionService {
-  VoicePermissionResult nextResult = const VoicePermissionResult(isGranted: true);
+  VoicePermissionResult nextResult = const VoicePermissionResult(
+    isGranted: true,
+  );
   int requestCalls = 0;
   int openSettingsCalls = 0;
 
@@ -229,6 +232,9 @@ void main() {
 
   setUp(() {
     Injection.reset();
+    final proSub = MockSubscriptionRepository.pro();
+    Injection.setMockRepositories(subscription: proSub);
+    Injection.dataCache.setEntitlement(proSub.currentEntitlement);
     fakePerms = _FakePermissionService();
     fakeRepo = _FakeVoiceRepository();
     fakeTransport = _FakeVoiceTransport();
@@ -246,8 +252,9 @@ void main() {
     );
   }
 
-  testWidgets('Does not start recording automatically when opened',
-      (tester) async {
+  testWidgets('Does not start recording automatically when opened', (
+    tester,
+  ) async {
     await tester.pumpWidget(buildVoiceApp());
     await tester.pumpAndSettle();
 
@@ -259,8 +266,9 @@ void main() {
     expect(fakeTransport.connectCalls, 0);
   });
 
-  testWidgets('Handles temporary and permanent microphone permission denial',
-      (tester) async {
+  testWidgets('Handles temporary and permanent microphone permission denial', (
+    tester,
+  ) async {
     fakePerms.nextResult = const VoicePermissionResult(
       isGranted: false,
       isPermanentlyDenied: false,
@@ -301,169 +309,189 @@ void main() {
   });
 
   testWidgets(
-      'Renders live Hindi/English/Hinglish transcripts, speaking/mute controls, and clears temporary secret',
-      (tester) async {
-    await tester.pumpWidget(buildVoiceApp());
-    await tester.pumpAndSettle();
+    'Renders live Hindi/English/Hinglish transcripts, speaking/mute controls, and clears temporary secret',
+    (tester) async {
+      await tester.pumpWidget(buildVoiceApp());
+      await tester.pumpAndSettle();
 
-    // Select Hinglish before connecting
-    await tester.tap(find.text('Hinglish'));
-    await tester.pumpAndSettle();
+      // Select Hinglish before connecting
+      await tester.tap(find.text('Hinglish'));
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('voice_start_button')));
-    await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('voice_start_button')));
+      await tester.pumpAndSettle();
 
-    expect(fakeRepo.lastLanguage, VoiceLanguage.hinglish);
-    expect(fakeRepo.lastIssuedSession?.hasSecret, isFalse);
-    expect(find.text('Listening'), findsOneWidget);
+      expect(fakeRepo.lastLanguage, VoiceLanguage.hinglish);
+      expect(fakeRepo.lastIssuedSession?.hasSecret, isFalse);
+      expect(find.text('Listening'), findsOneWidget);
 
-    // Emit user speaking + Hinglish transcript + assistant Hindi/English reply
-    fakeTransport.emitEvent(const VoiceTransportSpeechActivity(
-      userSpeaking: true,
-      assistantSpeaking: false,
-    ));
-    await tester.pumpAndSettle();
-    expect(find.text('Hearing your voice...'), findsOneWidget);
+      // Emit user speaking + Hinglish transcript + assistant Hindi/English reply
+      fakeTransport.emitEvent(
+        const VoiceTransportSpeechActivity(
+          userSpeaking: true,
+          assistantSpeaking: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Hearing your voice...'), findsOneWidget);
 
-    fakeTransport.emitEvent(const VoiceTransportTranscriptEvent(
-      itemId: 'user_1',
-      speaker: VoiceSpeaker.user,
-      text: 'Arre bhai, bill split kaise work karta hai?',
-      isDelta: false,
-      isFinal: true,
-    ));
-    fakeTransport.emitEvent(const VoiceTransportSpeechActivity(
-      userSpeaking: false,
-      assistantSpeaking: true,
-    ));
-    fakeTransport.emitEvent(const VoiceTransportTranscriptEvent(
-      itemId: 'asst_1',
-      speaker: VoiceSpeaker.assistant,
-      text: 'Main Hinglish aur हिन्दी ',
-      isDelta: true,
-      isFinal: false,
-    ));
-    fakeTransport.emitEvent(const VoiceTransportTranscriptEvent(
-      itemId: 'asst_1',
-      speaker: VoiceSpeaker.assistant,
-      text: 'dono mein samjha sakta hoon.',
-      isDelta: true,
-      isFinal: true,
-    ));
-    await tester.pumpAndSettle();
+      fakeTransport.emitEvent(
+        const VoiceTransportTranscriptEvent(
+          itemId: 'user_1',
+          speaker: VoiceSpeaker.user,
+          text: 'Arre bhai, bill split kaise work karta hai?',
+          isDelta: false,
+          isFinal: true,
+        ),
+      );
+      fakeTransport.emitEvent(
+        const VoiceTransportSpeechActivity(
+          userSpeaking: false,
+          assistantSpeaking: true,
+        ),
+      );
+      fakeTransport.emitEvent(
+        const VoiceTransportTranscriptEvent(
+          itemId: 'asst_1',
+          speaker: VoiceSpeaker.assistant,
+          text: 'Main Hinglish aur हिन्दी ',
+          isDelta: true,
+          isFinal: false,
+        ),
+      );
+      fakeTransport.emitEvent(
+        const VoiceTransportTranscriptEvent(
+          itemId: 'asst_1',
+          speaker: VoiceSpeaker.assistant,
+          text: 'dono mein samjha sakta hoon.',
+          isDelta: true,
+          isFinal: true,
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('Assistant Speaking'), findsOneWidget);
-    expect(
-      find.text('Arre bhai, bill split kaise work karta hai?'),
-      findsOneWidget,
-    );
-    expect(
-      find.text('Main Hinglish aur हिन्दी dono mein samjha sakta hoon.'),
-      findsOneWidget,
-    );
+      expect(find.text('Assistant Speaking'), findsOneWidget);
+      expect(
+        find.text('Arre bhai, bill split kaise work karta hai?'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Main Hinglish aur हिन्दी dono mein samjha sakta hoon.'),
+        findsOneWidget,
+      );
 
-    // Interrupt assistant reply
-    await tester.ensureVisible(find.byKey(const Key('voice_interrupt_button')));
-    await tester.tap(find.byKey(const Key('voice_interrupt_button')));
-    await tester.pumpAndSettle();
-    expect(fakeTransport.interruptCalls, 1);
+      // Interrupt assistant reply
+      await tester.ensureVisible(
+        find.byKey(const Key('voice_interrupt_button')),
+      );
+      await tester.tap(find.byKey(const Key('voice_interrupt_button')));
+      await tester.pumpAndSettle();
+      expect(fakeTransport.interruptCalls, 1);
 
-    // Mute and unmute mic
-    await tester.ensureVisible(find.byKey(const Key('voice_mute_button')));
-    await tester.tap(find.byKey(const Key('voice_mute_button')));
-    await tester.pumpAndSettle();
-    expect(fakeTransport.mutedState, isTrue);
-    expect(find.text('Muted'), findsOneWidget);
-    expect(find.text('Unmute'), findsOneWidget);
+      // Mute and unmute mic
+      await tester.ensureVisible(find.byKey(const Key('voice_mute_button')));
+      await tester.tap(find.byKey(const Key('voice_mute_button')));
+      await tester.pumpAndSettle();
+      expect(fakeTransport.mutedState, isTrue);
+      expect(find.text('Muted'), findsOneWidget);
+      expect(find.text('Unmute'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('voice_mute_button')));
-    await tester.pumpAndSettle();
-    expect(fakeTransport.mutedState, isFalse);
-    expect(find.text('Mute'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('voice_mute_button')));
+      await tester.pumpAndSettle();
+      expect(fakeTransport.mutedState, isFalse);
+      expect(find.text('Mute'), findsOneWidget);
 
-    // Speaker / Earpiece toggle
-    await tester.tap(find.byKey(const Key('voice_speaker_button')));
-    await tester.pumpAndSettle();
-    expect(fakeTransport.speakerState, isFalse);
-    expect(find.text('Earpiece'), findsWidgets);
+      // Speaker / Earpiece toggle
+      await tester.tap(find.byKey(const Key('voice_speaker_button')));
+      await tester.pumpAndSettle();
+      expect(fakeTransport.speakerState, isFalse);
+      expect(find.text('Earpiece'), findsWidgets);
 
-    // Disconnect ends backend session and clears temporary transcripts
-    await tester.tap(find.byKey(const Key('voice_disconnect_button')));
-    await tester.pumpAndSettle();
+      // Disconnect ends backend session and clears temporary transcripts
+      await tester.tap(find.byKey(const Key('voice_disconnect_button')));
+      await tester.pumpAndSettle();
 
-    expect(find.text('Disconnected'), findsOneWidget);
-    expect(fakeRepo.endedSessionIds, contains('voice-sess-1'));
-    expect(fakeRepo.endedCallIds, contains('rtc_test_call_001'));
-    expect(
-      find.text('Arre bhai, bill split kaise work karta hai?'),
-      findsNothing,
-    );
-  });
-
-  testWidgets('Handles network interruption, retry, and full disposal cleanup',
-      (tester) async {
-    await tester.pumpWidget(buildVoiceApp());
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byKey(const Key('voice_start_button')));
-    await tester.pumpAndSettle();
-    expect(find.text('Listening'), findsOneWidget);
-
-    // Simulate WebRTC network interruption
-    fakeTransport.emitEvent(
-      const VoiceTransportError('Voice connection lost due to a network interruption.'),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('Connection Error'), findsOneWidget);
-    expect(find.text('Retry'), findsOneWidget);
-
-    // Retry reconnects cleanly
-    await tester.tap(find.text('Retry'));
-    await tester.pumpAndSettle();
-    expect(fakeRepo.createCalls, 2);
-    expect(find.text('Listening'), findsOneWidget);
-
-    // Unmounting disposes transport & cancels timers cleanly
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pumpAndSettle();
-    expect(fakeTransport.disposeCalls, 1);
-    expect(fakeRepo.endedSessionIds, contains('voice-sess-2'));
-  });
+      expect(find.text('Disconnected'), findsOneWidget);
+      expect(fakeRepo.endedSessionIds, contains('voice-sess-1'));
+      expect(fakeRepo.endedCallIds, contains('rtc_test_call_001'));
+      expect(
+        find.text('Arre bhai, bill split kaise work karta hai?'),
+        findsNothing,
+      );
+    },
+  );
 
   testWidgets(
-      'App lifecycle background interruption immediately ends recording session',
-      (tester) async {
-    final controller = VoiceSessionController(
-      repository: fakeRepo,
-      permissionService: fakePerms,
-      transport: fakeTransport,
-    );
-    addTearDown(controller.dispose);
+    'Handles network interruption, retry, and full disposal cleanup',
+    (tester) async {
+      await tester.pumpWidget(buildVoiceApp());
+      await tester.pumpAndSettle();
 
-    await tester.pumpWidget(buildVoiceApp(controller: controller));
-    await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('voice_start_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Listening'), findsOneWidget);
 
-    // Pausing while idle stays idle without connecting
-    await controller.handleAppLifecycleState(AppLifecycleState.paused);
-    expect(controller.state, VoiceConnectionState.idle);
+      // Simulate WebRTC network interruption
+      fakeTransport.emitEvent(
+        const VoiceTransportError(
+          'Voice connection lost due to a network interruption.',
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    // Connect then simulate backgrounding
-    await controller.startSession();
-    await tester.pumpAndSettle();
-    expect(controller.isSessionActive, isTrue);
+      expect(find.text('Connection Error'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
 
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    await tester.pumpAndSettle();
+      // Retry reconnects cleanly
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(fakeRepo.createCalls, 2);
+      expect(find.text('Listening'), findsOneWidget);
 
-    expect(controller.isSessionActive, isFalse);
-    expect(controller.state, VoiceConnectionState.disconnected);
-    expect(fakeTransport.disconnectCalls, greaterThanOrEqualTo(1));
-    expect(fakeRepo.endedSessionIds, contains('voice-sess-1'));
-  });
+      // Unmounting disposes transport & cancels timers cleanly
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      expect(fakeTransport.disposeCalls, 1);
+      expect(fakeRepo.endedSessionIds, contains('voice-sess-2'));
+    },
+  );
 
-  testWidgets('Overview AppBar exposes isolated EvenBill Voice entry point',
-      (tester) async {
+  testWidgets(
+    'App lifecycle background interruption immediately ends recording session',
+    (tester) async {
+      final controller = VoiceSessionController(
+        repository: fakeRepo,
+        permissionService: fakePerms,
+        transport: fakeTransport,
+      );
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(buildVoiceApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      // Pausing while idle stays idle without connecting
+      await controller.handleAppLifecycleState(AppLifecycleState.paused);
+      expect(controller.state, VoiceConnectionState.idle);
+
+      // Connect then simulate backgrounding
+      await controller.startSession();
+      await tester.pumpAndSettle();
+      expect(controller.isSessionActive, isTrue);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pumpAndSettle();
+
+      expect(controller.isSessionActive, isFalse);
+      expect(controller.state, VoiceConnectionState.disconnected);
+      expect(fakeTransport.disconnectCalls, greaterThanOrEqualTo(1));
+      expect(fakeRepo.endedSessionIds, contains('voice-sess-1'));
+    },
+  );
+
+  testWidgets('Overview AppBar exposes isolated EvenBill Voice entry point', (
+    tester,
+  ) async {
+    final proSub = MockSubscriptionRepository.pro();
     Injection.setMockRepositories(
       auth: MockAuthRepository(),
       group: MockGroupRepository(),
@@ -471,9 +499,10 @@ void main() {
       settlement: MockSettlementRepository(),
       friend: MockFriendRepository(),
       activity: MockActivityRepository(),
-      subscription: MockSubscriptionRepository(),
+      subscription: proSub,
       pro: MockProRepository(),
     );
+    Injection.dataCache.setEntitlement(proSub.currentEntitlement);
     addTearDown(Injection.reset);
 
     await tester.pumpWidget(
@@ -524,7 +553,9 @@ void main() {
 
     final disconnectsBefore = fakeTransport.disconnectCalls;
     fakeTransport.emitEvent(
-      const VoiceTransportError('Voice connection lost due to a network interruption.'),
+      const VoiceTransportError(
+        'Voice connection lost due to a network interruption.',
+      ),
     );
     await Future<void>.delayed(Duration.zero);
 
@@ -572,7 +603,8 @@ void main() {
 
     final client = ApiClient(
       customDio: dio,
-      customTokenStorage: InMemoryTokenStorage()..saveTokens(accessToken: 'jwt', refreshToken: 'ref'),
+      customTokenStorage: InMemoryTokenStorage()
+        ..saveTokens(accessToken: 'jwt', refreshToken: 'ref'),
     );
     final repo = ApiVoiceSessionRepository(apiClient: client);
 

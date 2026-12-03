@@ -81,6 +81,8 @@ class AppDataCache {
   DateTime? _notificationPreferencesFetchedAt;
   NotificationFeedPage? _notificationsFeed;
 
+  bool accountsShowMoreExpanded = false;
+
   final Map<String, GroupDashboardSnapshot> _groupDashboards =
       <String, GroupDashboardSnapshot>{};
 
@@ -91,6 +93,8 @@ class AppDataCache {
       ValueNotifier<bool>(false);
   final ValueNotifier<int> unreadNotificationsNotifier = ValueNotifier<int>(0);
   final ValueNotifier<int> notificationsVersion = ValueNotifier<int>(0);
+  final ValueNotifier<EntitlementModel?> entitlementNotifier =
+      ValueNotifier<EntitlementModel?>(null);
 
   final Map<String, Future<dynamic>> _inFlight = <String, Future<dynamic>>{};
 
@@ -418,10 +422,18 @@ class AppDataCache {
     }
   }
 
+  void setEntitlement(EntitlementModel entitlement) {
+    _entitlement = entitlement;
+    if (entitlementNotifier.value != entitlement) {
+      entitlementNotifier.value = entitlement;
+    }
+  }
+
   void setProfile(UserModel user, {EntitlementModel? entitlement}) {
     _profile = user;
     if (entitlement != null) {
       _entitlement = entitlement;
+      entitlementNotifier.value = entitlement;
     }
     _profileFetchedAt = DateTime.now();
   }
@@ -488,6 +500,7 @@ class AppDataCache {
     _groupsFetchedAt = null;
     _profile = null;
     _entitlement = null;
+    entitlementNotifier.value = null;
     _profileFetchedAt = null;
     _friends = null;
     _friendsFetchedAt = null;
@@ -498,6 +511,7 @@ class AppDataCache {
     _notificationPreferences = null;
     _notificationPreferencesFetchedAt = null;
     _notificationsFeed = null;
+    accountsShowMoreExpanded = false;
     _groupDashboards.clear();
     _inFlight.clear();
     groupStatusNotifier.value = GroupLoadStatus.loading;

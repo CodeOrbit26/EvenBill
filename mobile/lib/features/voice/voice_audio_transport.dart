@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+
 import 'voice_models.dart';
 
 @immutable
@@ -108,7 +110,9 @@ class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
           RegExp(r'Bearer\s+[A-Za-z0-9\-_.~+/]+=*', caseSensitive: false),
           'Bearer [REDACTED]',
         );
-    return redacted.length > 240 ? '${redacted.substring(0, 240)}...' : redacted;
+    return redacted.length > 240
+        ? '${redacted.substring(0, 240)}...'
+        : redacted;
   }
 
   @override
@@ -189,9 +193,11 @@ class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
           _isConnected = false;
           _stopAudioLevelPolling();
           unawaited(_cleanupResourcesOnly());
-          _emit(const VoiceTransportError(
-            'Voice connection lost due to a network interruption.',
-          ));
+          _emit(
+            const VoiceTransportError(
+              'Voice connection lost due to a network interruption.',
+            ),
+          );
         } else if (state ==
                 RTCPeerConnectionState.RTCPeerConnectionStateDisconnected ||
             state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
@@ -200,15 +206,20 @@ class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
           _stopAudioLevelPolling();
           unawaited(_cleanupResourcesOnly());
           if (wasConnected) {
-            _emit(const VoiceTransportDisconnected(
-              reason: 'Voice connection closed.',
-            ));
+            _emit(
+              const VoiceTransportDisconnected(
+                reason: 'Voice connection closed.',
+              ),
+            );
           }
         }
       };
 
       final dcInit = RTCDataChannelInit()..ordered = true;
-      final dc = await pc.createDataChannel(credentials.dataChannelName, dcInit);
+      final dc = await pc.createDataChannel(
+        credentials.dataChannelName,
+        dcInit,
+      );
       _dataChannel = dc;
 
       dc.onMessage = (RTCDataChannelMessage message) {
@@ -229,10 +240,9 @@ class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
       }
 
       final localDesc = await pc.getLocalDescription();
-      final sdpOffer =
-          (localDesc?.sdp != null && localDesc!.sdp!.isNotEmpty)
-              ? localDesc.sdp
-              : offer.sdp;
+      final sdpOffer = (localDesc?.sdp != null && localDesc!.sdp!.isNotEmpty)
+          ? localDesc.sdp
+          : offer.sdp;
       if (sdpOffer == null || sdpOffer.isEmpty) {
         throw StateError('Failed to generate local WebRTC audio offer.');
       }
@@ -272,7 +282,8 @@ class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
 
       final locationHeader = sdpResponse.headers.value('location');
       if (locationHeader != null && locationHeader.isNotEmpty) {
-        final segments = Uri.tryParse(locationHeader)?.pathSegments ??
+        final segments =
+            Uri.tryParse(locationHeader)?.pathSegments ??
             locationHeader.split('/');
         final nonEmpty = segments.where((s) => s.isNotEmpty).toList();
         if (nonEmpty.isNotEmpty) {
@@ -280,9 +291,7 @@ class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
         }
       }
 
-      await pc.setRemoteDescription(
-        RTCSessionDescription(answerSdp, 'answer'),
-      );
+      await pc.setRemoteDescription(RTCSessionDescription(answerSdp, 'answer'));
       if (_isDisposed || opNonce != _connectNonce) {
         await _cleanupResourcesOnly();
         return;
@@ -378,59 +387,71 @@ class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
         case 'input_audio_buffer.speech_started':
           _userSpeaking = true;
           _assistantSpeaking = false;
-          _emit(const VoiceTransportSpeechActivity(
-            userSpeaking: true,
-            assistantSpeaking: false,
-          ));
+          _emit(
+            const VoiceTransportSpeechActivity(
+              userSpeaking: true,
+              assistantSpeaking: false,
+            ),
+          );
           break;
         case 'input_audio_buffer.speech_stopped':
           _userSpeaking = false;
-          _emit(VoiceTransportSpeechActivity(
-            userSpeaking: false,
-            assistantSpeaking: _assistantSpeaking,
-          ));
+          _emit(
+            VoiceTransportSpeechActivity(
+              userSpeaking: false,
+              assistantSpeaking: _assistantSpeaking,
+            ),
+          );
           break;
         case 'output_audio_buffer.started':
           _assistantSpeaking = true;
-          _emit(VoiceTransportSpeechActivity(
-            userSpeaking: _userSpeaking,
-            assistantSpeaking: true,
-          ));
+          _emit(
+            VoiceTransportSpeechActivity(
+              userSpeaking: _userSpeaking,
+              assistantSpeaking: true,
+            ),
+          );
           break;
         case 'output_audio_buffer.stopped':
         case 'output_audio_buffer.cleared':
         case 'response.output_audio.done':
         case 'response.done':
           _assistantSpeaking = false;
-          _emit(VoiceTransportSpeechActivity(
-            userSpeaking: _userSpeaking,
-            assistantSpeaking: false,
-          ));
+          _emit(
+            VoiceTransportSpeechActivity(
+              userSpeaking: _userSpeaking,
+              assistantSpeaking: false,
+            ),
+          );
           break;
         case 'conversation.item.input_audio_transcription.delta':
           final itemId = (decoded['item_id'] ?? 'user_turn').toString();
           final delta = (decoded['delta'] ?? '').toString();
           if (delta.isNotEmpty) {
-            _emit(VoiceTransportTranscriptEvent(
-              itemId: 'user_$itemId',
-              speaker: VoiceSpeaker.user,
-              text: delta,
-              isDelta: true,
-              isFinal: false,
-            ));
+            _emit(
+              VoiceTransportTranscriptEvent(
+                itemId: 'user_$itemId',
+                speaker: VoiceSpeaker.user,
+                text: delta,
+                isDelta: true,
+                isFinal: false,
+              ),
+            );
           }
           break;
         case 'conversation.item.input_audio_transcription.completed':
           final itemId = (decoded['item_id'] ?? 'user_turn').toString();
           final transcript = (decoded['transcript'] ?? '').toString().trim();
           if (transcript.isNotEmpty) {
-            _emit(VoiceTransportTranscriptEvent(
-              itemId: 'user_$itemId',
-              speaker: VoiceSpeaker.user,
-              text: transcript,
-              isDelta: false,
-              isFinal: true,
-            ));
+            _emit(
+              VoiceTransportTranscriptEvent(
+                itemId: 'user_$itemId',
+                speaker: VoiceSpeaker.user,
+                text: transcript,
+                isDelta: false,
+                isFinal: true,
+              ),
+            );
           }
           break;
         case 'response.output_audio_transcript.delta':
@@ -441,13 +462,15 @@ class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
           final delta = (decoded['delta'] ?? '').toString();
           if (delta.isNotEmpty) {
             _assistantSpeaking = true;
-            _emit(VoiceTransportTranscriptEvent(
-              itemId: 'asst_$itemId',
-              speaker: VoiceSpeaker.assistant,
-              text: delta,
-              isDelta: true,
-              isFinal: false,
-            ));
+            _emit(
+              VoiceTransportTranscriptEvent(
+                itemId: 'asst_$itemId',
+                speaker: VoiceSpeaker.assistant,
+                text: delta,
+                isDelta: true,
+                isFinal: false,
+              ),
+            );
           }
           break;
         case 'response.output_audio_transcript.done':
@@ -457,13 +480,15 @@ class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
                   .toString();
           final transcript = (decoded['transcript'] ?? '').toString().trim();
           if (transcript.isNotEmpty) {
-            _emit(VoiceTransportTranscriptEvent(
-              itemId: 'asst_$itemId',
-              speaker: VoiceSpeaker.assistant,
-              text: transcript,
-              isDelta: false,
-              isFinal: true,
-            ));
+            _emit(
+              VoiceTransportTranscriptEvent(
+                itemId: 'asst_$itemId',
+                speaker: VoiceSpeaker.assistant,
+                text: transcript,
+                isDelta: false,
+                isFinal: true,
+              ),
+            );
           }
           break;
         case 'error':
@@ -488,7 +513,9 @@ class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
 
   void _startAudioLevelPolling() {
     _stopAudioLevelPolling();
-    _audioLevelTimer = Timer.periodic(const Duration(milliseconds: 140), (_) async {
+    _audioLevelTimer = Timer.periodic(const Duration(milliseconds: 140), (
+      _,
+    ) async {
       final pc = _peerConnection;
       if (!_isConnected || pc == null || _isMuted) {
         _emit(const VoiceTransportAudioLevel(0.0));
@@ -535,10 +562,12 @@ class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
     if (muted) {
       _userSpeaking = false;
       _emit(const VoiceTransportAudioLevel(0.0));
-      _emit(VoiceTransportSpeechActivity(
-        userSpeaking: false,
-        assistantSpeaking: _assistantSpeaking,
-      ));
+      _emit(
+        VoiceTransportSpeechActivity(
+          userSpeaking: false,
+          assistantSpeaking: _assistantSpeaking,
+        ),
+      );
     }
   }
 
@@ -559,10 +588,12 @@ class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
     _sendClientEvent({'type': 'response.cancel'});
     _sendClientEvent({'type': 'output_audio_buffer.clear'});
     _assistantSpeaking = false;
-    _emit(VoiceTransportSpeechActivity(
-      userSpeaking: _userSpeaking,
-      assistantSpeaking: false,
-    ));
+    _emit(
+      VoiceTransportSpeechActivity(
+        userSpeaking: _userSpeaking,
+        assistantSpeaking: false,
+      ),
+    );
   }
 
   @override

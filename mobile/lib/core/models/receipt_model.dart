@@ -16,9 +16,10 @@ class ReceiptItemModel {
       description: json['description'] as String? ?? 'Item',
       amount: double.tryParse(json['amount']?.toString() ?? '0') ?? 0.0,
       quantity: json['quantity'] as int? ?? 1,
-      assignedParticipantIds: (json['assigned_participant_ids'] as List<dynamic>? ?? [])
-          .map((id) => id.toString())
-          .toList(),
+      assignedParticipantIds:
+          (json['assigned_participant_ids'] as List<dynamic>? ?? [])
+              .map((id) => id.toString())
+              .toList(),
     );
   }
 
@@ -32,7 +33,8 @@ class ReceiptItemModel {
       description: description ?? this.description,
       amount: amount ?? this.amount,
       quantity: quantity ?? this.quantity,
-      assignedParticipantIds: assignedParticipantIds ?? this.assignedParticipantIds,
+      assignedParticipantIds:
+          assignedParticipantIds ?? this.assignedParticipantIds,
     );
   }
 
@@ -88,9 +90,20 @@ class ReceiptModel {
       fileSizeBytes: json['file_size_bytes'] as int? ?? 0,
       isDuplicate: json['is_duplicate'] as bool? ?? false,
       ocrStatus: json['ocr_status'] as String? ?? 'UNKNOWN',
-      extractedMerchant: json['extracted_merchant'] as String? ?? ocrData['merchant_name'] as String?,
-      extractedTotal: double.tryParse(json['extracted_total']?.toString() ?? ocrData['total']?.toString() ?? '0') ?? 0.0,
-      extractedCurrency: json['extracted_currency'] as String? ?? ocrData['currency'] as String? ?? 'USD',
+      extractedMerchant:
+          json['extracted_merchant'] as String? ??
+          ocrData['merchant_name'] as String?,
+      extractedTotal:
+          double.tryParse(
+            json['extracted_total']?.toString() ??
+                ocrData['total']?.toString() ??
+                '0',
+          ) ??
+          0.0,
+      extractedCurrency:
+          json['extracted_currency'] as String? ??
+          ocrData['currency'] as String? ??
+          'USD',
       items: rawItems,
       tax: double.tryParse(ocrData['tax']?.toString() ?? '0') ?? 0.0,
       tip: double.tryParse(ocrData['tip']?.toString() ?? '0') ?? 0.0,

@@ -2,11 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/di/injection.dart';
+import '../../core/models/entitlement_model.dart';
 import '../../core/models/expense_model.dart';
 import '../../core/services/qr_scanner_controller.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/utils/upi_qr_parser.dart';
+import '../subscription/pro_paywall_screen.dart';
 import 'upi_payment_confirmation_screen.dart';
 
 enum _ScannerScreenState {
@@ -28,6 +31,7 @@ class ScanAndPayScreen extends StatefulWidget {
   final Function(ExpenseModel)? onPaymentRecorded;
   final QrScannerSessionFactory? scannerSessionFactory;
   final ExternalUpiLauncher? upiLauncher;
+  final EntitlementModel? entitlement;
 
   const ScanAndPayScreen({
     super.key,
@@ -36,6 +40,7 @@ class ScanAndPayScreen extends StatefulWidget {
     this.onPaymentRecorded,
     this.scannerSessionFactory,
     this.upiLauncher,
+    this.entitlement,
   });
 
   @override
@@ -44,8 +49,10 @@ class ScanAndPayScreen extends StatefulWidget {
 
 class _ScanAndPayScreenState extends State<ScanAndPayScreen>
     with WidgetsBindingObserver {
-  late final QrScannerSession _session;
+  QrScannerSession? _session;
   StreamSubscription<String>? _payloadSub;
+  EntitlementModel? _entitlement;
+  bool _checkingAccess = false;
 
   _ScannerScreenState _screenState = _ScannerScreenState.initializing;
   String? _cameraErrorMessage;
@@ -57,21 +64,97 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen>
   bool _isDisposed = false;
   bool _cameraStarted = false;
 
+  bool get _hasScanAccess =>
+      (_entitlement?.isPro ?? false) &&
+      (_entitlement?.scanAndPayEnabled ?? false);
+
+  QrScannerSession _ensureSession() {
+    final existing = _session;
+    if (existing != null) return existing;
+    final created =
+        widget.scannerSessionFactory?.call() ?? MobileQrScannerSession();
+    _session = created;
+    _payloadSub = created.qrPayloads.listen(_onBarcodeDetected);
+    return created;
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _session = widget.scannerSessionFactory?.call() ?? MobileQrScannerSession();
-    _payloadSub = _session.qrPayloads.listen(_onBarcodeDetected);
-    unawaited(_initializeCamera(requestPermission: true));
+    _entitlement = widget.entitlement ?? Injection.dataCache.cachedEntitlement;
+    Injection.dataCache.entitlementNotifier.addListener(_onEntitlementChanged);
+    if (_hasScanAccess) {
+      _ensureSession();
+      unawaited(_initializeCamera(requestPermission: true));
+      if (widget.entitlement == null) {
+        unawaited(_verifyEntitlementInBackground());
+      }
+    } else if (widget.entitlement != null) {
+      _checkingAccess = false;
+    } else {
+      _checkingAccess = true;
+      unawaited(_verifyEntitlementInBackground());
+    }
+  }
+
+  void _onEntitlementChanged() {
+    if (_isDisposed || !mounted || widget.entitlement != null) return;
+    final next = Injection.dataCache.cachedEntitlement;
+    if (next == _entitlement) return;
+    setState(() {
+      _entitlement = next;
+      _checkingAccess = false;
+    });
+    if (_hasScanAccess) {
+      _ensureSession();
+      if (!_cameraStarted) {
+        unawaited(_initializeCamera(requestPermission: true));
+      }
+    } else {
+      unawaited(_pauseCameraForLifecycle());
+    }
+  }
+
+  Future<void> _verifyEntitlementInBackground() async {
+    try {
+      final fetched = await Injection.dataCache.deduplicate<EntitlementModel>(
+        'profile:entitlements',
+        () => Injection.subscriptionRepository.getEntitlements().timeout(
+          const Duration(seconds: 12),
+        ),
+      );
+      Injection.dataCache.setEntitlement(fetched);
+      if (_isDisposed || !mounted) return;
+      final hadAccess = _hasScanAccess;
+      setState(() {
+        _entitlement = fetched;
+        _checkingAccess = false;
+      });
+      if (!hadAccess && _hasScanAccess) {
+        _ensureSession();
+        unawaited(_initializeCamera(requestPermission: true));
+      } else if (hadAccess && !_hasScanAccess) {
+        unawaited(_pauseCameraForLifecycle());
+      }
+    } catch (_) {
+      if (_isDisposed || !mounted) return;
+      setState(() => _checkingAccess = false);
+    }
   }
 
   @override
   void dispose() {
     _isDisposed = true;
     WidgetsBinding.instance.removeObserver(this);
+    Injection.dataCache.entitlementNotifier.removeListener(
+      _onEntitlementChanged,
+    );
     unawaited(_payloadSub?.cancel());
-    unawaited(_session.dispose());
+    final session = _session;
+    if (session != null) {
+      unawaited(session.dispose());
+    }
     super.dispose();
   }
 
@@ -83,7 +166,7 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen>
         state == AppLifecycleState.hidden) {
       unawaited(_pauseCameraForLifecycle());
     } else if (state == AppLifecycleState.resumed) {
-      if (!_isConfirmationOpen && _invalidQrMessage == null) {
+      if (_hasScanAccess && !_isConfirmationOpen && _invalidQrMessage == null) {
         unawaited(_initializeCamera(requestPermission: false));
       }
     }
@@ -93,7 +176,7 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen>
     if (_cameraStarted) {
       _cameraStarted = false;
       try {
-        await _session.pause();
+        await _session?.pause();
       } catch (_) {}
     }
   }
@@ -103,11 +186,11 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen>
     if (existing != null) {
       return existing;
     }
-    final future = _performInitializeCamera(
-      requestPermission: requestPermission,
-    ).whenComplete(() {
-      _activeInitFuture = null;
-    });
+    final future =
+        _performInitializeCamera(requestPermission: requestPermission)
+            .whenComplete(() {
+              _activeInitFuture = null;
+            });
     _activeInitFuture = future;
     return future;
   }
@@ -115,7 +198,8 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen>
   Future<void> _performInitializeCamera({
     required bool requestPermission,
   }) async {
-    if (_isDisposed || _cameraStarted) return;
+    if (_isDisposed || _cameraStarted || !_hasScanAccess) return;
+    final session = _ensureSession();
     final wasAlreadyReady = _screenState == _ScannerScreenState.ready;
     if (mounted) {
       setState(() {
@@ -129,9 +213,9 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen>
     }
 
     try {
-      var perm = await _session.checkPermission();
+      var perm = await session.checkPermission();
       if (perm == QrCameraPermissionStatus.denied && requestPermission) {
-        perm = await _session.requestPermission();
+        perm = await session.requestPermission();
       }
       if (_isDisposed || !mounted) return;
 
@@ -164,7 +248,7 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen>
         if (_isDisposed || !mounted) return;
       }
 
-      await _session.start();
+      await session.start();
       if (_isDisposed || !mounted) return;
       _cameraStarted = true;
       setState(() {
@@ -178,21 +262,24 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen>
       setState(() {
         _isStartingCamera = false;
         _screenState = _ScannerScreenState.cameraError;
-        _cameraErrorMessage =
-            'Unable to start the device camera. Please check camera availability and try again.';
+        _cameraErrorMessage = 'Unable to start the device camera. Please check camera availability and try again.';
       });
     }
   }
 
   Future<void> _onBarcodeDetected(String rawPayload) async {
-    if (_isDisposed || !mounted || _isScanLocked || _isConfirmationOpen) {
+    if (_isDisposed ||
+        !mounted ||
+        !_hasScanAccess ||
+        _isScanLocked ||
+        _isConfirmationOpen) {
       return;
     }
     // Lock immediately before awaiting pause so duplicate camera frames are ignored.
     _isScanLocked = true;
     _cameraStarted = false;
     try {
-      await _session.pause();
+      await _session?.pause();
     } catch (_) {}
 
     if (_isDisposed || !mounted) return;
@@ -241,11 +328,59 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen>
   }
 
   Future<void> _handleOpenSettings() async {
-    await _session.openDeviceSettings();
+    await _session?.openDeviceSettings();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_checkingAccess) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: SafeArea(
+          child: Stack(
+            children: [
+              Positioned(
+                top: 8,
+                left: 8,
+                child: IconButton(
+                  tooltip: 'Back',
+                  icon: const Icon(
+                    Icons.arrow_back_rounded,
+                    color: Colors.white,
+                  ),
+                  onPressed: widget.onBack,
+                ),
+              ),
+              const Center(
+                child: CircularProgressIndicator(color: Colors.white),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (!_hasScanAccess) {
+      return ProPaywallScreen(
+        onBack: widget.onBack,
+        onUpgradeSuccess: () {
+          final updated = Injection.dataCache.cachedEntitlement;
+          if (!mounted) return;
+          setState(() {
+            _entitlement = updated;
+            _checkingAccess = false;
+          });
+          if (_hasScanAccess) {
+            _ensureSession();
+            unawaited(_initializeCamera(requestPermission: true));
+          } else {
+            unawaited(_verifyEntitlementInBackground());
+          }
+        },
+      );
+    }
+
+    final session = _ensureSession();
     final size = MediaQuery.sizeOf(context);
     final frameSide = (size.shortestSide * 0.66).clamp(200.0, 290.0);
     final scanRect = Rect.fromCenter(
@@ -260,7 +395,7 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen>
         fit: StackFit.expand,
         children: [
           if (_screenState == _ScannerScreenState.ready)
-            _session.buildPreview(
+            session.buildPreview(
               context: context,
               scanWindow: scanRect,
               errorBuilder: (ctx, msg) => _buildStatePanel(
@@ -417,14 +552,14 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen>
                       ),
                     ),
                     ValueListenableBuilder<bool>(
-                      valueListenable: _session.torchAvailable,
+                      valueListenable: session.torchAvailable,
                       builder: (context, available, _) {
                         if (_screenState != _ScannerScreenState.ready ||
                             !available) {
                           return const SizedBox(width: 48);
                         }
                         return ValueListenableBuilder<bool>(
-                          valueListenable: _session.torchEnabled,
+                          valueListenable: session.torchEnabled,
                           builder: (context, isOn, _) => IconButton(
                             key: const Key('scanner_torch_button'),
                             tooltip: 'Toggle Flashlight',
@@ -435,7 +570,7 @@ class _ScanAndPayScreenState extends State<ScanAndPayScreen>
                               color: isOn ? AppColors.mintAccent : Colors.white,
                             ),
                             onPressed: () {
-                              unawaited(_session.toggleTorch());
+                              unawaited(session.toggleTorch());
                             },
                           ),
                         );

@@ -14,6 +14,7 @@ import 'package:evenbill/features/voice/voice_models.dart';
 import 'package:evenbill/features/voice/voice_permission_service.dart';
 import 'package:evenbill/features/voice/voice_repository.dart';
 import 'package:evenbill/features/voice/voice_session_controller.dart';
+
 import 'mocks/mock_repositories.dart';
 
 class _GrantedPermissions implements VoicePermissionService {
@@ -44,13 +45,15 @@ class _FakePhase2Transport implements VoiceAudioTransport {
   bool get isConnected => _connected;
 
   void emitUserTranscript(String id, String text) {
-    _controller.add(VoiceTransportTranscriptEvent(
-      itemId: id,
-      speaker: VoiceSpeaker.user,
-      text: text,
-      isDelta: false,
-      isFinal: true,
-    ));
+    _controller.add(
+      VoiceTransportTranscriptEvent(
+        itemId: id,
+        speaker: VoiceSpeaker.user,
+        text: text,
+        isDelta: false,
+        isFinal: true,
+      ),
+    );
   }
 
   @override
@@ -148,10 +151,8 @@ class _StubPhase2Repository implements VoiceSessionRepository {
         intent: 'CREATE_OR_UPDATE_EXPENSE',
         draftOnly: true,
         readyForConfirmation: false,
-        clarificationQuestion:
-            "Multiple people match 'Rahul': Rahul Sharma or Rahul Verma. Which one did you mean?",
-        assistantSpeech:
-            "Multiple people match 'Rahul': Rahul Sharma or Rahul Verma. Which one did you mean?",
+        clarificationQuestion: "Multiple people match 'Rahul': Rahul Sharma or Rahul Verma. Which one did you mean?",
+        assistantSpeech: "Multiple people match 'Rahul': Rahul Sharma or Rahul Verma. Which one did you mean?",
         draft: const VoiceExpenseDraft(
           draftId: 'draft-1',
           sessionId: 'sess-phase2-1',
@@ -176,20 +177,26 @@ class _StubPhase2Repository implements VoiceSessionRepository {
             ),
           ],
           participants: [
-            VoiceDraftEntityRef(userId: 'u-me', name: 'You', isCurrentUser: true),
+            VoiceDraftEntityRef(
+              userId: 'u-me',
+              name: 'You',
+              isCurrentUser: true,
+            ),
           ],
           ambiguities: [
             VoiceAmbiguity(
               role: 'participant',
               mention: 'Rahul',
               candidates: [
-                VoiceAmbiguityCandidate(id: 'u-r1', displayName: 'Rahul Sharma'),
+                VoiceAmbiguityCandidate(
+                  id: 'u-r1',
+                  displayName: 'Rahul Sharma',
+                ),
                 VoiceAmbiguityCandidate(id: 'u-r2', displayName: 'Rahul Verma'),
               ],
             ),
           ],
-          clarificationQuestion:
-              "Multiple people match 'Rahul': Rahul Sharma or Rahul Verma. Which one did you mean?",
+          clarificationQuestion: "Multiple people match 'Rahul': Rahul Sharma or Rahul Verma. Which one did you mean?",
           turnCount: 1,
         ),
       );
@@ -201,8 +208,7 @@ class _StubPhase2Repository implements VoiceSessionRepository {
         intent: 'CREATE_OR_UPDATE_EXPENSE',
         draftOnly: true,
         readyForConfirmation: true,
-        assistantSpeech:
-            'Draft ready for your review (not saved yet): 1200.00 INR for Dinner.',
+        assistantSpeech: 'Draft ready for your review (not saved yet): 1200.00 INR for Dinner.',
         draft: const VoiceExpenseDraft(
           draftId: 'draft-1',
           sessionId: 'sess-phase2-1',
@@ -227,12 +233,20 @@ class _StubPhase2Repository implements VoiceSessionRepository {
             ),
           ],
           participants: [
-            VoiceDraftEntityRef(userId: 'u-me', name: 'You', isCurrentUser: true),
+            VoiceDraftEntityRef(
+              userId: 'u-me',
+              name: 'You',
+              isCurrentUser: true,
+            ),
             VoiceDraftEntityRef(userId: 'u-r1', name: 'Rahul Sharma'),
           ],
           splits: [
             VoiceDraftSplit(userId: 'u-me', name: 'You', owedAmount: 600),
-            VoiceDraftSplit(userId: 'u-r1', name: 'Rahul Sharma', owedAmount: 600),
+            VoiceDraftSplit(
+              userId: 'u-r1',
+              name: 'Rahul Sharma',
+              owedAmount: 600,
+            ),
           ],
           turnCount: 2,
         ),
@@ -245,8 +259,7 @@ class _StubPhase2Repository implements VoiceSessionRepository {
       intent: 'CORRECTION',
       draftOnly: true,
       readyForConfirmation: true,
-      assistantSpeech:
-          'Draft ready for your review (not saved yet): 1500.00 INR for Dinner, percentage split.',
+      assistantSpeech: 'Draft ready for your review (not saved yet): 1500.00 INR for Dinner, percentage split.',
       draft: const VoiceExpenseDraft(
         draftId: 'draft-1',
         sessionId: 'sess-phase2-1',
@@ -319,8 +332,7 @@ class _StubPhase2Adapter implements HttpClientAdapter {
     RequestOptions options,
     Stream<List<int>>? requestStream,
     Future<void>? cancelFuture,
-  ) async =>
-      handler(options);
+  ) async => handler(options);
 
   @override
   void close({bool force = false}) {}
@@ -328,97 +340,107 @@ class _StubPhase2Adapter implements HttpClientAdapter {
 
 void main() {
   testWidgets(
-      'Voice Phase 2 spoken flow: extracts draft, speaks clarification, disambiguates, applies correction, reviews split details, cancels without ledger writes',
-      (tester) async {
-    final mockExpenseRepo = MockExpenseRepository();
-    final initialExpenseCount = mockExpenseRepo.expenses.length;
-    Injection.setMockRepositories(expense: mockExpenseRepo);
-    addTearDown(Injection.reset);
+    'Voice Phase 2 spoken flow: extracts draft, speaks clarification, disambiguates, applies correction, reviews split details, cancels without ledger writes',
+    (tester) async {
+      final mockExpenseRepo = MockExpenseRepository();
+      final initialExpenseCount = mockExpenseRepo.expenses.length;
+      final proSub = MockSubscriptionRepository.pro();
+      Injection.setMockRepositories(
+        expense: mockExpenseRepo,
+        subscription: proSub,
+      );
+      Injection.dataCache.setEntitlement(proSub.currentEntitlement);
+      addTearDown(Injection.reset);
 
-    final repo = _StubPhase2Repository();
-    final transport = _FakePhase2Transport();
-    final perms = _GrantedPermissions();
-    final controller = VoiceSessionController(
-      repository: repo,
-      permissionService: perms,
-      transport: transport,
-    );
-    addTearDown(controller.dispose);
+      final repo = _StubPhase2Repository();
+      final transport = _FakePhase2Transport();
+      final perms = _GrantedPermissions();
+      final controller = VoiceSessionController(
+        repository: repo,
+        permissionService: perms,
+        transport: transport,
+      );
+      addTearDown(controller.dispose);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        home: EvenBillVoiceScreen(
-          onBack: () {},
-          controller: controller,
+      await tester.pumpWidget(
+        MaterialApp(
+          home: EvenBillVoiceScreen(onBack: () {}, controller: controller),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    // Start live voice session
-    await tester.tap(find.byKey(const Key('voice_start_button')));
-    await tester.pumpAndSettle();
+      // Start live voice session
+      await tester.tap(find.byKey(const Key('voice_start_button')));
+      await tester.pumpAndSettle();
 
-    // 1. Spoken Hinglish phrase transcribed over WebRTC -> clarification spoken + ambiguity chips shown
-    transport.emitUserTranscript(
-      'u1',
-      'Kal Rahul ke saath 1200 ka dinner tha.',
-    );
-    await tester.pumpAndSettle();
+      // 1. Spoken Hinglish phrase transcribed over WebRTC -> clarification spoken + ambiguity chips shown
+      transport.emitUserTranscript(
+        'u1',
+        'Kal Rahul ke saath 1200 ka dinner tha.',
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('voice_expense_draft_card')), findsOneWidget);
-    expect(find.text('Draft Only · Not Saved'), findsOneWidget);
-    expect(find.text('Dinner'), findsOneWidget);
-    expect(find.text('Goa Trip'), findsOneWidget);
-    expect(find.text('Rahul Sharma'), findsOneWidget);
-    expect(find.text('Rahul Verma'), findsOneWidget);
-    expect(
-      transport.spokenTexts,
-      contains("Multiple people match 'Rahul': Rahul Sharma or Rahul Verma. Which one did you mean?"),
-    );
+      expect(find.byKey(const Key('voice_expense_draft_card')), findsOneWidget);
+      expect(find.text('Draft Only · Not Saved'), findsOneWidget);
+      expect(find.text('Dinner'), findsOneWidget);
+      expect(find.text('Goa Trip'), findsOneWidget);
+      expect(find.text('Rahul Sharma'), findsOneWidget);
+      expect(find.text('Rahul Verma'), findsOneWidget);
+      expect(
+        transport.spokenTexts,
+        contains(
+          "Multiple people match 'Rahul': Rahul Sharma or Rahul Verma. Which one did you mean?",
+        ),
+      );
 
-    // 2. User clarifies 'Rahul Sharma' -> Ready to Review with equal split breakdown
-    await tester.ensureVisible(find.text('Rahul Sharma'));
-    await tester.tap(find.text('Rahul Sharma'));
-    await tester.pumpAndSettle();
+      // 2. User clarifies 'Rahul Sharma' -> Ready to Review with equal split breakdown
+      await tester.ensureVisible(find.text('Rahul Sharma'));
+      await tester.tap(find.text('Rahul Sharma'));
+      await tester.pumpAndSettle();
 
-    expect(find.text('Ready to Review · Not Saved'), findsOneWidget);
-    expect(find.textContaining('600.00'), findsWidgets);
+      expect(find.text('Ready to Review · Not Saved'), findsOneWidget);
+      expect(find.textContaining('600.00'), findsWidgets);
 
-    // 3. User supplies correction ('Actually amount 1500 tha, 60/40 percentage split')
-    await tester.tap(find.byKey(const Key('voice_toggle_text_input')));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const Key('voice_utterance_input')),
-      'Actually amount 1500 tha, 60 40 percentage split.',
-    );
-    await tester.tap(find.byKey(const Key('voice_send_utterance_button')));
-    await tester.pumpAndSettle();
+      // 3. User supplies correction ('Actually amount 1500 tha, 60/40 percentage split')
+      await tester.tap(find.byKey(const Key('voice_toggle_text_input')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('voice_utterance_input')),
+        'Actually amount 1500 tha, 60 40 percentage split.',
+      );
+      await tester.tap(find.byKey(const Key('voice_send_utterance_button')));
+      await tester.pumpAndSettle();
 
-    expect(find.textContaining('1,500.00'), findsWidgets);
-    expect(find.text('Percentage split'), findsOneWidget);
-    expect(find.textContaining('(60%)'), findsOneWidget);
-    expect(find.textContaining('(40%)'), findsOneWidget);
-    expect(find.text('Note: Birthday dinner'), findsOneWidget);
+      expect(find.textContaining('1,500.00'), findsWidgets);
+      expect(find.text('Percentage split'), findsOneWidget);
+      expect(find.textContaining('(60%)'), findsOneWidget);
+      expect(find.textContaining('(40%)'), findsOneWidget);
+      expect(find.text('Note: Birthday dinner'), findsOneWidget);
 
-    // Phase 2 never exposes any 'Save' button or triggers ledger expense creation
-    expect(mockExpenseRepo.expenses.length, initialExpenseCount);
+      // Phase 2 never exposes any 'Save' button or triggers ledger expense creation
+      expect(mockExpenseRepo.expenses.length, initialExpenseCount);
 
-    // 4. Cancel Draft clears draft cleanly via backend API
-    await tester.ensureVisible(find.byKey(const Key('voice_cancel_draft_button')));
-    await tester.tap(find.byKey(const Key('voice_cancel_draft_button')));
-    await tester.pumpAndSettle();
+      // 4. Cancel Draft clears draft cleanly via backend API
+      await tester.ensureVisible(
+        find.byKey(const Key('voice_cancel_draft_button')),
+      );
+      await tester.tap(find.byKey(const Key('voice_cancel_draft_button')));
+      await tester.pumpAndSettle();
 
-    expect(repo.cancelCalls, 1);
-    expect(find.byKey(const Key('voice_expense_draft_card')), findsNothing);
-    expect(find.text('Expense draft canceled. Nothing was saved.'), findsOneWidget);
-    expect(mockExpenseRepo.expenses.length, initialExpenseCount);
+      expect(repo.cancelCalls, 1);
+      expect(find.byKey(const Key('voice_expense_draft_card')), findsNothing);
+      expect(
+        find.text('Expense draft canceled. Nothing was saved.'),
+        findsOneWidget,
+      );
+      expect(mockExpenseRepo.expenses.length, initialExpenseCount);
 
-    // 5. Ending voice session cancels timers and cleans up cleanly
-    await tester.tap(find.byKey(const Key('voice_disconnect_button')));
-    await tester.pumpAndSettle();
-    expect(find.text('Disconnected'), findsOneWidget);
-  });
+      // 5. Ending voice session cancels timers and cleans up cleanly
+      await tester.tap(find.byKey(const Key('voice_disconnect_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Disconnected'), findsOneWidget);
+    },
+  );
 
   test('ApiVoiceSessionRepository interpretTurn and cancelDraft parse structured Phase 2 JSON', () async {
     final requests = <String>[];
@@ -452,7 +474,7 @@ void main() {
                     'name': 'You',
                     'amount_paid': '900.00',
                     'is_current_user': true,
-                  }
+                  },
                 ],
                 'participants': [
                   {'user_id': 'u1', 'name': 'You', 'is_current_user': true},

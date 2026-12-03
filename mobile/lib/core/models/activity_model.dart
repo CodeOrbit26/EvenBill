@@ -40,9 +40,11 @@ class ActivityItemModel {
       title: json['title'] as String? ?? '',
       description: json['description'] as String? ?? '',
       category: json['category'] as String? ?? 'GENERAL',
-      totalAmount: double.tryParse(json['total_amount']?.toString() ?? '0') ?? 0.0,
+      totalAmount:
+          double.tryParse(json['total_amount']?.toString() ?? '0') ?? 0.0,
       currency: json['currency'] as String? ?? 'USD',
-      userNetShare: double.tryParse(json['user_net_share']?.toString() ?? '0') ?? 0.0,
+      userNetShare:
+          double.tryParse(json['user_net_share']?.toString() ?? '0') ?? 0.0,
       userPaidAmount: json['user_paid_amount'] != null
           ? double.tryParse(json['user_paid_amount'].toString())
           : null,
@@ -122,10 +124,14 @@ class ActivitySummaryModel {
 
   factory ActivitySummaryModel.fromJson(Map<String, dynamic> json) {
     return ActivitySummaryModel(
-      totalNetBalance: double.tryParse(json['total_net_balance']?.toString() ?? '0') ?? 0.0,
-      youAreOwedTotal: double.tryParse(json['you_are_owed_total']?.toString() ?? '0') ?? 0.0,
-      youOweTotal: double.tryParse(json['you_owe_total']?.toString() ?? '0') ?? 0.0,
-      monthlySpending: double.tryParse(json['monthly_spending']?.toString() ?? '0') ?? 0.0,
+      totalNetBalance:
+          double.tryParse(json['total_net_balance']?.toString() ?? '0') ?? 0.0,
+      youAreOwedTotal:
+          double.tryParse(json['you_are_owed_total']?.toString() ?? '0') ?? 0.0,
+      youOweTotal:
+          double.tryParse(json['you_owe_total']?.toString() ?? '0') ?? 0.0,
+      monthlySpending:
+          double.tryParse(json['monthly_spending']?.toString() ?? '0') ?? 0.0,
       currency: json['currency'] as String? ?? 'USD',
       activeGroupsCount: json['active_groups_count'] as int? ?? 0,
       activeFriendsCount: json['active_friends_count'] as int? ?? 0,

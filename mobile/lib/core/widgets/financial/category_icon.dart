@@ -1,15 +1,12 @@
 import 'package:flutter/material.dart';
+
 import '../../theme/app_colors.dart';
 
 class CategoryIcon extends StatelessWidget {
   final String category;
   final double size;
 
-  const CategoryIcon({
-    super.key,
-    required this.category,
-    this.size = 40.0,
-  });
+  const CategoryIcon({super.key, required this.category, this.size = 40.0});
 
   IconData _getIcon(String cat) {
     switch (cat.toUpperCase()) {

@@ -28,6 +28,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>EvenBill uses the camera to scan UPI payment QR codes and paper receipts.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>EvenBill accesses your photo library when you choose a profile photo or attach screenshots to a problem report.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>EvenBill Voice uses your microphone only while a voice session is active. Audio is processed temporarily and never stored.</string>
 	<key>CFBundleURLTypes</key>

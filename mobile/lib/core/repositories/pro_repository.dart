@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+
 import '../network/api_client.dart';
 import '../constants/api_constants.dart';
 import '../models/receipt_model.dart';
@@ -58,8 +59,10 @@ class ProRepository {
     final queryParams = <String, dynamic>{
       'currency': currency,
       if (groupId != null) 'group_id': groupId,
-      if (startDate != null) 'start_date': startDate.toIso8601String().substring(0, 10),
-      if (endDate != null) 'end_date': endDate.toIso8601String().substring(0, 10),
+      if (startDate != null)
+        'start_date': startDate.toIso8601String().substring(0, 10),
+      if (endDate != null)
+        'end_date': endDate.toIso8601String().substring(0, 10),
     };
 
     final res = await apiClient.get(
@@ -76,7 +79,11 @@ class ProRepository {
   Future<List<SplitTemplateModel>> getSplitTemplates(String groupId) async {
     final res = await apiClient.get('/groups/$groupId/split-templates');
     final list = res as List<dynamic>? ?? [];
-    return list.map((item) => SplitTemplateModel.fromJson(item as Map<String, dynamic>)).toList();
+    return list
+        .map(
+          (item) => SplitTemplateModel.fromJson(item as Map<String, dynamic>),
+        )
+        .toList();
   }
 
   Future<SplitTemplateModel> createSplitTemplate({
@@ -119,7 +126,9 @@ class ProRepository {
   }
 
   Future<bool> deleteSplitTemplate(String groupId, String templateId) async {
-    final res = await apiClient.delete('/groups/$groupId/split-templates/$templateId');
+    final res = await apiClient.delete(
+      '/groups/$groupId/split-templates/$templateId',
+    );
     return (res as Map<String, dynamic>)['deleted'] as bool? ?? true;
   }
 
@@ -127,7 +136,10 @@ class ProRepository {
   // FX CURRENCY CONVERSION
   // ==========================================
 
-  Future<FXRateModel> getExchangeRate(String fromCurrency, String toCurrency) async {
+  Future<FXRateModel> getExchangeRate(
+    String fromCurrency,
+    String toCurrency,
+  ) async {
     final res = await apiClient.get(
       ApiConstants.fxRate,
       queryParameters: {
@@ -171,8 +183,10 @@ class ProRepository {
     final queryParams = <String, dynamic>{
       if (query != null && query.isNotEmpty) 'q': query,
       if (category != null && category.isNotEmpty) 'category': category,
-      if (startDate != null) 'start_date': startDate.toIso8601String().substring(0, 10),
-      if (endDate != null) 'end_date': endDate.toIso8601String().substring(0, 10),
+      if (startDate != null)
+        'start_date': startDate.toIso8601String().substring(0, 10),
+      if (endDate != null)
+        'end_date': endDate.toIso8601String().substring(0, 10),
       if (minAmount != null) 'min_amount': minAmount,
       if (maxAmount != null) 'max_amount': maxAmount,
       if (groupId != null) 'group_id': groupId,
@@ -184,14 +198,18 @@ class ProRepository {
       queryParameters: queryParams,
     );
     final list = res as List<dynamic>? ?? [];
-    return list.map((item) => ExpenseModel.fromJson(item as Map<String, dynamic>)).toList();
+    return list
+        .map((item) => ExpenseModel.fromJson(item as Map<String, dynamic>))
+        .toList();
   }
 
   // ==========================================
   // BANK INTEGRATION COMPLIANCE & SYNC
   // ==========================================
 
-  Future<BankIntegrationStatusModel> getBankStatus({String countryCode = 'US'}) async {
+  Future<BankIntegrationStatusModel> getBankStatus({
+    String countryCode = 'US',
+  }) async {
     final res = await apiClient.get(
       ApiConstants.bankStatus,
       queryParameters: {'country_code': countryCode},
@@ -213,7 +231,11 @@ class ProRepository {
       },
     );
     final list = res as List<dynamic>? ?? [];
-    return list.map((item) => BankTransactionModel.fromJson(item as Map<String, dynamic>)).toList();
+    return list
+        .map(
+          (item) => BankTransactionModel.fromJson(item as Map<String, dynamic>),
+        )
+        .toList();
   }
 
   // ==========================================

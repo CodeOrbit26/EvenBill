@@ -14,7 +14,8 @@ class CategorySpendingModel {
   factory CategorySpendingModel.fromJson(Map<String, dynamic> json) {
     return CategorySpendingModel(
       category: json['category'] as String? ?? 'General',
-      totalAmount: double.tryParse(json['total_amount']?.toString() ?? '0') ?? 0.0,
+      totalAmount:
+          double.tryParse(json['total_amount']?.toString() ?? '0') ?? 0.0,
       percentage: double.tryParse(json['percentage']?.toString() ?? '0') ?? 0.0,
       expenseCount: json['expense_count'] as int? ?? 0,
     );
@@ -35,7 +36,8 @@ class MonthlySpendingModel {
   factory MonthlySpendingModel.fromJson(Map<String, dynamic> json) {
     return MonthlySpendingModel(
       month: json['month'] as String? ?? '',
-      totalAmount: double.tryParse(json['total_amount']?.toString() ?? '0') ?? 0.0,
+      totalAmount:
+          double.tryParse(json['total_amount']?.toString() ?? '0') ?? 0.0,
       expenseCount: json['expense_count'] as int? ?? 0,
     );
   }
@@ -58,7 +60,8 @@ class GroupSpendingModel {
     return GroupSpendingModel(
       groupId: json['group_id'] as String?,
       groupName: json['group_name'] as String? ?? 'Non-group',
-      totalAmount: double.tryParse(json['total_amount']?.toString() ?? '0') ?? 0.0,
+      totalAmount:
+          double.tryParse(json['total_amount']?.toString() ?? '0') ?? 0.0,
       percentage: double.tryParse(json['percentage']?.toString() ?? '0') ?? 0.0,
     );
   }
@@ -99,8 +102,13 @@ class SpendingInsightsModel {
         .toList();
 
     return SpendingInsightsModel(
-      totalSpentPersonalShare: double.tryParse(json['total_spent_personal_share']?.toString() ?? '0') ?? 0.0,
-      totalPaidByUser: double.tryParse(json['total_paid_by_user']?.toString() ?? '0') ?? 0.0,
+      totalSpentPersonalShare:
+          double.tryParse(
+            json['total_spent_personal_share']?.toString() ?? '0',
+          ) ??
+          0.0,
+      totalPaidByUser:
+          double.tryParse(json['total_paid_by_user']?.toString() ?? '0') ?? 0.0,
       totalExpensesCount: json['total_expenses_count'] as int? ?? 0,
       currency: json['currency'] as String? ?? 'USD',
       categories: rawCats,
@@ -121,7 +129,8 @@ class SpendingInsightsModel {
     bool? isPro,
   }) {
     return SpendingInsightsModel(
-      totalSpentPersonalShare: totalSpentPersonalShare ?? this.totalSpentPersonalShare,
+      totalSpentPersonalShare:
+          totalSpentPersonalShare ?? this.totalSpentPersonalShare,
       totalPaidByUser: totalPaidByUser ?? this.totalPaidByUser,
       totalExpensesCount: totalExpensesCount ?? this.totalExpensesCount,
       currency: currency ?? this.currency,
@@ -132,4 +141,3 @@ class SpendingInsightsModel {
     );
   }
 }
-

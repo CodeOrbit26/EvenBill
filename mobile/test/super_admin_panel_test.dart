@@ -5,6 +5,7 @@ import 'package:evenbill/core/di/injection.dart';
 import 'package:evenbill/core/models/user_model.dart';
 import 'package:evenbill/core/network/api_client.dart';
 import 'package:evenbill/core/theme/app_theme.dart';
+import 'package:evenbill/core/widgets/dialogs/evenbill_bottom_sheet.dart';
 import 'package:evenbill/screens/admin/admin_audit_logs_screen.dart';
 import 'package:evenbill/screens/admin/admin_plan_config_screen.dart';
 import 'package:evenbill/screens/admin/admin_user_subscription_screen.dart';
@@ -176,7 +177,7 @@ void main() {
 
       await tester.tap(
         find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byType(EvenBillBottomSheetContainer),
           matching: find.widgetWithText(ElevatedButton, 'Grant Pro'),
         ),
       );
@@ -186,21 +187,21 @@ void main() {
       // Enter mandatory reason + confirm checkbox -> apply Pro
       await tester.enterText(
         find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byType(EvenBillBottomSheetContainer),
           matching: find.byType(TextField),
         ),
         'Supporter reward #104',
       );
       await tester.tap(
         find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byType(EvenBillBottomSheetContainer),
           matching: find.byType(CheckboxListTile),
         ),
       );
       await tester.pumpAndSettle();
       await tester.tap(
         find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byType(EvenBillBottomSheetContainer),
           matching: find.widgetWithText(ElevatedButton, 'Grant Pro'),
         ),
       );
@@ -223,21 +224,21 @@ void main() {
 
       await tester.enterText(
         find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byType(EvenBillBottomSheetContainer),
           matching: find.byType(TextField),
         ),
         'Completed manual verification window',
       );
       await tester.tap(
         find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byType(EvenBillBottomSheetContainer),
           matching: find.byType(CheckboxListTile),
         ),
       );
       await tester.pumpAndSettle();
       await tester.tap(
         find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byType(EvenBillBottomSheetContainer),
           matching: find.widgetWithText(ElevatedButton, 'Revoke Manual Pro'),
         ),
       );
@@ -318,14 +319,14 @@ void main() {
       expect(find.text('Apply Server Plan Configuration?'), findsOneWidget);
       await tester.enterText(
         find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byType(EvenBillBottomSheetContainer),
           matching: find.byType(TextField),
         ),
         'Promotional free limit bump',
       );
       await tester.tap(
         find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byType(EvenBillBottomSheetContainer),
           matching: find.byType(CheckboxListTile),
         ),
       );

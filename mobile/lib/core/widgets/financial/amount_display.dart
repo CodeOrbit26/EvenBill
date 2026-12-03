@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../constants/currency_constants.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_typography.dart';
@@ -19,20 +20,27 @@ class AmountDisplay extends StatelessWidget {
     this.overrideColor,
   });
 
-  static String format(double amount, String currency, {bool showSign = false}) {
+  static String format(
+    double amount,
+    String currency, {
+    bool showSign = false,
+  }) {
     return CurrencyConstants.formatAmount(amount, currency, showSign: showSign);
   }
 
   String _formatAmount() => format(amount, currency, showSign: showSign);
 
-  static String getCurrencySymbol(String code) => CurrencyConstants.symbolFor(code);
+  static String getCurrencySymbol(String code) =>
+      CurrencyConstants.symbolFor(code);
 
   static String getCurrencyFlag(String code) => CurrencyConstants.flagFor(code);
 
   Color _resolveColor(bool isDark) {
     if (overrideColor != null) return overrideColor!;
-    if (amount > 0) return isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen;
-    if (amount < 0) return isDark ? AppColors.negativeRedDark : AppColors.negativeRed;
+    if (amount > 0)
+      return isDark ? AppColors.positiveGreenDark : AppColors.positiveGreen;
+    if (amount < 0)
+      return isDark ? AppColors.negativeRedDark : AppColors.negativeRed;
     return isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
   }
 

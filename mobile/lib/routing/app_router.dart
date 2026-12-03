@@ -77,6 +77,12 @@ GoRouter createAppRouter({
           if (isPublicAuthPath || isSplash || path == AppRoutes.completeSetup) {
             return AppRoutes.shell;
           }
+          if (path == AppRoutes.voice) {
+            final ent = Injection.dataCache.cachedEntitlement;
+            if (ent != null && (!ent.isPro || !ent.voiceEnabled)) {
+              return AppRoutes.proPaywall;
+            }
+          }
           return null;
       }
     },
@@ -235,13 +241,17 @@ GoRouter createAppRouter({
       ),
       GoRoute(
         path: AppRoutes.proPaywall,
-        builder: (context, state) =>
-            ProPaywallScreen(onBack: () => context.pop()),
+        builder: (context, state) => ProPaywallScreen(
+          onBack: () =>
+              context.canPop() ? context.pop() : context.go(AppRoutes.shell),
+        ),
       ),
       GoRoute(
         path: AppRoutes.voice,
-        builder: (context, state) =>
-            EvenBillVoiceScreen(onBack: () => context.pop()),
+        builder: (context, state) => EvenBillVoiceScreen(
+          onBack: () =>
+              context.canPop() ? context.pop() : context.go(AppRoutes.shell),
+        ),
       ),
     ],
   );

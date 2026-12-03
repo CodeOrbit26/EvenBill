@@ -135,7 +135,8 @@ class VoiceSessionCredentials {
       provider: (json['provider'] ?? 'openai_realtime').toString(),
       transport: (json['transport'] ?? 'webrtc').toString(),
       clientSecret: (json['client_secret'] ?? '').toString(),
-      expiresAt: DateTime.tryParse((json['expires_at'] ?? '').toString()) ??
+      expiresAt:
+          DateTime.tryParse((json['expires_at'] ?? '').toString()) ??
           DateTime.now().toUtc().add(const Duration(seconds: 180)),
       expiresInSeconds: (json['expires_in_seconds'] as num?)?.toInt() ?? 180,
       webrtcUrl:
@@ -143,15 +144,17 @@ class VoiceSessionCredentials {
               .toString(),
       model: (json['model'] ?? 'gpt-realtime').toString(),
       dataChannelName: (json['data_channel_name'] ?? 'oai-events').toString(),
-      supportedLanguages: (json['supported_languages'] as List<dynamic>?)
+      supportedLanguages:
+          (json['supported_languages'] as List<dynamic>?)
               ?.map((e) => e.toString())
               .toList() ??
           const ['en', 'hi', 'hinglish'],
       preferredLanguage: (json['preferred_language'] ?? 'auto').toString(),
       phase1ReadOnly: json['phase1_read_only'] as bool? ?? true,
-      privacyNotice: (json['privacy_notice'] ??
-              'Temporary audio processing only. Zero audio stored.')
-          .toString(),
+      privacyNotice:
+          (json['privacy_notice'] ??
+                  'Temporary audio processing only. Zero audio stored.')
+              .toString(),
       quota: VoiceQuotaInfo.fromJson(quotaJson),
     );
   }
@@ -322,7 +325,8 @@ class VoiceDraftPayer {
     return VoiceDraftPayer(
       userId: (json['user_id'] ?? '').toString(),
       name: (json['name'] ?? 'User').toString(),
-      amountPaid: double.tryParse((json['amount_paid'] ?? '0').toString()) ?? 0.0,
+      amountPaid:
+          double.tryParse((json['amount_paid'] ?? '0').toString()) ?? 0.0,
       isCurrentUser: json['is_current_user'] as bool? ?? false,
     );
   }
@@ -348,7 +352,8 @@ class VoiceDraftSplit {
     return VoiceDraftSplit(
       userId: (json['user_id'] ?? '').toString(),
       name: (json['name'] ?? 'User').toString(),
-      owedAmount: double.tryParse((json['owed_amount'] ?? '0').toString()) ?? 0.0,
+      owedAmount:
+          double.tryParse((json['owed_amount'] ?? '0').toString()) ?? 0.0,
       percentage: json['percentage'] != null
           ? double.tryParse(json['percentage'].toString())
           : null,

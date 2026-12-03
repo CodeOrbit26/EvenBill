@@ -27,6 +27,16 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
 
   final List<Map<String, dynamic>> _features = [
     {
+      'title': 'EvenBill Voice Assistant',
+      'subtitle': 'Speak naturally in English, Hindi, or Hinglish to log itemized expenses hands-free.',
+      'icon': Icons.mic_rounded,
+    },
+    {
+      'title': 'Scan & Pay UPI Settlements',
+      'subtitle': 'Scan merchant or friend UPI QR codes to settle and split bills straight from Overview.',
+      'icon': Icons.qr_code_scanner_rounded,
+    },
+    {
       'title': 'Unlimited Daily Expenses',
       'subtitle': 'Create unlimited new expenses every day across all your groups and friendships. (Free plan daily limit: ₹1,500 INR / calendar day).',
       'icon': Icons.all_inclusive_rounded,
@@ -62,11 +72,15 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
     setState(() => _isUpgrading = true);
     try {
       final tier = _isAnnual ? 'PRO_ANNUAL' : 'PRO_MONTHLY';
-      await Injection.subscriptionRepository.mockUpgrade(tier: tier);
+      final ent = await Injection.subscriptionRepository.mockUpgrade(
+        tier: tier,
+      );
+      Injection.dataCache.setEntitlement(ent);
 
       // Refresh current user cache
       try {
-        await Injection.authRepository.getMe();
+        final freshUser = await Injection.authRepository.getMe();
+        Injection.dataCache.setProfile(freshUser, entitlement: ent);
       } catch (_) {}
 
       if (mounted) {

@@ -77,7 +77,9 @@ class _MockHttpAdapter implements HttpClientAdapter {
 }
 
 String _jwtWithExp(int expEpochSeconds) {
-  final header = base64Url.encode(utf8.encode('{"alg":"HS256","typ":"JWT"}')).replaceAll('=', '');
+  final header = base64Url
+      .encode(utf8.encode('{"alg":"HS256","typ":"JWT"}'))
+      .replaceAll('=', '');
   final payload = base64Url
       .encode(
         utf8.encode(
@@ -119,7 +121,9 @@ void main() {
       await tokenStorage.saveUser(cachedUser);
 
       final completer = Completer<ActivityOverviewBundle>();
-      final repo = _ControlledOverviewActivityRepository(() => completer.future);
+      final repo = _ControlledOverviewActivityRepository(
+        () => completer.future,
+      );
       Injection.setMockRepositories(
         tokens: tokenStorage,
         auth: authRepo,
@@ -240,10 +244,7 @@ void main() {
       var attempts = 0;
       final repo = _ControlledOverviewActivityRepository(() async {
         attempts++;
-        throw ApiException(
-          'Server unreachable',
-          isConnectionError: true,
-        );
+        throw ApiException('Server unreachable', isConnectionError: true);
       });
       Injection.setMockRepositories(
         tokens: tokenStorage,
@@ -295,95 +296,107 @@ void main() {
     },
   );
 
-  test(
-    'ApiClient proactively refreshes expired Supabase session once before sending protected requests',
-    () async {
-      final tokenStorage = InMemoryTokenStorage();
-      final expiredJwt = _jwtWithExp(
-        DateTime.now().subtract(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000,
-      );
-      final freshJwt = _jwtWithExp(
-        DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000,
-      );
+  test('ApiClient proactively refreshes expired Supabase session once before sending protected requests', () async {
+    final tokenStorage = InMemoryTokenStorage();
+    final expiredJwt = _jwtWithExp(
+      DateTime.now()
+              .subtract(const Duration(hours: 1))
+              .millisecondsSinceEpoch ~/
+          1000,
+    );
+    final freshJwt = _jwtWithExp(
+      DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/
+          1000,
+    );
 
-      int supabaseRefreshCalls = 0;
-      final fakeSupabaseHttp = _FakeSupabaseHttpClient((request) async {
-        if (request.url.path == '/auth/v1/token' &&
-            request.url.queryParameters['grant_type'] == 'id_token') {
-          return http.Response(
-            jsonEncode({
-              'access_token': expiredJwt,
-              'token_type': 'bearer',
-              'expires_in': -10,
-              'refresh_token': 'sb_refresh_1',
-              'user': {
-                'id': '11111111-1111-4111-8111-111111111111',
-                'aud': 'authenticated',
-                'email': 'abhay@evenbill.app',
-                'created_at': '2026-11-25T10:00:00Z',
-              },
-            }),
-            200,
-            headers: const {'content-type': 'application/json'},
-          );
-        }
-        if (request.url.path == '/auth/v1/token' &&
-            request.url.queryParameters['grant_type'] == 'refresh_token') {
-          supabaseRefreshCalls++;
-          return http.Response(
-            jsonEncode({
-              'access_token': freshJwt,
-              'token_type': 'bearer',
-              'expires_in': 3600,
-              'refresh_token': 'sb_refresh_2',
-              'user': {
-                'id': '11111111-1111-4111-8111-111111111111',
-                'aud': 'authenticated',
-                'email': 'abhay@evenbill.app',
-                'created_at': '2026-11-25T10:00:00Z',
-              },
-            }),
-            200,
-            headers: const {'content-type': 'application/json'},
-          );
-        }
-        return http.Response('{}', 200, headers: const {'content-type': 'application/json'});
-      });
-
-      final sbClient = SupabaseClient(
-        'https://example.supabase.co',
-        'test-key',
-        httpClient: fakeSupabaseHttp,
-        authOptions: const AuthClientOptions(autoRefreshToken: false),
-      );
-      SupabaseService.setClientForTesting(sbClient);
-      await sbClient.auth.signInWithIdToken(
-        provider: OAuthProvider.google,
-        idToken: 'id-tok',
-      );
-      await tokenStorage.saveTokens(
-        accessToken: expiredJwt,
-        refreshToken: 'sb_refresh_1',
-      );
-
-      final seenAuthHeaders = <String?>[];
-      final dio = Dio(BaseOptions(baseUrl: 'http://test.local/api/v1'));
-      dio.httpClientAdapter = _MockHttpAdapter((options) {
-        seenAuthHeaders.add(options.headers['Authorization']?.toString());
-        return ResponseBody.fromString(
-          jsonEncode({'data': {'ok': true}}),
+    int supabaseRefreshCalls = 0;
+    final fakeSupabaseHttp = _FakeSupabaseHttpClient((request) async {
+      if (request.url.path == '/auth/v1/token' &&
+          request.url.queryParameters['grant_type'] == 'id_token') {
+        return http.Response(
+          jsonEncode({
+            'access_token': expiredJwt,
+            'token_type': 'bearer',
+            'expires_in': -10,
+            'refresh_token': 'sb_refresh_1',
+            'user': {
+              'id': '11111111-1111-4111-8111-111111111111',
+              'aud': 'authenticated',
+              'email': 'abhay@evenbill.app',
+              'created_at': '2026-11-25T10:00:00Z',
+            },
+          }),
           200,
-          headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+          headers: const {'content-type': 'application/json'},
         );
-      });
+      }
+      if (request.url.path == '/auth/v1/token' &&
+          request.url.queryParameters['grant_type'] == 'refresh_token') {
+        supabaseRefreshCalls++;
+        return http.Response(
+          jsonEncode({
+            'access_token': freshJwt,
+            'token_type': 'bearer',
+            'expires_in': 3600,
+            'refresh_token': 'sb_refresh_2',
+            'user': {
+              'id': '11111111-1111-4111-8111-111111111111',
+              'aud': 'authenticated',
+              'email': 'abhay@evenbill.app',
+              'created_at': '2026-11-25T10:00:00Z',
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json'},
+        );
+      }
+      return http.Response(
+        '{}',
+        200,
+        headers: const {'content-type': 'application/json'},
+      );
+    });
 
-      final apiClient = ApiClient(customDio: dio, customTokenStorage: tokenStorage);
-      await apiClient.warmUpBackend();
-      final res = await apiClient.get('/activity/overview');
+    final sbClient = SupabaseClient(
+      'https://example.supabase.co',
+      'test-key',
+      httpClient: fakeSupabaseHttp,
+      authOptions: const AuthClientOptions(autoRefreshToken: false),
+    );
+    SupabaseService.setClientForTesting(sbClient);
+    await sbClient.auth.signInWithIdToken(
+      provider: OAuthProvider.google,
+      idToken: 'id-tok',
+    );
+    await tokenStorage.saveTokens(
+      accessToken: expiredJwt,
+      refreshToken: 'sb_refresh_1',
+    );
 
-      expect(res, {'ok': true});
-      expect(supabaseRefreshCalls, 1);
-      expect(seenAuthHeaders, ['Bearer $freshJwt']);
-    },
-  );
+    final seenAuthHeaders = <String?>[];
+    final dio = Dio(BaseOptions(baseUrl: 'http://test.local/api/v1'));
+    dio.httpClientAdapter = _MockHttpAdapter((options) {
+      seenAuthHeaders.add(options.headers['Authorization']?.toString());
+      return ResponseBody.fromString(
+        jsonEncode({
+          'data': {'ok': true},
+        }),
+        200,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
+    });
+
+    final apiClient = ApiClient(
+      customDio: dio,
+      customTokenStorage: tokenStorage,
+    );
+    await apiClient.warmUpBackend();
+    final res = await apiClient.get('/activity/overview');
+
+    expect(res, {'ok': true});
+    expect(supabaseRefreshCalls, 1);
+    expect(seenAuthHeaders, ['Bearer $freshJwt']);
+  });
 }

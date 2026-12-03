@@ -131,9 +131,8 @@ class _AdminAuditLogsScreenState extends State<AdminAuditLogsScreen> {
               children: [
                 Text(
                   'Showing ${_logs.length} of $_total audit entries',
-                  style: AppTypography.bodySmall(isDark).copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: AppTypography.bodySmall(isDark)
+                      .copyWith(fontWeight: FontWeight.w600),
                 ),
               ],
             ),
@@ -142,115 +141,105 @@ class _AdminAuditLogsScreenState extends State<AdminAuditLogsScreen> {
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : _error != null && _logs.isEmpty
-                    ? ErrorStateView(
-                        title: 'Unable to Load Audit History',
-                        message: _error!,
-                        onRetry: () => _loadLogs(reset: true),
-                      )
-                    : _logs.isEmpty
-                        ? Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(24),
-                              child: Text(
-                                'No Super Admin activity entries found.',
-                                style: AppTypography.bodyMedium(isDark),
-                              ),
+                ? ErrorStateView(
+                    title: 'Unable to Load Audit History',
+                    message: _error!,
+                    onRetry: () => _loadLogs(reset: true),
+                  )
+                : _logs.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        'No Super Admin activity entries found.',
+                        style: AppTypography.bodyMedium(isDark),
+                      ),
+                    ),
+                  )
+                : RefreshIndicator(
+                    onRefresh: () => _loadLogs(reset: true),
+                    child: ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                      itemCount: _logs.length + (_hasMore ? 1 : 0),
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (context, idx) {
+                        if (idx >= _logs.length) {
+                          return Center(
+                            child: OutlinedButton(
+                              onPressed: _isLoadingMore
+                                  ? null
+                                  : () => _loadLogs(reset: false),
+                              child: _isLoadingMore
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Text('Load More Entries'),
                             ),
-                          )
-                        : RefreshIndicator(
-                            onRefresh: () => _loadLogs(reset: true),
-                            child: ListView.separated(
-                              padding: const EdgeInsets.fromLTRB(
-                                16,
-                                8,
-                                16,
-                                24,
-                              ),
-                              itemCount: _logs.length + (_hasMore ? 1 : 0),
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(height: 8),
-                              itemBuilder: (context, idx) {
-                                if (idx >= _logs.length) {
-                                  return Center(
-                                    child: OutlinedButton(
-                                      onPressed: _isLoadingMore
-                                          ? null
-                                          : () => _loadLogs(reset: false),
-                                      child: _isLoadingMore
-                                          ? const SizedBox(
-                                              width: 18,
-                                              height: 18,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                              ),
-                                            )
-                                          : const Text('Load More Entries'),
+                          );
+                        }
+                        final log = _logs[idx];
+                        final isRevoke =
+                            log.actionType.toUpperCase() == 'PRO_REVOKED';
+                        final prevPlan =
+                            log.previousState?['plan']?.toString() ?? '—';
+                        final nextPlan =
+                            log.newState?['plan']?.toString() ?? '—';
+                        return Card(
+                          margin: EdgeInsets.zero,
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    AdminStatusPill(
+                                      label: formatAuditActionLabel(
+                                        log.actionType,
+                                      ),
+                                      color: isRevoke
+                                          ? AppColors.negative(isDark)
+                                          : AppColors.positive(isDark),
                                     ),
-                                  );
-                                }
-                                final log = _logs[idx];
-                                final isRevoke =
-                                    log.actionType.toUpperCase() == 'PRO_REVOKED';
-                                final prevPlan =
-                                    log.previousState?['plan']?.toString() ?? '—';
-                                final nextPlan =
-                                    log.newState?['plan']?.toString() ?? '—';
-                                return Card(
-                                  margin: EdgeInsets.zero,
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(14),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            AdminStatusPill(
-                                              label: formatAuditActionLabel(
-                                                log.actionType,
-                                              ),
-                                              color: isRevoke
-                                                  ? AppColors.negative(isDark)
-                                                  : AppColors.positive(isDark),
-                                            ),
-                                            const Spacer(),
-                                            Text(
-                                              formatAdminDateTime(log.createdAt),
-                                              style:
-                                                  AppTypography.labelSmall(isDark),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 8),
-                                        Text(
-                                          'Target: ${log.targetEmailSnapshot}',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 14,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          'Admin: ${log.actingAdminEmail} • Transition: $prevPlan → $nextPlan',
-                                          style: AppTypography.bodySmall(isDark),
-                                        ),
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          'Reason: ${log.reason}',
-                                          style: AppTypography.bodyMedium(isDark)
-                                              .copyWith(
-                                            color: AppColors.textPrimaryCol(
-                                              isDark,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
+                                    const Spacer(),
+                                    Text(
+                                      formatAdminDateTime(log.createdAt),
+                                      style: AppTypography.labelSmall(isDark),
                                     ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Target: ${log.targetEmailSnapshot}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
                                   ),
-                                );
-                              },
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Admin: ${log.actingAdminEmail} • Transition: $prevPlan → $nextPlan',
+                                  style: AppTypography.bodySmall(isDark),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  'Reason: ${log.reason}',
+                                  style: AppTypography.bodyMedium(isDark)
+                                      .copyWith(
+                                        color: AppColors.textPrimaryCol(isDark),
+                                      ),
+                                ),
+                              ],
                             ),
                           ),
+                        );
+                      },
+                    ),
+                  ),
           ),
         ],
       ),

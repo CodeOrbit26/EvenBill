@@ -19,7 +19,8 @@ class StartupPerf {
 
   static void mark(String milestone, {String? detail}) {
     final suffix = (detail != null && detail.isNotEmpty) ? ' $detail' : '';
-    final line = '[StartupPerf] $milestone=${_appWatch.elapsedMilliseconds}ms$suffix';
+    final line =
+        '[StartupPerf] $milestone=${_appWatch.elapsedMilliseconds}ms$suffix';
     recordedMilestones.add(line);
     debugPrint(line);
   }

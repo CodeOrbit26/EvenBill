@@ -6,6 +6,7 @@ import '../../core/network/api_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/widgets/dialogs/evenbill_bottom_sheet.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/widgets/feedback/error_state_view.dart';
 import 'admin_ui_helpers.dart';
@@ -22,12 +23,20 @@ class AdminPlanConfigScreen extends StatefulWidget {
 class _AdminPlanConfigScreenState extends State<AdminPlanConfigScreen> {
   static const List<Map<String, String>> _featureLabels = [
     {'key': 'RECEIPT_OCR', 'label': 'Receipt OCR Scanning'},
-    {'key': 'CROSS_GROUP_SIMPLIFICATION', 'label': 'Cross-Group Simplification'},
+    {
+      'key': 'CROSS_GROUP_SIMPLIFICATION',
+      'label': 'Cross-Group Simplification',
+    },
     {'key': 'SEARCH_AND_FILTER', 'label': 'Advanced Search & Filter'},
     {'key': 'SAVED_SPLIT_TEMPLATES', 'label': 'Saved Split Templates'},
     {'key': 'AD_FREE', 'label': 'Ad-Free Workspace'},
     {'key': 'BANK_IMPORT', 'label': 'Open Banking Transaction Import'},
-    {'key': 'ADVANCED_ANALYTICS_EXPORT', 'label': 'Analytics & Spending Charts'},
+    {'key': 'VOICE_ASSISTANT', 'label': 'EvenBill Voice Assistant'},
+    {'key': 'SCAN_AND_PAY', 'label': 'Scan & Pay QR Scanner'},
+    {
+      'key': 'ADVANCED_ANALYTICS_EXPORT',
+      'label': 'Analytics & Spending Charts',
+    },
     {'key': 'RECURRING_EXPENSES', 'label': 'Recurring Expenses'},
     {'key': 'MULTI_CURRENCY_CONVERSION', 'label': 'Multi-Currency Conversion'},
   ];
@@ -162,9 +171,10 @@ class _AdminPlanConfigScreenState extends State<AdminPlanConfigScreen> {
         ? List<String>.from(_enabledPresets)
         : <String>[_defaultPreset, ..._enabledPresets];
 
-    final reason = await showDialog<String>(
+    final reason = await showEvenBillBottomSheet<String>(
       context: context,
-      barrierDismissible: false,
+      isDismissible: false,
+      enableDrag: false,
       builder: (ctx) => _ConfigConfirmDialog(
         freeLimit: freeLimit,
         proLimit: proLimit,
@@ -225,280 +235,276 @@ class _AdminPlanConfigScreenState extends State<AdminPlanConfigScreen> {
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : _error != null && cfg == null
-              ? ErrorStateView(
-                  title: 'Unable to Load Plan Configuration',
-                  message: _error!,
-                  onRetry: _loadConfig,
-                )
-              : ListView(
-                  padding: AppSpacing.screenPadding,
-                  children: [
-                    if (cfg?.updatedByEmail != null) ...[
-                      Card(
-                        child: Padding(
-                          padding: AppSpacing.cardPadding,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              AdminInfoRow(
-                                label: 'Last Updated By',
-                                value: cfg!.updatedByEmail!,
-                              ),
-                              AdminInfoRow(
-                                label: 'Updated At',
-                                value: formatAdminDateTime(cfg.updatedAt),
-                              ),
-                              if (cfg.lastUpdateReason != null)
-                                AdminInfoRow(
-                                  label: 'Last Reason',
-                                  value: cfg.lastUpdateReason!,
-                                ),
-                            ],
+          ? ErrorStateView(
+              title: 'Unable to Load Plan Configuration',
+              message: _error!,
+              onRetry: _loadConfig,
+            )
+          : ListView(
+              padding: AppSpacing.screenPadding,
+              children: [
+                if (cfg?.updatedByEmail != null) ...[
+                  Card(
+                    child: Padding(
+                      padding: AppSpacing.cardPadding,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          AdminInfoRow(
+                            label: 'Last Updated By',
+                            value: cfg!.updatedByEmail!,
+                          ),
+                          AdminInfoRow(
+                            label: 'Updated At',
+                            value: formatAdminDateTime(cfg.updatedAt),
+                          ),
+                          if (cfg.lastUpdateReason != null)
+                            AdminInfoRow(
+                              label: 'Last Reason',
+                              value: cfg.lastUpdateReason!,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                ],
+
+                Text(
+                  'Daily Expense Limits (INR)',
+                  style: AppTypography.labelLarge(isDark),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Card(
+                  child: Padding(
+                    padding: AppSpacing.cardPadding,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TextField(
+                          controller: _freeLimitCtrl,
+                          enabled: !_isSaving,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: 'Free Daily Expense Limit (₹ INR)',
+                            helperText: 'Default baseline is ₹1,500 INR',
+                            border: OutlineInputBorder(),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                    ],
-
-                    Text(
-                      'Daily Expense Limits (INR)',
-                      style: AppTypography.labelLarge(isDark),
+                        const SizedBox(height: 12),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: _proUnlimited,
+                          onChanged: _isSaving
+                              ? null
+                              : (val) => setState(() => _proUnlimited = val),
+                          title: const Text(
+                            'Unlimited Pro Daily Expenses',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: const Text(
+                            'Disable to set an explicit daily INR cap for Pro',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        if (!_proUnlimited) ...[
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _proLimitCtrl,
+                            enabled: !_isSaving,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            decoration: const InputDecoration(
+                              labelText: 'Pro Daily Expense Limit (₹ INR)',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Card(
-                      child: Padding(
-                        padding: AppSpacing.cardPadding,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            TextField(
-                              controller: _freeLimitCtrl,
-                              enabled: !_isSaving,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                decimal: true,
-                              ),
-                              decoration: const InputDecoration(
-                                labelText: 'Free Daily Expense Limit (₹ INR)',
-                                helperText: 'Default baseline is ₹1,500 INR',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            SwitchListTile(
-                              contentPadding: EdgeInsets.zero,
-                              value: _proUnlimited,
-                              onChanged: _isSaving
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+
+                Text(
+                  'Subscription Duration & Quota Defaults',
+                  style: AppTypography.labelLarge(isDark),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Card(
+                  child: Padding(
+                    padding: AppSpacing.cardPadding,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Default Admin Grant Duration',
+                          style: AppTypography.titleSmall(isDark),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: _allPresets.map((p) {
+                            final key = p['key']!;
+                            return ChoiceChip(
+                              label: Text(p['label']!),
+                              selected: _defaultPreset == key,
+                              onSelected: _isSaving
                                   ? null
-                                  : (val) => setState(() => _proUnlimited = val),
-                              title: const Text(
-                                'Unlimited Pro Daily Expenses',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              subtitle: const Text(
-                                'Disable to set an explicit daily INR cap for Pro',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ),
-                            if (!_proUnlimited) ...[
-                              const SizedBox(height: 8),
-                              TextField(
-                                controller: _proLimitCtrl,
+                                  : (_) {
+                                      setState(() {
+                                        _defaultPreset = key;
+                                        if (!_enabledPresets.contains(key)) {
+                                          _enabledPresets.add(key);
+                                        }
+                                      });
+                                    },
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _freeOcrCtrl,
+                          enabled: !_isSaving,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Free Monthly OCR Allowance',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _monthlyUsdCtrl,
                                 enabled: !_isSaving,
                                 keyboardType:
                                     const TextInputType.numberWithOptions(
-                                  decimal: true,
-                                ),
+                                      decimal: true,
+                                    ),
                                 decoration: const InputDecoration(
-                                  labelText: 'Pro Daily Expense Limit (₹ INR)',
+                                  labelText: 'Pro Monthly (USD)',
                                   border: OutlineInputBorder(),
                                 ),
                               ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-
-                    Text(
-                      'Subscription Duration & Quota Defaults',
-                      style: AppTypography.labelLarge(isDark),
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Card(
-                      child: Padding(
-                        padding: AppSpacing.cardPadding,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Default Admin Grant Duration',
-                              style: AppTypography.titleSmall(isDark),
                             ),
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: _allPresets.map((p) {
-                                final key = p['key']!;
-                                return ChoiceChip(
-                                  label: Text(p['label']!),
-                                  selected: _defaultPreset == key,
-                                  onSelected: _isSaving
-                                      ? null
-                                      : (_) {
-                                          setState(() {
-                                            _defaultPreset = key;
-                                            if (!_enabledPresets.contains(key)) {
-                                              _enabledPresets.add(key);
-                                            }
-                                          });
-                                        },
-                                );
-                              }).toList(),
-                            ),
-                            const SizedBox(height: 12),
-                            TextField(
-                              controller: _freeOcrCtrl,
-                              enabled: !_isSaving,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'Free Monthly OCR Allowance',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: _monthlyUsdCtrl,
-                                    enabled: !_isSaving,
-                                    keyboardType:
-                                        const TextInputType.numberWithOptions(
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextField(
+                                controller: _annualUsdCtrl,
+                                enabled: !_isSaving,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
                                       decimal: true,
                                     ),
-                                    decoration: const InputDecoration(
-                                      labelText: 'Pro Monthly (USD)',
-                                      border: OutlineInputBorder(),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: TextField(
-                                    controller: _annualUsdCtrl,
-                                    enabled: !_isSaving,
-                                    keyboardType:
-                                        const TextInputType.numberWithOptions(
-                                      decimal: true,
-                                    ),
-                                    decoration: const InputDecoration(
-                                      labelText: 'Pro Annual (USD)',
-                                      border: OutlineInputBorder(),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-
-                    Text(
-                      'Free-Plan Feature Availability',
-                      style: AppTypography.labelLarge(isDark),
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Card(
-                      child: Column(
-                        children: [
-                          for (int i = 0; i < _featureLabels.length; i++) ...[
-                            if (i > 0) const Divider(height: 1),
-                            SwitchListTile(
-                              value: _freeFeatures[_featureLabels[i]['key']] ??
-                                  false,
-                              onChanged: _isSaving
-                                  ? null
-                                  : (val) => setState(() {
-                                        _freeFeatures[_featureLabels[i]
-                                            ['key']!] = val;
-                                      }),
-                              title: Text(
-                                _featureLabels[i]['label']!,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w500,
-                                  fontSize: 14,
+                                decoration: const InputDecoration(
+                                  labelText: 'Pro Annual (USD)',
+                                  border: OutlineInputBorder(),
                                 ),
                               ),
                             ),
                           ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-
-                    Text(
-                      'Pro-Plan Feature Availability',
-                      style: AppTypography.labelLarge(isDark),
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Card(
-                      child: Column(
-                        children: [
-                          for (int i = 0; i < _featureLabels.length; i++) ...[
-                            if (i > 0) const Divider(height: 1),
-                            SwitchListTile(
-                              value:
-                                  _proFeatures[_featureLabels[i]['key']] ?? true,
-                              onChanged: _isSaving
-                                  ? null
-                                  : (val) => setState(() {
-                                        _proFeatures[_featureLabels[i]
-                                            ['key']!] = val;
-                                      }),
-                              title: Text(
-                                _featureLabels[i]['label']!,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w500,
-                                  fontSize: 14,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.lg),
-
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.accent(isDark),
-                          foregroundColor: AppColors.onAccent(isDark),
-                          padding: const EdgeInsets.symmetric(vertical: 14),
                         ),
-                        onPressed: _isSaving ? null : _confirmAndSave,
-                        icon: _isSaving
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.save_rounded),
-                        label: const Text(
-                          'Save Plan Configuration',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
+                      ],
                     ),
-                    const SizedBox(height: 28),
-                  ],
+                  ),
                 ),
+                const SizedBox(height: AppSpacing.md),
+
+                Text(
+                  'Free-Plan Feature Availability',
+                  style: AppTypography.labelLarge(isDark),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Card(
+                  child: Column(
+                    children: [
+                      for (int i = 0; i < _featureLabels.length; i++) ...[
+                        if (i > 0) const Divider(height: 1),
+                        SwitchListTile(
+                          value:
+                              _freeFeatures[_featureLabels[i]['key']] ?? false,
+                          onChanged: _isSaving
+                              ? null
+                              : (val) => setState(() {
+                                  _freeFeatures[_featureLabels[i]['key']!] =
+                                      val;
+                                }),
+                          title: Text(
+                            _featureLabels[i]['label']!,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w500,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+
+                Text(
+                  'Pro-Plan Feature Availability',
+                  style: AppTypography.labelLarge(isDark),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Card(
+                  child: Column(
+                    children: [
+                      for (int i = 0; i < _featureLabels.length; i++) ...[
+                        if (i > 0) const Divider(height: 1),
+                        SwitchListTile(
+                          value: _proFeatures[_featureLabels[i]['key']] ?? true,
+                          onChanged: _isSaving
+                              ? null
+                              : (val) => setState(() {
+                                  _proFeatures[_featureLabels[i]['key']!] = val;
+                                }),
+                          title: Text(
+                            _featureLabels[i]['label']!,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w500,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.accent(isDark),
+                      foregroundColor: AppColors.onAccent(isDark),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    onPressed: _isSaving ? null : _confirmAndSave,
+                    icon: _isSaving
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.save_rounded),
+                    label: const Text(
+                      'Save Plan Configuration',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 28),
+              ],
+            ),
     );
   }
 }
@@ -532,87 +538,98 @@ class _ConfigConfirmDialogState extends State<_ConfigConfirmDialog> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      title: const Text('Apply Server Plan Configuration?'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Free daily cap: ₹${widget.freeLimit.toStringAsFixed(0)} INR\n'
-              'Pro daily cap: ${widget.proLimit == null ? "Unlimited" : "₹${widget.proLimit!.toStringAsFixed(0)} INR"}\n'
-              'Default manual duration: ${widget.defaultPreset}',
-              style: AppTypography.bodySmall(isDark),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _reasonCtrl,
-              maxLength: 300,
-              minLines: 2,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'Administrative Reason (Required)',
-                hintText: 'e.g. Updated holiday Pro campaign cap',
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (_) {
-                if (_error != null) setState(() => _error = null);
-              },
-            ),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              value: _confirmed,
-              onChanged: (v) => setState(() {
-                _confirmed = v ?? false;
-                _error = null;
-              }),
-              title: Text(
-                'Confirm server-side plan update and record audit log entry',
-                style: AppTypography.bodySmall(isDark).copyWith(
-                  color: AppColors.textPrimaryCol(isDark),
-                ),
-              ),
-            ),
-            if (_error != null)
-              Text(
-                _error!,
-                style: AppTypography.bodySmall(isDark).copyWith(
-                  color: AppColors.negative(isDark),
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-          ],
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const EvenBillBottomSheetHeader(
+          icon: Icons.admin_panel_settings_rounded,
+          title: 'Apply Server Plan Configuration?',
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(null),
-          child: const Text('Cancel'),
+        const SizedBox(height: 10),
+        Text(
+          'Free daily cap: ₹${widget.freeLimit.toStringAsFixed(0)} INR\n'
+          'Pro daily cap: ${widget.proLimit == null ? "Unlimited" : "₹${widget.proLimit!.toStringAsFixed(0)} INR"}\n'
+          'Default manual duration: ${widget.defaultPreset}',
+          style: AppTypography.bodySmall(isDark),
         ),
-        ElevatedButton(
-          onPressed: () {
-            final clean = _reasonCtrl.text.trim();
-            if (clean.length < 3) {
-              setState(() {
-                _error = 'Enter a reason (at least 3 characters).';
-              });
-              return;
-            }
-            if (!_confirmed) {
-              setState(() {
-                _error = 'Confirm changes before saving.';
-              });
-              return;
-            }
-            Navigator.of(context).pop(clean);
+        const SizedBox(height: 12),
+        TextField(
+          controller: _reasonCtrl,
+          maxLength: 300,
+          minLines: 2,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            labelText: 'Administrative Reason (Required)',
+            hintText: 'e.g. Updated holiday Pro campaign cap',
+            border: OutlineInputBorder(),
+          ),
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
           },
-          child: const Text('Apply Configuration'),
+        ),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          value: _confirmed,
+          onChanged: (v) => setState(() {
+            _confirmed = v ?? false;
+            _error = null;
+          }),
+          title: Text(
+            'Confirm server-side plan update and record audit log entry',
+            style: AppTypography.bodySmall(isDark)
+                .copyWith(color: AppColors.textPrimaryCol(isDark)),
+          ),
+        ),
+        if (_error != null)
+          Text(
+            _error!,
+            style: AppTypography.bodySmall(isDark).copyWith(
+              color: AppColors.negative(isDark),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 46,
+                child: OutlinedButton(
+                  onPressed: () => Navigator.of(context).pop(null),
+                  child: const Text('Cancel'),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: SizedBox(
+                height: 46,
+                child: ElevatedButton(
+                  onPressed: () {
+                    final clean = _reasonCtrl.text.trim();
+                    if (clean.length < 3) {
+                      setState(() {
+                        _error = 'Enter a reason (at least 3 characters).';
+                      });
+                      return;
+                    }
+                    if (!_confirmed) {
+                      setState(() {
+                        _error = 'Confirm changes before saving.';
+                      });
+                      return;
+                    }
+                    Navigator.of(context).pop(clean);
+                  },
+                  child: const Text('Apply Configuration'),
+                ),
+              ),
+            ),
+          ],
         ),
       ],
     );
   }
 }
-

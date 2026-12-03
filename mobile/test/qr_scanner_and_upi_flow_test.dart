@@ -209,12 +209,15 @@ void main() {
       mockAuth = MockAuthRepository(tokenStorage: tokens);
       mockGroup = MockGroupRepository();
       mockExpense = MockExpenseRepository();
+      final mockSub = MockSubscriptionRepository.pro();
       Injection.setMockRepositories(
         tokens: tokens,
         auth: mockAuth,
         group: mockGroup,
         expense: mockExpense,
+        subscription: mockSub,
       );
+      Injection.dataCache.setEntitlement(mockSub.currentEntitlement);
     });
 
     tearDown(() {
@@ -548,15 +551,17 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
 
         late _TestQrScannerSession firstSession;
-        firstSession = _TestQrScannerSession(
-          currentPermission: QrCameraPermissionStatus.denied,
-          permissionAfterRequest: QrCameraPermissionStatus.granted,
-        )..onRequestPermissionHook = () async {
-            // Simulate Android closing system permission dialog -> app resumes concurrently
-            tester.binding.handleAppLifecycleStateChanged(
-              AppLifecycleState.resumed,
-            );
-          };
+        firstSession =
+            _TestQrScannerSession(
+                currentPermission: QrCameraPermissionStatus.denied,
+                permissionAfterRequest: QrCameraPermissionStatus.granted,
+              )
+              ..onRequestPermissionHook = () async {
+                // Simulate Android closing system permission dialog -> app resumes concurrently
+                tester.binding.handleAppLifecycleStateChanged(
+                  AppLifecycleState.resumed,
+                );
+              };
         final secondSession = _TestQrScannerSession(
           currentPermission: QrCameraPermissionStatus.granted,
         );
@@ -598,8 +603,14 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(firstSession.startCount, 1);
-        expect(find.byKey(const Key('live_camera_preview_surface')), findsOneWidget);
-        expect(find.text('Align a UPI QR code within the frame'), findsOneWidget);
+        expect(
+          find.byKey(const Key('live_camera_preview_surface')),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Align a UPI QR code within the frame'),
+          findsOneWidget,
+        );
         expect(find.text('Unable to Open Camera'), findsNothing);
 
         // Close scanner via back button and verify clean disposal
@@ -613,7 +624,10 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(secondSession.startCount, 1);
-        expect(find.byKey(const Key('live_camera_preview_surface')), findsOneWidget);
+        expect(
+          find.byKey(const Key('live_camera_preview_surface')),
+          findsOneWidget,
+        );
         expect(find.text('Unable to Open Camera'), findsNothing);
       },
     );

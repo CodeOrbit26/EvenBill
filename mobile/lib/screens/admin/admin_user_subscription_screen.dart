@@ -158,369 +158,367 @@ class _AdminUserSubscriptionScreenState
         body: _isLoading
             ? const Center(child: CircularProgressIndicator())
             : _error != null && (user == null || sub == null)
-                ? ErrorStateView(
-                    title: 'Unable to Load Account',
-                    message: _error!,
-                    onRetry: _loadData,
-                  )
-                : RefreshIndicator(
-                    onRefresh: _loadData,
-                    child: ListView(
-                      padding: AppSpacing.screenPadding,
-                      children: [
-                        // 1. Safe Account Summary
-                        Card(
-                          child: Padding(
-                            padding: AppSpacing.cardPadding,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+            ? ErrorStateView(
+                title: 'Unable to Load Account',
+                message: _error!,
+                onRetry: _loadData,
+              )
+            : RefreshIndicator(
+                onRefresh: _loadData,
+                child: ListView(
+                  padding: AppSpacing.screenPadding,
+                  children: [
+                    // 1. Safe Account Summary
+                    Card(
+                      child: Padding(
+                        padding: AppSpacing.cardPadding,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
                               children: [
-                                Row(
-                                  children: [
-                                    UserAvatar(
-                                      name: user!.fullName,
-                                      imageUrl: user.avatarUrl,
-                                      size: 48,
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            user.fullName,
-                                            style:
-                                                AppTypography.titleMedium(isDark),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            user.email,
-                                            style:
-                                                AppTypography.bodySmall(isDark),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    AdminPlanPill(
-                                      isPro: sub!.isPro,
-                                      status: sub.status,
-                                    ),
-                                  ],
+                                UserAvatar(
+                                  name: user!.fullName,
+                                  imageUrl: user.avatarUrl,
+                                  size: 48,
                                 ),
-                                const SizedBox(height: 12),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: [
-                                    AdminStatusPill(
-                                      label: user.isActive ? 'Active' : 'Inactive',
-                                      color: user.isActive
-                                          ? AppColors.positive(isDark)
-                                          : AppColors.negative(isDark),
-                                    ),
-                                    AdminStatusPill(
-                                      label: user.isVerified
-                                          ? 'Verified Email'
-                                          : 'Unverified Email',
-                                      color: user.isVerified
-                                          ? AppColors.infoCol(isDark)
-                                          : AppColors.warningCol(isDark),
-                                    ),
-                                    if (user.isSuperAdmin)
-                                      AdminStatusPill(
-                                        label: 'Super Admin',
-                                        color: AppColors.accent(isDark),
-                                      ),
-                                  ],
-                                ),
-                                const Divider(height: 22),
-                                AdminInfoRow(label: 'User ID', value: user.id),
-                                AdminInfoRow(
-                                  label: 'Currency / TZ',
-                                  value:
-                                      '${user.defaultCurrency} • ${user.timezone}',
-                                ),
-                                AdminInfoRow(
-                                  label: 'Joined',
-                                  value: formatAdminDateTime(user.createdAt),
-                                ),
-                                AdminInfoRow(
-                                  label: 'Daily Expense Cap',
-                                  value: user.dailyLimitInr == null
-                                      ? 'Unlimited (${sub.isPro ? "Pro Active" : "Unrestricted"})'
-                                      : '₹${user.dailyUsedInr.toStringAsFixed(0)} / ₹${user.dailyLimitInr!.toStringAsFixed(0)} INR',
-                                  valueColor: sub.isPro
-                                      ? AppColors.positive(isDark)
-                                      : null,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: AppSpacing.md),
-
-                        // 2. Effective Entitlement Summary & Actions
-                        Text(
-                          'Effective Subscription Entitlement',
-                          style: AppTypography.labelLarge(isDark),
-                        ),
-                        const SizedBox(height: AppSpacing.xs),
-                        Card(
-                          child: Padding(
-                            padding: AppSpacing.cardPadding,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                AdminInfoRow(
-                                  label: 'Plan Tier',
-                                  value: sub.plan,
-                                  valueColor: sub.isPro
-                                      ? AppColors.positive(isDark)
-                                      : null,
-                                ),
-                                AdminInfoRow(label: 'Status', value: sub.status),
-                                AdminInfoRow(
-                                  label: 'Entitlement Source',
-                                  value: formatEntitlementSourceLabel(
-                                    sub.entitlementSource,
-                                  ),
-                                ),
-                                AdminInfoRow(
-                                  label: 'Started',
-                                  value: formatAdminDateTime(
-                                    sub.effectiveStartsAt,
-                                  ),
-                                ),
-                                AdminInfoRow(
-                                  label: 'Expiration',
-                                  value: sub.isLifetime
-                                      ? 'Lifetime (No Expiration)'
-                                      : formatAdminDateTime(
-                                          sub.effectiveExpiresAt,
-                                        ),
-                                ),
-                                if (sub.latestAdminGrant != null) ...[
-                                  const Divider(height: 20),
-                                  AdminInfoRow(
-                                    label: 'Granted By',
-                                    value:
-                                        sub.latestAdminGrant!.grantedByEmail,
-                                  ),
-                                  AdminInfoRow(
-                                    label: 'Grant Reason',
-                                    value: sub.latestAdminGrant!.grantReason,
-                                  ),
-                                  if (sub.latestAdminGrant!.revokedAt != null) ...[
-                                    AdminInfoRow(
-                                      label: 'Revoked At',
-                                      value: formatAdminDateTime(
-                                        sub.latestAdminGrant!.revokedAt,
-                                      ),
-                                      valueColor: AppColors.negative(isDark),
-                                    ),
-                                    AdminInfoRow(
-                                      label: 'Revoke Reason',
-                                      value: sub.latestAdminGrant!.revokeReason ??
-                                          '—',
-                                    ),
-                                  ],
-                                ],
-                                const SizedBox(height: 16),
-                                if (user.isSuperAdmin &&
-                                    (Injection.dataCache.cachedProfile?.id ==
-                                            user.id ||
-                                        Injection
-                                                .dataCache
-                                                .cachedProfile
-                                                ?.email
-                                                .toLowerCase() ==
-                                            user.email.toLowerCase())) ...[
-                                  Container(
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.warningCol(isDark)
-                                          .withValues(alpha: 0.12),
-                                      borderRadius: BorderRadius.circular(
-                                        AppRadius.sm,
-                                      ),
-                                      border: Border.all(
-                                        color: AppColors.warningCol(isDark)
-                                            .withValues(alpha: 0.35),
-                                      ),
-                                    ),
-                                    child: Text(
-                                      'Self-modification of your own Super Admin entitlements via user management is disabled by security policy.',
-                                      style: AppTypography.bodySmall(isDark)
-                                          .copyWith(
-                                        color: AppColors.textPrimaryCol(isDark),
-                                      ),
-                                    ),
-                                  ),
-                                ] else ...[
-                                  Row(
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      Expanded(
-                                        child: ElevatedButton.icon(
-                                          onPressed: _onGrantPro,
-                                          icon: const Icon(
-                                            Icons.workspace_premium_rounded,
-                                            size: 18,
-                                          ),
-                                          label: Text(
-                                            sub.activeAdminGrant != null
-                                                ? 'Replace Grant'
-                                                : 'Grant Pro',
-                                          ),
+                                      Text(
+                                        user.fullName,
+                                        style: AppTypography.titleMedium(
+                                          isDark,
                                         ),
                                       ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: OutlinedButton.icon(
-                                          onPressed:
-                                              sub.isPro ? _onExtendPro : null,
-                                          icon: const Icon(
-                                            Icons.more_time_rounded,
-                                            size: 18,
-                                          ),
-                                          label: const Text('Extend Pro'),
-                                        ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        user.email,
+                                        style: AppTypography.bodySmall(isDark),
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 10),
-                                  SizedBox(
-                                    width: double.infinity,
-                                    child: OutlinedButton.icon(
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor:
-                                            AppColors.negative(isDark),
+                                ),
+                                AdminPlanPill(
+                                  isPro: sub!.isPro,
+                                  status: sub.status,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                AdminStatusPill(
+                                  label: user.isActive ? 'Active' : 'Inactive',
+                                  color: user.isActive
+                                      ? AppColors.positive(isDark)
+                                      : AppColors.negative(isDark),
+                                ),
+                                AdminStatusPill(
+                                  label: user.isVerified
+                                      ? 'Verified Email'
+                                      : 'Unverified Email',
+                                  color: user.isVerified
+                                      ? AppColors.infoCol(isDark)
+                                      : AppColors.warningCol(isDark),
+                                ),
+                                if (user.isSuperAdmin)
+                                  AdminStatusPill(
+                                    label: 'Super Admin',
+                                    color: AppColors.accent(isDark),
+                                  ),
+                              ],
+                            ),
+                            const Divider(height: 22),
+                            AdminInfoRow(label: 'User ID', value: user.id),
+                            AdminInfoRow(
+                              label: 'Currency / TZ',
+                              value:
+                                  '${user.defaultCurrency} • ${user.timezone}',
+                            ),
+                            AdminInfoRow(
+                              label: 'Joined',
+                              value: formatAdminDateTime(user.createdAt),
+                            ),
+                            AdminInfoRow(
+                              label: 'Daily Expense Cap',
+                              value: user.dailyLimitInr == null
+                                  ? 'Unlimited (${sub.isPro ? "Pro Active" : "Unrestricted"})'
+                                  : '₹${user.dailyUsedInr.toStringAsFixed(0)} / ₹${user.dailyLimitInr!.toStringAsFixed(0)} INR',
+                              valueColor: sub.isPro
+                                  ? AppColors.positive(isDark)
+                                  : null,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+
+                    // 2. Effective Entitlement Summary & Actions
+                    Text(
+                      'Effective Subscription Entitlement',
+                      style: AppTypography.labelLarge(isDark),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    Card(
+                      child: Padding(
+                        padding: AppSpacing.cardPadding,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            AdminInfoRow(
+                              label: 'Plan Tier',
+                              value: sub.plan,
+                              valueColor: sub.isPro
+                                  ? AppColors.positive(isDark)
+                                  : null,
+                            ),
+                            AdminInfoRow(label: 'Status', value: sub.status),
+                            AdminInfoRow(
+                              label: 'Entitlement Source',
+                              value: formatEntitlementSourceLabel(
+                                sub.entitlementSource,
+                              ),
+                            ),
+                            AdminInfoRow(
+                              label: 'Started',
+                              value: formatAdminDateTime(sub.effectiveStartsAt),
+                            ),
+                            AdminInfoRow(
+                              label: 'Expiration',
+                              value: sub.isLifetime
+                                  ? 'Lifetime (No Expiration)'
+                                  : formatAdminDateTime(sub.effectiveExpiresAt),
+                            ),
+                            if (sub.latestAdminGrant != null) ...[
+                              const Divider(height: 20),
+                              AdminInfoRow(
+                                label: 'Granted By',
+                                value: sub.latestAdminGrant!.grantedByEmail,
+                              ),
+                              AdminInfoRow(
+                                label: 'Grant Reason',
+                                value: sub.latestAdminGrant!.grantReason,
+                              ),
+                              if (sub.latestAdminGrant!.revokedAt != null) ...[
+                                AdminInfoRow(
+                                  label: 'Revoked At',
+                                  value: formatAdminDateTime(
+                                    sub.latestAdminGrant!.revokedAt,
+                                  ),
+                                  valueColor: AppColors.negative(isDark),
+                                ),
+                                AdminInfoRow(
+                                  label: 'Revoke Reason',
+                                  value:
+                                      sub.latestAdminGrant!.revokeReason ?? '—',
+                                ),
+                              ],
+                            ],
+                            const SizedBox(height: 16),
+                            if (user.isSuperAdmin &&
+                                (Injection.dataCache.cachedProfile?.id ==
+                                        user.id ||
+                                    Injection.dataCache.cachedProfile?.email
+                                            .toLowerCase() ==
+                                        user.email.toLowerCase())) ...[
+                              Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: AppColors.warningCol(isDark)
+                                      .withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(
+                                    AppRadius.sm,
+                                  ),
+                                  border: Border.all(
+                                    color: AppColors.warningCol(isDark)
+                                        .withValues(alpha: 0.35),
+                                  ),
+                                ),
+                                child: Text(
+                                  'Self-modification of your own Super Admin entitlements via user management is disabled by security policy.',
+                                  style: AppTypography.bodySmall(isDark)
+                                      .copyWith(
+                                        color: AppColors.textPrimaryCol(isDark),
                                       ),
-                                      onPressed: sub.activeAdminGrant != null
-                                          ? _onRevokePro
-                                          : null,
+                                ),
+                              ),
+                            ] else ...[
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: ElevatedButton.icon(
+                                      onPressed: _onGrantPro,
                                       icon: const Icon(
-                                        Icons.cancel_outlined,
+                                        Icons.workspace_premium_rounded,
                                         size: 18,
                                       ),
                                       label: Text(
                                         sub.activeAdminGrant != null
-                                            ? 'Revoke Manual Pro'
-                                            : 'No Active Manual Grant to Revoke',
+                                            ? 'Replace Grant'
+                                            : 'Grant Pro',
                                       ),
                                     ),
                                   ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
-
-                        // 3. Payment Provider Billing Records
-                        if (sub.paidSubscriptions.isNotEmpty) ...[
-                          const SizedBox(height: AppSpacing.md),
-                          Text(
-                            'Payment Provider Subscriptions',
-                            style: AppTypography.labelLarge(isDark),
-                          ),
-                          const SizedBox(height: AppSpacing.xs),
-                          Card(
-                            child: Column(
-                              children: [
-                                for (int i = 0;
-                                    i < sub.paidSubscriptions.length;
-                                    i++) ...[
-                                  if (i > 0) const Divider(height: 1),
-                                  ListTile(
-                                    leading: Icon(
-                                      Icons.receipt_rounded,
-                                      color: sub.paidSubscriptions[i].isActive
-                                          ? AppColors.positive(isDark)
-                                          : AppColors.textMutedCol(isDark),
-                                    ),
-                                    title: Text(
-                                      '${sub.paidSubscriptions[i].tier} • ${sub.paidSubscriptions[i].store ?? "DEFAULT"}',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 13,
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: sub.isPro
+                                          ? _onExtendPro
+                                          : null,
+                                      icon: const Icon(
+                                        Icons.more_time_rounded,
+                                        size: 18,
                                       ),
-                                    ),
-                                    subtitle: Text(
-                                      'Status: ${sub.paidSubscriptions[i].status} • Expires: ${formatAdminDateTime(sub.paidSubscriptions[i].expiresAt)}',
-                                      style: AppTypography.bodySmall(isDark),
+                                      label: const Text('Extend Pro'),
                                     ),
                                   ),
                                 ],
-                              ],
-                            ),
-                          ),
-                        ],
-
-                        // 4. Manual Grant History
-                        const SizedBox(height: AppSpacing.md),
-                        Text(
-                          'Manual Grant History',
-                          style: AppTypography.labelLarge(isDark),
-                        ),
-                        const SizedBox(height: AppSpacing.xs),
-                        if (sub.grantHistory.isEmpty)
-                          Card(
-                            child: Padding(
-                              padding: AppSpacing.cardPadding,
-                              child: Text(
-                                'No manual Super Admin grants have been issued for this account.',
-                                style: AppTypography.bodyMedium(isDark),
                               ),
-                            ),
-                          )
-                        else
-                          Card(
-                            child: Column(
-                              children: [
-                                for (int i = 0;
-                                    i < sub.grantHistory.length;
-                                    i++) ...[
-                                  if (i > 0) const Divider(height: 1),
-                                  _GrantHistoryTile(grant: sub.grantHistory[i]),
-                                ],
-                              ],
-                            ),
-                          ),
-
-                        // 5. Recent User Audit Logs
-                        const SizedBox(height: AppSpacing.md),
-                        Text(
-                          'Audit Trail',
-                          style: AppTypography.labelLarge(isDark),
-                        ),
-                        const SizedBox(height: AppSpacing.xs),
-                        if (user.recentAuditLogs.isEmpty)
-                          Card(
-                            child: Padding(
-                              padding: AppSpacing.cardPadding,
-                              child: Text(
-                                'No Super Admin audit entries recorded for this account.',
-                                style: AppTypography.bodyMedium(isDark),
+                              const SizedBox(height: 10),
+                              SizedBox(
+                                width: double.infinity,
+                                child: OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: AppColors.negative(isDark),
+                                  ),
+                                  onPressed: sub.activeAdminGrant != null
+                                      ? _onRevokePro
+                                      : null,
+                                  icon: const Icon(
+                                    Icons.cancel_outlined,
+                                    size: 18,
+                                  ),
+                                  label: Text(
+                                    sub.activeAdminGrant != null
+                                        ? 'Revoke Manual Pro'
+                                        : 'No Active Manual Grant to Revoke',
+                                  ),
+                                ),
                               ),
-                            ),
-                          )
-                        else
-                          Card(
-                            child: Column(
-                              children: [
-                                for (int i = 0;
-                                    i < user.recentAuditLogs.length;
-                                    i++) ...[
-                                  if (i > 0) const Divider(height: 1),
-                                  _UserAuditTile(log: user.recentAuditLogs[i]),
-                                ],
-                              ],
-                            ),
-                          ),
-                        const SizedBox(height: 24),
-                      ],
+                            ],
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
+
+                    // 3. Payment Provider Billing Records
+                    if (sub.paidSubscriptions.isNotEmpty) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      Text(
+                        'Payment Provider Subscriptions',
+                        style: AppTypography.labelLarge(isDark),
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Card(
+                        child: Column(
+                          children: [
+                            for (
+                              int i = 0;
+                              i < sub.paidSubscriptions.length;
+                              i++
+                            ) ...[
+                              if (i > 0) const Divider(height: 1),
+                              ListTile(
+                                leading: Icon(
+                                  Icons.receipt_rounded,
+                                  color: sub.paidSubscriptions[i].isActive
+                                      ? AppColors.positive(isDark)
+                                      : AppColors.textMutedCol(isDark),
+                                ),
+                                title: Text(
+                                  '${sub.paidSubscriptions[i].tier} • ${sub.paidSubscriptions[i].store ?? "DEFAULT"}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  'Status: ${sub.paidSubscriptions[i].status} • Expires: ${formatAdminDateTime(sub.paidSubscriptions[i].expiresAt)}',
+                                  style: AppTypography.bodySmall(isDark),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+
+                    // 4. Manual Grant History
+                    const SizedBox(height: AppSpacing.md),
+                    Text(
+                      'Manual Grant History',
+                      style: AppTypography.labelLarge(isDark),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    if (sub.grantHistory.isEmpty)
+                      Card(
+                        child: Padding(
+                          padding: AppSpacing.cardPadding,
+                          child: Text(
+                            'No manual Super Admin grants have been issued for this account.',
+                            style: AppTypography.bodyMedium(isDark),
+                          ),
+                        ),
+                      )
+                    else
+                      Card(
+                        child: Column(
+                          children: [
+                            for (
+                              int i = 0;
+                              i < sub.grantHistory.length;
+                              i++
+                            ) ...[
+                              if (i > 0) const Divider(height: 1),
+                              _GrantHistoryTile(grant: sub.grantHistory[i]),
+                            ],
+                          ],
+                        ),
+                      ),
+
+                    // 5. Recent User Audit Logs
+                    const SizedBox(height: AppSpacing.md),
+                    Text(
+                      'Audit Trail',
+                      style: AppTypography.labelLarge(isDark),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    if (user.recentAuditLogs.isEmpty)
+                      Card(
+                        child: Padding(
+                          padding: AppSpacing.cardPadding,
+                          child: Text(
+                            'No Super Admin audit entries recorded for this account.',
+                            style: AppTypography.bodyMedium(isDark),
+                          ),
+                        ),
+                      )
+                    else
+                      Card(
+                        child: Column(
+                          children: [
+                            for (
+                              int i = 0;
+                              i < user.recentAuditLogs.length;
+                              i++
+                            ) ...[
+                              if (i > 0) const Divider(height: 1),
+                              _UserAuditTile(log: user.recentAuditLogs[i]),
+                            ],
+                          ],
+                        ),
+                      ),
+                    const SizedBox(height: 24),
+                  ],
+                ),
+              ),
       ),
     );
   }
@@ -537,8 +535,8 @@ class _GrantHistoryTile extends StatelessWidget {
     final color = grant.status == 'ACTIVE'
         ? AppColors.positive(isDark)
         : (grant.status == 'REVOKED'
-            ? AppColors.negative(isDark)
-            : AppColors.warningCol(isDark));
+              ? AppColors.negative(isDark)
+              : AppColors.warningCol(isDark));
     final horizon = grant.isLifetime
         ? 'Lifetime'
         : formatAdminDateTime(grant.expiresAt);

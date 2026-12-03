@@ -24,8 +24,10 @@ import 'package:evenbill/core/models/fx_model.dart';
 import 'package:evenbill/core/models/bank_model.dart';
 import 'package:evenbill/core/models/notification_model.dart';
 import 'package:evenbill/core/models/admin_models.dart';
+import 'package:evenbill/core/models/support_report_model.dart';
 import 'package:evenbill/core/repositories/notification_repository.dart';
 import 'package:evenbill/core/repositories/admin_repository.dart';
+import 'package:evenbill/core/repositories/support_repository.dart';
 import 'package:evenbill/core/services/data_export_service.dart';
 import 'package:evenbill/core/di/injection.dart';
 
@@ -178,9 +180,81 @@ class MockAuthRepository extends AuthRepository {
   }
 
   bool accountDeleted = false;
+  bool revokeAllCalled = false;
+  ApiException? deleteError;
+  String? lastDeleteConfirmation;
+  String? lastDeletePassword;
+  String? lastDeleteReason;
+  int uploadAvatarCalls = 0;
+  int removeAvatarCalls = 0;
 
   @override
-  Future<void> deleteAccount() async {
+  Future<UserModel> uploadAvatar({
+    required List<int> bytes,
+    required String fileName,
+    required String mimeType,
+    void Function(int sent, int total)? onSendProgress,
+  }) async {
+    uploadAvatarCalls++;
+    onSendProgress?.call(bytes.length, bytes.length);
+    currentUser = currentUser.copyWith(
+      uploadedAvatarUrl: 'https://evenbill.test/avatars/$fileName',
+      avatarUrl: 'https://evenbill.test/avatars/$fileName',
+    );
+    return currentUser;
+  }
+
+  @override
+  Future<UserModel> removeUploadedAvatar() async {
+    removeAvatarCalls++;
+    currentUser = currentUser.copyWith(
+      clearUploadedAvatarUrl: true,
+      clearAvatarUrl: true,
+    );
+    return currentUser;
+  }
+
+  @override
+  Future<Map<String, dynamic>> getSessionStatus() async {
+    return {
+      'user_id': currentUser.id,
+      'email': currentUser.email,
+      'is_verified': currentUser.isVerified,
+      'has_password': currentUser.hasPassword,
+      'auth_providers': currentUser.authProviders,
+      'active_session_valid': true,
+      'revoked_before': null,
+    };
+  }
+
+  @override
+  Future<void> revokeAllSessions() async {
+    revokeAllCalled = true;
+    authenticated = false;
+    await tokenStorage.clearAll();
+  }
+
+  @override
+  Future<void> deleteAccount({
+    String confirmationText = 'DELETE',
+    String? password,
+    String? reason,
+  }) async {
+    if (deleteError != null) {
+      throw deleteError!;
+    }
+    if (confirmationText.trim().toUpperCase() != 'DELETE') {
+      throw ApiException(
+        'Confirmation text must equal DELETE',
+        statusCode: 400,
+      );
+    }
+    if (currentUser.hasPassword && (password == null || password.isEmpty)) {
+      throw ApiException('Password required', statusCode: 401);
+    }
+    lastDeleteConfirmation = confirmationText;
+    lastDeletePassword = password;
+    lastDeleteReason = reason;
     accountDeleted = true;
     authenticated = false;
     await tokenStorage.clearAll();
@@ -1132,16 +1206,39 @@ class MockActivityRepository extends ActivityRepository {
 }
 
 class MockSubscriptionRepository extends SubscriptionRepository {
-  EntitlementModel currentEntitlement = const EntitlementModel(
-    plan: 'FREE',
-    isPro: false,
-    dailyLimitInr: 1500.0,
-    dailyUsedInr: 0.0,
-    dailyRemainingInr: 1500.0,
-    windowHours: 24,
-  );
+  EntitlementModel currentEntitlement;
 
-  MockSubscriptionRepository() : super(apiClient: ApiClient());
+  MockSubscriptionRepository({EntitlementModel? initialEntitlement})
+    : currentEntitlement =
+          initialEntitlement ??
+          const EntitlementModel(
+            plan: 'FREE',
+            isPro: false,
+            status: 'FREE',
+            entitlementSource: 'FREE',
+            dailyLimitInr: 1500.0,
+            dailyUsedInr: 0.0,
+            dailyRemainingInr: 1500.0,
+            windowHours: 24,
+            voiceEnabled: false,
+            scanAndPayEnabled: false,
+          ),
+      super(apiClient: ApiClient());
+
+  factory MockSubscriptionRepository.pro() {
+    return MockSubscriptionRepository(
+      initialEntitlement: const EntitlementModel(
+        plan: 'PRO',
+        isPro: true,
+        status: 'ACTIVE',
+        entitlementSource: 'PRO',
+        receiptOcrEnabled: true,
+        crossGroupSimplificationEnabled: true,
+        voiceEnabled: true,
+        scanAndPayEnabled: true,
+      ),
+    );
+  }
 
   @override
   Future<EntitlementModel> getEntitlements() async => currentEntitlement;
@@ -1152,10 +1249,14 @@ class MockSubscriptionRepository extends SubscriptionRepository {
     currentEntitlement = currentEntitlement.copyWith(
       plan: tier.toUpperCase(),
       isPro: isPro,
+      status: isPro ? 'ACTIVE' : 'FREE',
+      entitlementSource: isPro ? 'PRO' : 'FREE',
       dailyLimitInr: isPro ? null : 1500.0,
       dailyRemainingInr: isPro ? null : 1500.0,
       receiptOcrEnabled: isPro,
       crossGroupSimplificationEnabled: isPro,
+      voiceEnabled: isPro,
+      scanAndPayEnabled: isPro,
     );
     return currentEntitlement;
   }
@@ -2217,5 +2318,85 @@ class MockAdminRepository extends AdminRepository {
       configuration: planConfig,
       auditLog: log,
     );
+  }
+}
+
+class MockSupportRepository extends SupportRepository {
+  final List<SupportReportModel> reports = <SupportReportModel>[];
+  ApiException? submitError;
+  int _counter = 0;
+
+  MockSupportRepository() : super(apiClient: ApiClient());
+
+  @override
+  Future<SupportReportModel> submitReport({
+    required String category,
+    required String title,
+    required String description,
+    String? reproductionSteps,
+    String? expectedBehavior,
+    String? actualBehavior,
+    String? appVersion,
+    String? platform,
+    String? deviceOsVersion,
+    Map<String, dynamic>? diagnostics,
+    List<SupportAttachmentDraft> attachments = const <SupportAttachmentDraft>[],
+    void Function(int sent, int total)? onSendProgress,
+  }) async {
+    onSendProgress?.call(1, 2);
+    await Future<void>.delayed(Duration.zero);
+    if (submitError != null) {
+      throw submitError!;
+    }
+    onSendProgress?.call(2, 2);
+    _counter++;
+    final now = DateTime.now().toUtc();
+    final ref =
+        'EB-SUP-${now.year}${now.month.toString().padLeft(2, '0')}-00$_counter';
+    final report = SupportReportModel(
+      id: 'sup_$_counter',
+      referenceCode: ref,
+      category: category,
+      title: title,
+      description: description,
+      reproductionSteps: reproductionSteps,
+      expectedBehavior: expectedBehavior,
+      actualBehavior: actualBehavior,
+      status: 'OPEN',
+      appVersion: appVersion,
+      platform: platform,
+      deviceOsVersion: deviceOsVersion,
+      diagnostics: diagnostics ?? const <String, dynamic>{},
+      attachments: [
+        for (int i = 0; i < attachments.length; i++)
+          SupportAttachmentModel(
+            id: 'att_${_counter}_$i',
+            fileName: attachments[i].fileName,
+            mimeType: attachments[i].mimeType,
+            fileSizeBytes: attachments[i].bytes.length,
+            signedUrl:
+                '/api/v1/support/reports/sup_$_counter/attachments/att_${_counter}_$i',
+            expiresInSeconds: 300,
+            createdAt: now,
+          ),
+      ],
+      createdAt: now,
+      updatedAt: now,
+    );
+    reports.insert(0, report);
+    return report;
+  }
+
+  @override
+  Future<List<SupportReportModel>> listReports({
+    int limit = 20,
+    int offset = 0,
+  }) async {
+    return reports.skip(offset).take(limit).toList();
+  }
+
+  @override
+  Future<SupportReportModel> getReport(String reportId) async {
+    return reports.firstWhere((r) => r.id == reportId);
   }
 }

@@ -4,10 +4,7 @@ class Money {
   final double amount;
   final String currency;
 
-  const Money({
-    required this.amount,
-    required this.currency,
-  });
+  const Money({required this.amount, required this.currency});
 
   String format({bool includeSign = false}) {
     return CurrencyConstants.formatAmount(

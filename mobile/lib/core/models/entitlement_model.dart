@@ -17,6 +17,8 @@ class EntitlementModel {
   final int windowHours;
   final bool receiptOcrEnabled;
   final bool crossGroupSimplificationEnabled;
+  final bool voiceEnabled;
+  final bool scanAndPayEnabled;
   final String monthlyPrice;
   final String annualPrice;
 
@@ -37,6 +39,8 @@ class EntitlementModel {
     this.windowHours = 24,
     this.receiptOcrEnabled = false,
     this.crossGroupSimplificationEnabled = false,
+    this.voiceEnabled = false,
+    this.scanAndPayEnabled = false,
     this.monthlyPrice = '4.99',
     this.annualPrice = '39.99',
   });
@@ -75,6 +79,21 @@ class EntitlementModel {
     final crossGroupSimplificationEnabled =
         crossGroup['enabled'] as bool? ?? isPro;
 
+    final voiceFeature =
+        features['VOICE_ASSISTANT'] as Map<String, dynamic>? ?? {};
+    final voiceEnabled =
+        isPro &&
+        ((json['voice_enabled'] as bool?) ??
+            (voiceFeature['enabled'] as bool?) ??
+            true);
+
+    final scanFeature = features['SCAN_AND_PAY'] as Map<String, dynamic>? ?? {};
+    final scanAndPayEnabled =
+        isPro &&
+        ((json['scan_and_pay_enabled'] as bool?) ??
+            (scanFeature['enabled'] as bool?) ??
+            true);
+
     return EntitlementModel(
       plan: plan,
       isPro: isPro,
@@ -92,6 +111,8 @@ class EntitlementModel {
       windowHours: windowHours,
       receiptOcrEnabled: receiptOcrEnabled,
       crossGroupSimplificationEnabled: crossGroupSimplificationEnabled,
+      voiceEnabled: voiceEnabled,
+      scanAndPayEnabled: scanAndPayEnabled,
     );
   }
 
@@ -112,6 +133,8 @@ class EntitlementModel {
     int? windowHours,
     bool? receiptOcrEnabled,
     bool? crossGroupSimplificationEnabled,
+    bool? voiceEnabled,
+    bool? scanAndPayEnabled,
     String? monthlyPrice,
     String? annualPrice,
   }) {
@@ -134,6 +157,8 @@ class EntitlementModel {
       crossGroupSimplificationEnabled:
           crossGroupSimplificationEnabled ??
           this.crossGroupSimplificationEnabled,
+      voiceEnabled: voiceEnabled ?? this.voiceEnabled,
+      scanAndPayEnabled: scanAndPayEnabled ?? this.scanAndPayEnabled,
       monthlyPrice: monthlyPrice ?? this.monthlyPrice,
       annualPrice: annualPrice ?? this.annualPrice,
     );

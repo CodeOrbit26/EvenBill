@@ -95,8 +95,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Notifications'), findsOneWidget);
 
-      // Back from Notifications
+      // Back from Notifications and let transient welcome snackbar dismiss cleanly
       await tester.tap(find.byIcon(Icons.arrow_back_rounded));
+      await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
       expect(find.text('Recent Expenses'), findsOneWidget);
 

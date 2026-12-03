@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+
 import '../constants/currency_constants.dart';
 import '../models/user_model.dart';
 import '../network/token_storage.dart';
@@ -12,7 +13,7 @@ class CurrencyPreference {
   bool _hasExplicitUserCurrency = false;
 
   CurrencyPreference({required TokenStorage tokenStorage})
-      : _tokenStorage = tokenStorage;
+    : _tokenStorage = tokenStorage;
 
   String get current => notifier.value;
   bool get hasExplicitUserCurrency => _hasExplicitUserCurrency;
@@ -42,7 +43,9 @@ class CurrencyPreference {
         return notifier.value;
       }
 
-      final stored = await _tokenStorage.getDefaultCurrency(userId: cachedUser?.id);
+      final stored = await _tokenStorage.getDefaultCurrency(
+        userId: cachedUser?.id,
+      );
       if (stored != null && stored.trim().isNotEmpty) {
         final normalized = CurrencyConstants.normalize(stored);
         _hasExplicitUserCurrency = true;
@@ -75,7 +78,9 @@ class CurrencyPreference {
       final cached = await _tokenStorage.getCachedUser();
       await _tokenStorage.saveDefaultCurrency(normalized, userId: cached?.id);
       if (cached != null && cached.defaultCurrency != normalized) {
-        await _tokenStorage.saveUser(cached.copyWith(defaultCurrency: normalized));
+        await _tokenStorage.saveUser(
+          cached.copyWith(defaultCurrency: normalized),
+        );
       }
     }
   }

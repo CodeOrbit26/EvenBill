@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'package:uuid/uuid.dart';
 
 enum SyncOperationStatus {
@@ -42,41 +43,43 @@ class SyncOperation {
     this.retryCount = 0,
     this.lastError,
     this.serverVersion,
-  })  : operationId = operationId ?? const Uuid().v4(),
-        idempotencyKey = idempotencyKey ?? const Uuid().v4(),
-        createdAt = createdAt ?? DateTime.now().toUtc();
+  }) : operationId = operationId ?? const Uuid().v4(),
+       idempotencyKey = idempotencyKey ?? const Uuid().v4(),
+       createdAt = createdAt ?? DateTime.now().toUtc();
 
   bool get isSynchronized => status == SyncOperationStatus.synced;
-  bool get isPending => status == SyncOperationStatus.pending || status == SyncOperationStatus.syncing;
+  bool get isPending =>
+      status == SyncOperationStatus.pending ||
+      status == SyncOperationStatus.syncing;
   bool get hasConflict => status == SyncOperationStatus.conflict;
 
   Map<String, dynamic> toJson() => {
-        'operationId': operationId,
-        'idempotencyKey': idempotencyKey,
-        'type': type.name,
-        'targetEntityId': targetEntityId,
-        'payload': payload,
-        'expectedVersion': expectedVersion,
-        'status': status.name,
-        'retryCount': retryCount,
-        'lastError': lastError,
-        'serverVersion': serverVersion,
-        'createdAt': createdAt.toIso8601String(),
-      };
+    'operationId': operationId,
+    'idempotencyKey': idempotencyKey,
+    'type': type.name,
+    'targetEntityId': targetEntityId,
+    'payload': payload,
+    'expectedVersion': expectedVersion,
+    'status': status.name,
+    'retryCount': retryCount,
+    'lastError': lastError,
+    'serverVersion': serverVersion,
+    'createdAt': createdAt.toIso8601String(),
+  };
 
   factory SyncOperation.fromJson(Map<String, dynamic> json) => SyncOperation(
-        operationId: json['operationId'] as String,
-        idempotencyKey: json['idempotencyKey'] as String,
-        type: SyncOperationType.values.byName(json['type'] as String),
-        targetEntityId: json['targetEntityId'] as String?,
-        payload: Map<String, dynamic>.from(json['payload'] as Map),
-        expectedVersion: json['expectedVersion'] as int?,
-        status: SyncOperationStatus.values.byName(json['status'] as String),
-        retryCount: (json['retryCount'] as num?)?.toInt() ?? 0,
-        lastError: json['lastError'] as String?,
-        serverVersion: (json['serverVersion'] as num?)?.toInt(),
-        createdAt: DateTime.parse(json['createdAt'] as String),
-      );
+    operationId: json['operationId'] as String,
+    idempotencyKey: json['idempotencyKey'] as String,
+    type: SyncOperationType.values.byName(json['type'] as String),
+    targetEntityId: json['targetEntityId'] as String?,
+    payload: Map<String, dynamic>.from(json['payload'] as Map),
+    expectedVersion: json['expectedVersion'] as int?,
+    status: SyncOperationStatus.values.byName(json['status'] as String),
+    retryCount: (json['retryCount'] as num?)?.toInt() ?? 0,
+    lastError: json['lastError'] as String?,
+    serverVersion: (json['serverVersion'] as num?)?.toInt(),
+    createdAt: DateTime.parse(json['createdAt'] as String),
+  );
 }
 
 class DurableSyncQueue {
@@ -84,8 +87,10 @@ class DurableSyncQueue {
   static const int maxRetries = 5;
 
   List<SyncOperation> get allOperations => List.unmodifiable(_queue);
-  List<SyncOperation> get pendingOperations => _queue.where((op) => op.isPending).toList();
-  List<SyncOperation> get conflictOperations => _queue.where((op) => op.hasConflict).toList();
+  List<SyncOperation> get pendingOperations =>
+      _queue.where((op) => op.isPending).toList();
+  List<SyncOperation> get conflictOperations =>
+      _queue.where((op) => op.hasConflict).toList();
   int get pendingCount => pendingOperations.length;
 
   void enqueue(SyncOperation operation) {
@@ -107,7 +112,11 @@ class DurableSyncQueue {
     }
   }
 
-  void markConflict(String operationId, {required int serverVersion, required String detail}) {
+  void markConflict(
+    String operationId, {
+    required int serverVersion,
+    required String detail,
+  }) {
     final op = _getOp(operationId);
     if (op != null) {
       op.status = SyncOperationStatus.conflict;

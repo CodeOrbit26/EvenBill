@@ -6,6 +6,7 @@ import '../../core/network/api_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/widgets/dialogs/evenbill_bottom_sheet.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 
 String formatAdminDateTime(DateTime? dt, {bool includeTime = true}) {
@@ -64,11 +65,7 @@ class AdminStatusPill extends StatelessWidget {
   final String label;
   final Color color;
 
-  const AdminStatusPill({
-    super.key,
-    required this.label,
-    required this.color,
-  });
+  const AdminStatusPill({super.key, required this.label, required this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -96,27 +93,17 @@ class AdminPlanPill extends StatelessWidget {
   final bool isPro;
   final String status;
 
-  const AdminPlanPill({
-    super.key,
-    required this.isPro,
-    required this.status,
-  });
+  const AdminPlanPill({super.key, required this.isPro, required this.status});
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     if (isPro) {
-      return AdminStatusPill(
-        label: 'PRO',
-        color: AppColors.positive(isDark),
-      );
+      return AdminStatusPill(label: 'PRO', color: AppColors.positive(isDark));
     }
     final upper = status.toUpperCase();
     if (upper == 'REVOKED' || upper == 'CANCELED') {
-      return AdminStatusPill(
-        label: upper,
-        color: AppColors.negative(isDark),
-      );
+      return AdminStatusPill(label: upper, color: AppColors.negative(isDark));
     }
     if (upper == 'EXPIRED') {
       return AdminStatusPill(
@@ -187,9 +174,8 @@ class AdminKpiTile extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               label,
-              style: AppTypography.bodySmall(isDark).copyWith(
-                fontWeight: FontWeight.w500,
-              ),
+              style: AppTypography.bodySmall(isDark)
+                  .copyWith(fontWeight: FontWeight.w500),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -262,9 +248,10 @@ Future<AdminSubscriptionActionResultModel?> showGrantOrExtendProDialog({
   bool hasActiveManualGrant = false,
   bool hasActivePaidSub = false,
 }) {
-  return showDialog<AdminSubscriptionActionResultModel>(
+  return showEvenBillBottomSheet<AdminSubscriptionActionResultModel>(
     context: context,
-    barrierDismissible: false,
+    isDismissible: false,
+    enableDrag: false,
     builder: (ctx) => _GrantOrExtendProDialog(
       userId: userId,
       userEmail: userEmail,
@@ -329,7 +316,9 @@ class _GrantOrExtendProDialogState extends State<_GrantOrExtendProDialog> {
     final initial = _customUtcExpiry ?? now.add(const Duration(days: 30));
     final pickedDate = await showDatePicker(
       context: context,
-      initialDate: initial.isAfter(now) ? initial : now.add(const Duration(days: 1)),
+      initialDate: initial.isAfter(now)
+          ? initial
+          : now.add(const Duration(days: 1)),
       firstDate: now,
       lastDate: now.add(const Duration(days: 3650)),
     );
@@ -428,146 +417,162 @@ class _GrantOrExtendProDialogState extends State<_GrantOrExtendProDialog> {
         ? 'Extend Pro Subscription'
         : 'Grant Manual Pro Access';
 
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      title: Text(title, style: AppTypography.titleLarge(isDark)),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Account: ${widget.userEmail}',
-              style: AppTypography.bodySmall(isDark).copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            if (widget.isExtendMode && widget.currentExpiresAt != null) ...[
-              const SizedBox(height: 4),
-              Text(
-                'Current expiry: ${formatAdminDateTime(widget.currentExpiresAt)} (remaining days preserved)',
-                style: AppTypography.bodySmall(isDark),
-              ),
-            ],
-            if (!widget.isExtendMode && widget.hasActiveManualGrant) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Note: Existing manual Pro grant will be superseded cleanly without altering paid billing.',
-                style: AppTypography.bodySmall(isDark).copyWith(
-                  color: AppColors.warningCol(isDark),
-                ),
-              ),
-            ],
-            if (widget.hasActivePaidSub) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Paid store subscription detected — manual admin grant will coexist without modifying store billing.',
-                style: AppTypography.bodySmall(isDark).copyWith(
-                  color: AppColors.infoCol(isDark),
-                ),
-              ),
-            ],
-            const SizedBox(height: 14),
-            Text(
-              widget.isExtendMode ? 'Extension / New Horizon' : 'Pro Duration',
-              style: AppTypography.labelLarge(isDark),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: _presets.map((p) {
-                final key = p['key']!;
-                final selected = _selectedPreset == key;
-                return ChoiceChip(
-                  label: Text(p['label']!),
-                  selected: selected,
-                  onSelected: _submitting
-                      ? null
-                      : (_) {
-                          setState(() {
-                            _selectedPreset = key;
-                            _validationError = null;
-                          });
-                        },
-                );
-              }).toList(),
-            ),
-            if (_selectedPreset == 'custom') ...[
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: _submitting ? null : _pickCustomDateTime,
-                icon: const Icon(Icons.event_rounded, size: 18),
-                label: Text(
-                  _customUtcExpiry == null
-                      ? 'Choose Expiration (UTC)'
-                      : formatAdminDateTime(_customUtcExpiry),
-                ),
-              ),
-            ],
-            const SizedBox(height: 14),
-            TextField(
-              controller: _reasonCtrl,
-              enabled: !_submitting,
-              maxLength: 300,
-              minLines: 2,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'Administrative Reason (Required)',
-                hintText: 'e.g. Verified beta tester / Support escalation #412',
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (_) {
-                if (_validationError != null) {
-                  setState(() => _validationError = null);
-                }
-              },
-            ),
-            const SizedBox(height: 4),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              value: _confirmed,
-              onChanged: _submitting
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        EvenBillBottomSheetHeader(
+          icon: Icons.workspace_premium_rounded,
+          title: title,
+          busy: _submitting,
+        ),
+        const SizedBox(height: 10),
+        Text(
+          'Account: ${widget.userEmail}',
+          style: AppTypography.bodySmall(isDark)
+              .copyWith(fontWeight: FontWeight.w600),
+        ),
+        if (widget.isExtendMode && widget.currentExpiresAt != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            'Current expiry: ${formatAdminDateTime(widget.currentExpiresAt)} (remaining days preserved)',
+            style: AppTypography.bodySmall(isDark),
+          ),
+        ],
+        if (!widget.isExtendMode && widget.hasActiveManualGrant) ...[
+          const SizedBox(height: 6),
+          Text(
+            'Note: Existing manual Pro grant will be superseded cleanly without altering paid billing.',
+            style: AppTypography.bodySmall(isDark)
+                .copyWith(color: AppColors.warningCol(isDark)),
+          ),
+        ],
+        if (widget.hasActivePaidSub) ...[
+          const SizedBox(height: 6),
+          Text(
+            'Paid store subscription detected — manual admin grant will coexist without modifying store billing.',
+            style: AppTypography.bodySmall(isDark)
+                .copyWith(color: AppColors.infoCol(isDark)),
+          ),
+        ],
+        const SizedBox(height: 14),
+        Text(
+          widget.isExtendMode ? 'Extension / New Horizon' : 'Pro Duration',
+          style: AppTypography.labelLarge(isDark),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: _presets.map((p) {
+            final key = p['key']!;
+            final selected = _selectedPreset == key;
+            return ChoiceChip(
+              label: Text(p['label']!),
+              selected: selected,
+              onSelected: _submitting
                   ? null
-                  : (v) => setState(() {
-                        _confirmed = v ?? false;
+                  : (_) {
+                      setState(() {
+                        _selectedPreset = key;
                         _validationError = null;
-                      }),
-              title: Text(
-                'Confirm ${widget.isExtendMode ? "extension" : "manual Pro grant"} and write immutable audit log entry',
-                style: AppTypography.bodySmall(isDark).copyWith(
-                  color: AppColors.textPrimaryCol(isDark),
+                      });
+                    },
+            );
+          }).toList(),
+        ),
+        if (_selectedPreset == 'custom') ...[
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _submitting ? null : _pickCustomDateTime,
+            icon: const Icon(Icons.event_rounded, size: 18),
+            label: Text(
+              _customUtcExpiry == null
+                  ? 'Choose Expiration (UTC)'
+                  : formatAdminDateTime(_customUtcExpiry),
+            ),
+          ),
+        ],
+        const SizedBox(height: 14),
+        TextField(
+          controller: _reasonCtrl,
+          enabled: !_submitting,
+          maxLength: 300,
+          minLines: 2,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            labelText: 'Administrative Reason (Required)',
+            hintText: 'e.g. Verified beta tester / Support escalation #412',
+            border: OutlineInputBorder(),
+          ),
+          onChanged: (_) {
+            if (_validationError != null) {
+              setState(() => _validationError = null);
+            }
+          },
+        ),
+        const SizedBox(height: 4),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          value: _confirmed,
+          onChanged: _submitting
+              ? null
+              : (v) => setState(() {
+                  _confirmed = v ?? false;
+                  _validationError = null;
+                }),
+          title: Text(
+            'Confirm ${widget.isExtendMode ? "extension" : "manual Pro grant"} and write immutable audit log entry',
+            style: AppTypography.bodySmall(isDark)
+                .copyWith(color: AppColors.textPrimaryCol(isDark)),
+          ),
+        ),
+        if (_validationError != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            _validationError!,
+            style: AppTypography.bodySmall(isDark).copyWith(
+              color: AppColors.negative(isDark),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 46,
+                child: OutlinedButton(
+                  onPressed: _submitting
+                      ? null
+                      : () => Navigator.of(context).pop(null),
+                  child: const Text('Cancel'),
                 ),
               ),
             ),
-            if (_validationError != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                _validationError!,
-                style: AppTypography.bodySmall(isDark).copyWith(
-                  color: AppColors.negative(isDark),
-                  fontWeight: FontWeight.w600,
+            const SizedBox(width: 12),
+            Expanded(
+              child: SizedBox(
+                height: 46,
+                child: ElevatedButton(
+                  onPressed: _submitting ? null : _submit,
+                  child: _submitting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text(
+                          widget.isExtendMode
+                              ? 'Confirm Extension'
+                              : 'Grant Pro',
+                        ),
                 ),
               ),
-            ],
+            ),
           ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _submitting ? null : () => Navigator.of(context).pop(null),
-          child: const Text('Cancel'),
-        ),
-        ElevatedButton(
-          onPressed: _submitting ? null : _submit,
-          child: _submitting
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : Text(widget.isExtendMode ? 'Confirm Extension' : 'Grant Pro'),
         ),
       ],
     );
@@ -580,9 +585,10 @@ Future<AdminSubscriptionActionResultModel?> showRevokeProDialog({
   required String userEmail,
   required bool hasActivePaidSub,
 }) {
-  return showDialog<AdminSubscriptionActionResultModel>(
+  return showEvenBillBottomSheet<AdminSubscriptionActionResultModel>(
     context: context,
-    barrierDismissible: false,
+    isDismissible: false,
+    enableDrag: false,
     builder: (ctx) => _RevokeProDialog(
       userId: userId,
       userEmail: userEmail,
@@ -624,8 +630,7 @@ class _RevokeProDialogState extends State<_RevokeProDialog> {
     final reason = _reasonCtrl.text.trim();
     if (reason.length < 3) {
       setState(() {
-        _validationError =
-            'Enter a reason for revoking manual Pro access (at least 3 characters).';
+        _validationError = 'Enter a reason for revoking manual Pro access (at least 3 characters).';
       });
       return;
     }
@@ -667,109 +672,121 @@ class _RevokeProDialogState extends State<_RevokeProDialog> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final neg = AppColors.negative(isDark);
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      title: Text(
-        'Revoke Manual Pro Access?',
-        style: AppTypography.titleLarge(isDark).copyWith(color: neg),
-      ),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        EvenBillBottomSheetHeader(
+          icon: Icons.gpp_bad_outlined,
+          title: 'Revoke Manual Pro Access?',
+          accentColor: neg,
+          busy: _submitting,
+        ),
+        const SizedBox(height: 10),
+        Text(
+          'Account: ${widget.userEmail}',
+          style: AppTypography.bodySmall(isDark)
+              .copyWith(fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: neg.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+            border: Border.all(color: neg.withValues(alpha: 0.3)),
+          ),
+          child: Text(
+            widget.hasActivePaidSub
+                ? 'Revokes only manual admin Pro grants. Active payment-provider subscriptions remain intact and will NOT be cancelled.'
+                : 'Manual Pro entitlement will be removed immediately. Free-plan ₹1,500 daily expense limit applies going forward without deleting historical expenses.',
+            style: AppTypography.bodySmall(isDark)
+                .copyWith(color: AppColors.textPrimaryCol(isDark)),
+          ),
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          controller: _reasonCtrl,
+          enabled: !_submitting,
+          maxLength: 300,
+          minLines: 2,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            labelText: 'Revocation Reason (Required)',
+            hintText: 'e.g. Promotional trial ended / Abuse check',
+            border: OutlineInputBorder(),
+          ),
+          onChanged: (_) {
+            if (_validationError != null) {
+              setState(() => _validationError = null);
+            }
+          },
+        ),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          value: _confirmed,
+          onChanged: _submitting
+              ? null
+              : (v) => setState(() {
+                  _confirmed = v ?? false;
+                  _validationError = null;
+                }),
+          title: Text(
+            'Confirm manual Pro revocation and write audit log entry',
+            style: AppTypography.bodySmall(isDark)
+                .copyWith(color: AppColors.textPrimaryCol(isDark)),
+          ),
+        ),
+        if (_validationError != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            _validationError!,
+            style: AppTypography.bodySmall(isDark)
+                .copyWith(color: neg, fontWeight: FontWeight.w600),
+          ),
+        ],
+        const SizedBox(height: 16),
+        Row(
           children: [
-            Text(
-              'Account: ${widget.userEmail}',
-              style: AppTypography.bodySmall(isDark).copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: neg.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(AppRadius.sm),
-                border: Border.all(color: neg.withValues(alpha: 0.3)),
-              ),
-              child: Text(
-                widget.hasActivePaidSub
-                    ? 'Revokes only manual admin Pro grants. Active payment-provider subscriptions remain intact and will NOT be cancelled.'
-                    : 'Manual Pro entitlement will be removed immediately. Free-plan ₹1,500 daily expense limit applies going forward without deleting historical expenses.',
-                style: AppTypography.bodySmall(isDark).copyWith(
-                  color: AppColors.textPrimaryCol(isDark),
+            Expanded(
+              child: SizedBox(
+                height: 46,
+                child: OutlinedButton(
+                  onPressed: _submitting
+                      ? null
+                      : () => Navigator.of(context).pop(null),
+                  child: const Text('Cancel'),
                 ),
               ),
             ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: _reasonCtrl,
-              enabled: !_submitting,
-              maxLength: 300,
-              minLines: 2,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'Revocation Reason (Required)',
-                hintText: 'e.g. Promotional trial ended / Abuse check',
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (_) {
-                if (_validationError != null) {
-                  setState(() => _validationError = null);
-                }
-              },
-            ),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              value: _confirmed,
-              onChanged: _submitting
-                  ? null
-                  : (v) => setState(() {
-                        _confirmed = v ?? false;
-                        _validationError = null;
-                      }),
-              title: Text(
-                'Confirm manual Pro revocation and write audit log entry',
-                style: AppTypography.bodySmall(isDark).copyWith(
-                  color: AppColors.textPrimaryCol(isDark),
+            const SizedBox(width: 12),
+            Expanded(
+              child: SizedBox(
+                height: 46,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: neg),
+                  onPressed: _submitting ? null : _submit,
+                  child: _submitting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text(
+                          'Revoke Manual Pro',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                 ),
               ),
             ),
-            if (_validationError != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                _validationError!,
-                style: AppTypography.bodySmall(isDark).copyWith(
-                  color: neg,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
           ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _submitting ? null : () => Navigator.of(context).pop(null),
-          child: const Text('Cancel'),
-        ),
-        ElevatedButton(
-          style: ElevatedButton.styleFrom(backgroundColor: neg),
-          onPressed: _submitting ? null : _submit,
-          child: _submitting
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Colors.white,
-                  ),
-                )
-              : const Text(
-                  'Revoke Manual Pro',
-                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-                ),
         ),
       ],
     );

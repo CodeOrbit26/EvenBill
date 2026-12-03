@@ -11,13 +11,13 @@ import '../../core/di/injection.dart';
 import '../../core/models/entitlement_model.dart';
 import '../../core/models/notification_model.dart';
 import '../../core/models/user_model.dart';
-import '../../core/network/api_client.dart';
 import '../../core/services/push_notification_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/utils/identity_utils.dart';
 import '../../core/widgets/avatars/user_avatar.dart';
+import '../../core/widgets/dialogs/evenbill_bottom_sheet.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/widgets/feedback/error_state_view.dart';
 import '../../core/widgets/feedback/loading_skeleton.dart';
@@ -27,13 +27,14 @@ import '../admin/admin_plan_config_screen.dart';
 import '../admin/admin_users_screen.dart';
 import '../admin/super_admin_dashboard_screen.dart';
 import '../auth/complete_setup_modal.dart';
-import '../bank/bank_import_sheet.dart';
 import '../settings/about_evenbill_screen.dart';
 import '../settings/account_security_screen.dart';
 import '../settings/data_export_sheet.dart';
+import '../settings/delete_account_flow_sheet.dart';
 import '../settings/help_faq_screen.dart';
 import '../settings/legal_document_screen.dart';
 import '../settings/privacy_data_protection_screen.dart';
+import '../settings/report_problem_screen.dart';
 import '../settings/settings_section_widgets.dart';
 import 'edit_profile_screen.dart';
 
@@ -80,12 +81,14 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
   bool _friendRequestNotifications = true;
   bool _emailDigests = true;
   bool _pushConfigured = false;
+  bool _showMoreExpanded = false;
   PushNotificationSnapshot _pushSnapshot =
       PushNotificationService.currentSnapshot;
 
   @override
   void initState() {
     super.initState();
+    _showMoreExpanded = Injection.dataCache.accountsShowMoreExpanded;
     WidgetsBinding.instance.addObserver(this);
     _loadPackageVersion();
     _isLoading = widget.isTabActive;
@@ -300,7 +303,9 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
       final pushStatus = results[3] as Map<String, dynamic>?;
       if (pushStatus != null) {
         final backendConfigured =
-            pushStatus['push_configured'] as bool? ?? prefs?.pushConfigured ?? false;
+            pushStatus['push_configured'] as bool? ??
+            prefs?.pushConfigured ??
+            false;
         final backendPushEnabled =
             pushStatus['push_enabled'] as bool? ?? prefs?.pushEnabled ?? true;
         final regCount =
@@ -475,104 +480,63 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
       launched = false;
     }
     if (!launched && mounted) {
-      await showDialog<void>(
+      await showEvenBillBottomSheet<void>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-          ),
-          title: Text(subject),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'No email app opened on this device. You can copy our support email below:',
-                style: TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 10),
-              SelectableText(
-                'support@evenbill.app',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.accent(
-                    Theme.of(ctx).brightness == Brightness.dark,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Clipboard.setData(
-                  const ClipboardData(text: 'support@evenbill.app'),
-                );
-                Navigator.pop(ctx);
-                AppSnackbar.showSuccess(
-                  context,
-                  'Copied support@evenbill.app to clipboard',
-                );
-              },
-              child: const Text('Copy Email'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Close'),
-            ),
-          ],
-        ),
-      );
-    }
-  }
-
-  Future<void> _showReportProblemDialog(BuildContext context) async {
-    final controller = TextEditingController();
-    final submitted = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Text('Report a Problem'),
-        content: Column(
+        builder: (ctx) => Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              'Describe what happened. Safe non-sensitive diagnostics will be included.',
-              style: TextStyle(fontSize: 13),
+            EvenBillBottomSheetHeader(
+              icon: Icons.support_agent_rounded,
+              title: subject,
+              subtitle: 'No email app opened on this device. You can copy our support email below:',
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              maxLines: 4,
-              decoration: InputDecoration(
-                hintText: 'What went wrong?',
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
+            SelectableText(
+              'support@evenbill.app',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
+                color: AppColors.accent(
+                  Theme.of(ctx).brightness == Brightness.dark,
                 ),
               ),
             ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 46,
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('Close'),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: SizedBox(
+                    height: 46,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        Clipboard.setData(
+                          const ClipboardData(text: 'support@evenbill.app'),
+                        );
+                        Navigator.pop(ctx);
+                        AppSnackbar.showSuccess(
+                          context,
+                          'Copied support@evenbill.app to clipboard',
+                        );
+                      },
+                      child: const Text('Copy Email'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Prepare Report'),
-          ),
-        ],
-      ),
-    );
-    final issueText = controller.text.trim();
-    controller.dispose();
-    if (submitted == true && mounted) {
-      await _launchSupportEmail(
-        subject: 'EvenBill Problem Report (v$_appVersion)',
-        body:
-            'Issue:\n${issueText.isEmpty ? '(Describe issue here)' : issueText}\n\nDiagnostics:\nApp Version: $_appVersion\nEnvironment: ${AppConfig.environmentName}\nPush Status: ${_pushSnapshot.status.label}',
       );
     }
   }
@@ -979,61 +943,6 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
                             ),
                             onTap: () => _showCurrencyPicker(context),
                           ),
-                          const Divider(height: 1),
-                          ListTile(
-                            leading: const Icon(
-                              Icons.account_balance_rounded,
-                              color: Colors.indigo,
-                            ),
-                            title: const Text(
-                              'Bank Transaction Import',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            subtitle: const Text(
-                              'Sandbox Preview • Test importing & splitting entries',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.amber.withValues(alpha: 0.16),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: const Text(
-                                    'Sandbox',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                const Icon(Icons.chevron_right_rounded),
-                              ],
-                            ),
-                            onTap: () {
-                              showModalBottomSheet(
-                                context: context,
-                                isScrollControlled: true,
-                                backgroundColor: Colors.transparent,
-                                builder: (ctx) => BankImportSheet(
-                                  onBack: () => Navigator.pop(ctx),
-                                  onTransactionSelected: (tx) {
-                                    AppSnackbar.showInfo(
-                                      context,
-                                      'Sandbox transaction previewed: ${tx.merchantName}',
-                                    );
-                                  },
-                                ),
-                              );
-                            },
-                          ),
                         ],
                       ),
                     ),
@@ -1296,55 +1205,6 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
                     ),
                     const SizedBox(height: AppSpacing.md),
 
-                    // 4. PRIVACY & SECURITY
-                    _SettingsSectionHeading(
-                      title: 'PRIVACY & SECURITY',
-                      isDark: isDark,
-                    ),
-                    Card(
-                      child: Column(
-                        children: [
-                          ListTile(
-                            leading: const Icon(Icons.shield_outlined),
-                            title: const Text(
-                              'Privacy & Data Protection',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            subtitle: const Text(
-                              'Data scope, security, voice privacy & controls',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 12),
-                            ),
-                            trailing: const Icon(Icons.chevron_right_rounded),
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) =>
-                                    const PrivacyDataProtectionScreen(),
-                              ),
-                            ),
-                          ),
-                          const Divider(height: 1),
-                          ListTile(
-                            leading: const Icon(Icons.lock_person_outlined),
-                            title: const Text(
-                              'Account Permissions & Sessions',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            subtitle: const Text(
-                              'Active authentication & sign-in controls',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 12),
-                            ),
-                            trailing: const Icon(Icons.chevron_right_rounded),
-                            onTap: () => _openSecurityScreen(context),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-
                     if (_user?.isSuperAdmin == true) ...[
                       _SettingsSectionHeading(
                         title: 'Administration',
@@ -1477,6 +1337,175 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
                       const SizedBox(height: AppSpacing.md),
                     ],
 
+                    // 4. EXPANDABLE "Show more" (Privacy & Security + Legal)
+                    Card(
+                      child: Column(
+                        children: [
+                          ListTile(
+                            key: const Key('accounts_show_more_toggle'),
+                            leading: Icon(
+                              _showMoreExpanded
+                                  ? Icons.expand_less_rounded
+                                  : Icons.expand_more_rounded,
+                              color: accent,
+                            ),
+                            title: Text(
+                              _showMoreExpanded ? 'Show less' : 'Show more',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            subtitle: const Text(
+                              'Privacy & Security, active sessions & legal policies',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            trailing: Icon(
+                              _showMoreExpanded
+                                  ? Icons.keyboard_arrow_up_rounded
+                                  : Icons.keyboard_arrow_down_rounded,
+                            ),
+                            onTap: () {
+                              setState(() {
+                                _showMoreExpanded = !_showMoreExpanded;
+                                Injection.dataCache.accountsShowMoreExpanded =
+                                    _showMoreExpanded;
+                              });
+                            },
+                          ),
+                          if (_showMoreExpanded) ...[
+                            const Divider(height: 1),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  'PRIVACY & SECURITY',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.7,
+                                    color: AppColors.textMutedCol(isDark),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            ListTile(
+                              key: const Key('accounts_privacy_data_tile'),
+                              leading: const Icon(Icons.shield_outlined),
+                              title: const Text(
+                                'Privacy & Data Protection',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              subtitle: const Text(
+                                'Data scope, security, voice privacy & controls',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12),
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      const PrivacyDataProtectionScreen(),
+                                ),
+                              ),
+                            ),
+                            const Divider(height: 1),
+                            ListTile(
+                              key: const Key(
+                                'accounts_permissions_sessions_tile',
+                              ),
+                              leading: const Icon(Icons.lock_person_outlined),
+                              title: const Text(
+                                'Account Permissions & Sessions',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              subtitle: const Text(
+                                'Active authentication & sign-in controls',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12),
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => _openSecurityScreen(context),
+                            ),
+                            const Divider(height: 1),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  'LEGAL',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.7,
+                                    color: AppColors.textMutedCol(isDark),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            ListTile(
+                              leading: const Icon(Icons.privacy_tip_outlined),
+                              title: const Text(
+                                'Privacy Policy',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const LegalDocumentScreen(
+                                    documentType:
+                                        LegalDocumentType.privacyPolicy,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const Divider(height: 1),
+                            ListTile(
+                              leading: const Icon(Icons.description_outlined),
+                              title: const Text(
+                                'Terms of Service',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const LegalDocumentScreen(
+                                    documentType:
+                                        LegalDocumentType.termsOfService,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const Divider(height: 1),
+                            ListTile(
+                              leading: const Icon(Icons.info_outline_rounded),
+                              title: const Text(
+                                'About EvenBill',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              subtitle: Text(
+                                'Version $_appVersion • ${AppConfig.environmentName.toUpperCase()}',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => AboutEvenBillScreen(
+                                    fallbackVersion: _appVersion,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+
                     // 5. SUPPORT (Concise list)
                     _SettingsSectionHeading(title: 'SUPPORT', isDark: isDark),
                     Card(
@@ -1522,79 +1551,22 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
                           ),
                           const Divider(height: 1),
                           ListTile(
+                            key: const Key('accounts_report_problem_tile'),
                             leading: const Icon(Icons.bug_report_outlined),
                             title: const Text(
                               'Report a Problem',
                               style: TextStyle(fontWeight: FontWeight.w600),
                             ),
                             subtitle: const Text(
-                              'Share non-sensitive diagnostics',
+                              'Send issue details with optional screenshots',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(fontSize: 12),
                             ),
                             trailing: const Icon(Icons.chevron_right_rounded),
-                            onTap: () => _showReportProblemDialog(context),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-
-                    // 6. LEGAL
-                    _SettingsSectionHeading(title: 'LEGAL', isDark: isDark),
-                    Card(
-                      child: Column(
-                        children: [
-                          ListTile(
-                            leading: const Icon(Icons.privacy_tip_outlined),
-                            title: const Text(
-                              'Privacy Policy',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            trailing: const Icon(Icons.chevron_right_rounded),
                             onTap: () => Navigator.of(context).push(
                               MaterialPageRoute(
-                                builder: (_) => const LegalDocumentScreen(
-                                  documentType: LegalDocumentType.privacyPolicy,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const Divider(height: 1),
-                          ListTile(
-                            leading: const Icon(Icons.description_outlined),
-                            title: const Text(
-                              'Terms of Service',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            trailing: const Icon(Icons.chevron_right_rounded),
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => const LegalDocumentScreen(
-                                  documentType:
-                                      LegalDocumentType.termsOfService,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const Divider(height: 1),
-                          ListTile(
-                            leading: const Icon(Icons.info_outline_rounded),
-                            title: const Text(
-                              'About EvenBill',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            subtitle: Text(
-                              'Version $_appVersion • ${AppConfig.environmentName.toUpperCase()}',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            trailing: const Icon(Icons.chevron_right_rounded),
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => AboutEvenBillScreen(
-                                  fallbackVersion: _appVersion,
-                                ),
+                                builder: (_) => const ReportProblemScreen(),
                               ),
                             ),
                           ),
@@ -1830,32 +1802,94 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
       child: Column(
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               GestureDetector(
                 onTap: () => _openEditProfileScreen(context),
-                child: UserAvatar(
-                  name: userName,
-                  imageUrl: _user?.avatarUrl,
-                  size: 56,
-                ),
+                child: _user != null
+                    ? UserAvatar.forUser(
+                        user: _user!,
+                        size: 62,
+                        showBadge: _user!.isVerified,
+                      )
+                    : UserAvatar(name: userName, size: 62),
               ),
               const SizedBox(width: AppSpacing.md),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      userName,
-                      style: AppTypography.titleLarge(isDark)
-                          .copyWith(fontWeight: FontWeight.w800),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            userName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.titleLarge(isDark)
+                                .copyWith(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        if (isPro) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            key: const Key('accounts_pro_badge'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: accent,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.workspace_premium_rounded,
+                                  size: 12,
+                                  color: AppColors.onAccent(isDark),
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  'PRO',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.4,
+                                    color: AppColors.onAccent(isDark),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      userEmail,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTypography.bodyMedium(isDark)
-                          .copyWith(color: AppColors.textMutedCol(isDark)),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            userEmail,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.bodyMedium(
+                              isDark,
+                            ).copyWith(color: AppColors.textMutedCol(isDark)),
+                          ),
+                        ),
+                        if (_user?.isVerified == true) ...[
+                          const SizedBox(width: 5),
+                          Icon(
+                            Icons.verified_rounded,
+                            size: 14,
+                            color: isDark
+                                ? AppColors.darkAccent
+                                : AppColors.positive(false),
+                          ),
+                        ],
+                      ],
                     ),
                     if (_user?.phoneNumber != null &&
                         _user!.phoneNumber!.isNotEmpty) ...[
@@ -1865,11 +1899,11 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
                         style: AppTypography.bodySmall(isDark),
                       ),
                     ],
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
+                        horizontal: 9,
+                        vertical: 4,
                       ),
                       decoration: BoxDecoration(
                         color: isDark
@@ -1942,170 +1976,100 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
             await Injection.authRepository.signOut();
             widget.onSignOut();
           },
+          onRevokeAllSessionsRequested: () async {
+            await Injection.authRepository.revokeAllSessions();
+            widget.onSignOut();
+          },
         ),
       ),
     );
   }
 
   void _showProDetailsDialog(BuildContext context) {
-    showDialog<void>(
+    showEvenBillBottomSheet<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Text('EvenBill Pro Active'),
-        content: const Text(
-          'Your Pro membership unlocks OCR receipt scanning, recurring split presets, spending insights, and sandbox bank import previews.',
-          style: TextStyle(fontSize: 13.5, height: 1.45),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const EvenBillBottomSheetHeader(
+            icon: Icons.workspace_premium_rounded,
+            title: 'EvenBill Pro Active',
+            subtitle: 'Your Pro membership unlocks EvenBill Voice assistant, Scan & Pay QR settlements, OCR receipt scanning, recurring split presets, and unlimited daily expenses.',
+          ),
+          const SizedBox(height: 18),
+          SizedBox(
+            height: 46,
+            child: ElevatedButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
           ),
         ],
       ),
     );
   }
 
-  void _showSignOutDialog(BuildContext context) {
-    showDialog<void>(
+  Future<void> _showSignOutDialog(BuildContext context) async {
+    final confirmed = await showEvenBillConfirmationSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Text('Sign out?'),
-        content: const Text(
-          'Are you sure you want to sign out of your EvenBill account on this device?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.negative(
-                Theme.of(ctx).brightness == Brightness.dark,
-              ),
-            ),
-            onPressed: () async {
-              Navigator.pop(ctx);
-              await Injection.authRepository.signOut();
-              widget.onSignOut();
-            },
-            child: const Text(
-              'Sign out',
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ],
-      ),
+      icon: Icons.logout_rounded,
+      title: 'Sign out?',
+      message: 'Are you sure you want to sign out of your EvenBill account on this device?',
+      confirmLabel: 'Sign out',
+      isDestructive: true,
     );
+    if (confirmed != true) return;
+    await Injection.authRepository.signOut();
+    widget.onSignOut();
   }
 
   Future<void> _showDeleteAccountDialog(BuildContext openerContext) async {
-    final confirmed = await showDialog<bool>(
+    final activeUser = _user;
+    if (activeUser == null) return;
+
+    final deleted = await showDeleteAccountFlowSheet(
       context: openerContext,
-      builder: (_) => const _DeleteAccountConfirmDialog(),
+      user: activeUser,
+      onExportDataRequested: () => showDataExportSheet(openerContext),
+      onReauthenticateRequested: () async {
+        try {
+          await Injection.authRepository.authenticateWithGoogle();
+          return true;
+        } catch (_) {
+          return false;
+        }
+      },
+      onConfirmDelete:
+          ({
+            required String confirmationText,
+            String? password,
+            String? reason,
+          }) async {
+            setState(() => _isDeletingAccount = true);
+            try {
+              await Injection.authRepository
+                  .deleteAccount(
+                    confirmationText: confirmationText,
+                    password: password,
+                    reason: reason,
+                  )
+                  .timeout(const Duration(seconds: 25));
+            } finally {
+              if (mounted) {
+                setState(() => _isDeletingAccount = false);
+              }
+            }
+          },
     );
 
-    if (confirmed != true || !mounted) return;
-    setState(() => _isDeletingAccount = true);
-    try {
-      await Injection.authRepository.deleteAccount().timeout(
-        const Duration(seconds: 25),
-      );
-      if (!mounted) return;
-      setState(() => _isDeletingAccount = false);
-      widget.onSignOut();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _isDeletingAccount = false);
-      AppSnackbar.showError(
+    if (deleted && mounted) {
+      AppSnackbar.showSuccess(
         context,
-        e is ApiException
-            ? e.message
-            : 'Unable to delete account right now. Please try again.',
+        'Your account and personal data have been permanently deleted.',
       );
+      widget.onSignOut();
     }
-  }
-}
-
-class _DeleteAccountConfirmDialog extends StatefulWidget {
-  const _DeleteAccountConfirmDialog();
-
-  @override
-  State<_DeleteAccountConfirmDialog> createState() =>
-      _DeleteAccountConfirmDialogState();
-}
-
-class _DeleteAccountConfirmDialogState
-    extends State<_DeleteAccountConfirmDialog> {
-  final TextEditingController _confirmController = TextEditingController();
-  bool _canDelete = false;
-
-  @override
-  void dispose() {
-    _confirmController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      title: Text(
-        'Delete Account?',
-        style: TextStyle(color: AppColors.negative(isDark)),
-      ),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'This will permanently anonymize your profile details, deactivate push delivery, and disable sign-in access while preserving mathematical balance consistency for shared group ledgers.\n\nType DELETE below to confirm.',
-              style: TextStyle(fontSize: 13, height: 1.4),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              key: const Key('delete_account_confirm_input'),
-              controller: _confirmController,
-              textCapitalization: TextCapitalization.characters,
-              onChanged: (val) => setState(
-                () => _canDelete = val.trim().toUpperCase() == 'DELETE',
-              ),
-              decoration: InputDecoration(
-                hintText: 'Type DELETE',
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: const Text('Cancel'),
-        ),
-        ElevatedButton(
-          key: const Key('confirm_delete_account_button'),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: AppColors.negative(isDark),
-          ),
-          onPressed: _canDelete ? () => Navigator.pop(context, true) : null,
-          child: const Text(
-            'Delete Account',
-            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-          ),
-        ),
-      ],
-    );
   }
 }
 

@@ -9,6 +9,7 @@ import '../../core/widgets/buttons/social_auth_button.dart';
 import '../../core/widgets/inputs/app_text_field.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/widgets/logo/evenbill_logo.dart';
+import '../../core/widgets/dialogs/evenbill_bottom_sheet.dart';
 import '../../core/network/api_client.dart';
 import '../../core/models/user_model.dart';
 import '../../core/di/injection.dart';
@@ -165,57 +166,67 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     String targetEmail = currentInput.contains('@') ? currentInput : '';
     String? inlineError;
 
-    final confirmedEmail = await showDialog<String>(
+    final confirmedEmail = await showEvenBillBottomSheet<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-          ),
-          title: const Text('Reset Password'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Enter your registered email address to receive password recovery instructions.',
-                style: TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                initialValue: targetEmail,
-                keyboardType: TextInputType.emailAddress,
-                autofocus: targetEmail.isEmpty,
-                decoration: InputDecoration(
-                  labelText: 'Email Address',
-                  hintText: 'name@example.com',
-                  errorText: inlineError,
-                ),
-                onChanged: (val) {
-                  targetEmail = val.trim();
-                  if (inlineError != null) {
-                    setDialogState(() => inlineError = null);
-                  }
-                },
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
+        builder: (ctx, setDialogState) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const EvenBillBottomSheetHeader(
+              icon: Icons.mark_email_read_outlined,
+              title: 'Reset Password',
+              subtitle: 'Enter your registered email address to receive password recovery instructions.',
             ),
-            ElevatedButton(
-              onPressed: () {
-                if (targetEmail.isEmpty || !targetEmail.contains('@')) {
-                  setDialogState(
-                    () => inlineError = 'Please enter a valid email address',
-                  );
-                  return;
+            const SizedBox(height: 14),
+            TextFormField(
+              initialValue: targetEmail,
+              keyboardType: TextInputType.emailAddress,
+              autofocus: targetEmail.isEmpty,
+              decoration: InputDecoration(
+                labelText: 'Email Address',
+                hintText: 'name@example.com',
+                errorText: inlineError,
+              ),
+              onChanged: (val) {
+                targetEmail = val.trim();
+                if (inlineError != null) {
+                  setDialogState(() => inlineError = null);
                 }
-                Navigator.of(ctx).pop(targetEmail);
               },
-              child: const Text('Send Reset Link'),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 46,
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      child: const Text('Cancel'),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: SizedBox(
+                    height: 46,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        if (targetEmail.isEmpty || !targetEmail.contains('@')) {
+                          setDialogState(
+                            () => inlineError =
+                                'Please enter a valid email address',
+                          );
+                          return;
+                        }
+                        Navigator.of(ctx).pop(targetEmail);
+                      },
+                      child: const Text('Send Reset Link'),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),

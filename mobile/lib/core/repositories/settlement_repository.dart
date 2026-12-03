@@ -1,4 +1,5 @@
 import 'package:uuid/uuid.dart';
+
 import '../constants/api_constants.dart';
 import '../di/injection.dart';
 import '../models/friend_model.dart';
@@ -21,8 +22,9 @@ class SettlementRepository {
     if (cleanGroupId != null && cleanGroupId.isNotEmpty) {
       ensureValidBackendUuid(cleanGroupId, fieldName: 'group_id');
     }
-    final cacheScope =
-        (cleanGroupId != null && cleanGroupId.isNotEmpty) ? cleanGroupId : 'all';
+    final cacheScope = (cleanGroupId != null && cleanGroupId.isNotEmpty)
+        ? cleanGroupId
+        : 'all';
     return Injection.dataCache.deduplicate<List<FriendModel>>(
       'settlement_partners:$cacheScope',
       () async {
@@ -144,8 +146,12 @@ class SettlementRepository {
   }
 
   Future<List<SettlementModel>> listGroupSettlements(String groupId) async {
-    final res = await apiClient.get('${ApiConstants.settlements}group/$groupId');
+    final res = await apiClient.get(
+      '${ApiConstants.settlements}group/$groupId',
+    );
     final list = res as List<dynamic>? ?? [];
-    return list.map((s) => SettlementModel.fromJson(s as Map<String, dynamic>)).toList();
+    return list
+        .map((s) => SettlementModel.fromJson(s as Map<String, dynamic>))
+        .toList();
   }
 }

@@ -12,6 +12,7 @@ import 'package:evenbill/core/network/api_client.dart';
 import 'package:evenbill/core/theme/app_colors.dart';
 import 'package:evenbill/core/theme/app_theme.dart';
 import 'package:evenbill/core/widgets/dialogs/add_friend_dialog.dart';
+import 'package:evenbill/core/widgets/dialogs/evenbill_bottom_sheet.dart';
 import 'package:evenbill/screens/expenses/add_edit_expense_screen.dart';
 import 'package:evenbill/screens/notifications/notifications_screen.dart';
 import 'package:evenbill/screens/overview/overview_screen.dart';
@@ -169,8 +170,9 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull);
-        expect(find.byType(Dialog), findsOneWidget);
-        expect(find.byType(BottomSheet), findsNothing);
+        expect(find.byType(BottomSheet), findsOneWidget);
+        expect(find.byType(EvenBillBottomSheetContainer), findsOneWidget);
+        expect(find.byType(Dialog), findsNothing);
 
         // Empty email validation
         await tester.tap(find.byKey(const Key('confirm_add_friend_button')));
@@ -209,9 +211,9 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byType(Dialog), findsNothing);
+        expect(find.byType(BottomSheet), findsNothing);
 
-        // Server rejection displays inline error inside dialog
+        // Server rejection displays inline error inside bottom sheet
         shouldThrow = true;
         await tester.tap(find.text('Open Add Friend'));
         await tester.pumpAndSettle();
@@ -222,7 +224,7 @@ void main() {
           find.text('No verified user found for missing@example.com'),
           findsOneWidget,
         );
-        expect(find.byType(Dialog), findsOneWidget);
+        expect(find.byType(EvenBillBottomSheetContainer), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

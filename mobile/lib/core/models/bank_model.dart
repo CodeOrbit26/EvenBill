@@ -29,7 +29,9 @@ class BankIntegrationStatusModel {
       supportedCountries: (json['supported_countries'] as List<dynamic>? ?? [])
           .map((c) => c.toString())
           .toList(),
-      complianceFramework: json['compliance_framework'] as String? ?? 'Open Banking / PSD2 (Read-Only)',
+      complianceFramework:
+          json['compliance_framework'] as String? ??
+          'Open Banking / PSD2 (Read-Only)',
       requiresConsent: json['requires_consent'] as bool? ?? true,
       readOnlyEnforced: json['read_only_enforced'] as bool? ?? true,
       credentialsConfigured: json['credentials_configured'] as bool? ?? false,
@@ -71,7 +73,9 @@ class BankTransactionModel {
       merchantName: json['merchant_name'] as String? ?? 'Merchant',
       category: json['category'] as String? ?? 'General',
       pending: json['pending'] as bool? ?? false,
-      suggestedExpenseDescription: json['suggested_expense_description'] as String? ?? 'Imported Transaction',
+      suggestedExpenseDescription:
+          json['suggested_expense_description'] as String? ??
+          'Imported Transaction',
     );
   }
 }

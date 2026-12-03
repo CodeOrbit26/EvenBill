@@ -4,6 +4,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/buttons/primary_button.dart';
+import '../../core/widgets/dialogs/evenbill_bottom_sheet.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/di/injection.dart';
 import '../../core/models/split_template_model.dart';
@@ -63,20 +64,20 @@ class _SplitPresetPickerModalState extends State<SplitPresetPickerModal> {
 
   Future<void> _createNewPreset() async {
     final nameController = TextEditingController(text: 'Couples (60/40 Split)');
-    final isConfirmed = await showDialog<bool>(
+    final isConfirmed = await showEvenBillBottomSheet<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Save New Group Split Preset'),
-        content: Column(
+      builder: (ctx) {
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        return Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Preset Name',
-              style: AppTypography.labelSmall(
-                Theme.of(ctx).brightness == Brightness.dark,
-              ),
+            const EvenBillBottomSheetHeader(
+              icon: Icons.tune_rounded,
+              title: 'Save New Group Split Preset',
             ),
+            const SizedBox(height: 12),
+            Text('Preset Name', style: AppTypography.labelSmall(isDark)),
             const SizedBox(height: AppSpacing.xs),
             TextField(
               controller: nameController,
@@ -84,19 +85,33 @@ class _SplitPresetPickerModalState extends State<SplitPresetPickerModal> {
                 hintText: 'e.g. 60/40 Split or Equal 3-way',
               ),
             ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 46,
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(ctx).pop(false),
+                      child: const Text('Cancel'),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: SizedBox(
+                    height: 46,
+                    child: ElevatedButton(
+                      onPressed: () => Navigator.of(ctx).pop(true),
+                      child: const Text('Create Preset'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Create Preset'),
-          ),
-        ],
-      ),
+        );
+      },
     );
 
     if (isConfirmed == true && nameController.text.trim().isNotEmpty) {

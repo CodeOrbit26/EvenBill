@@ -1,4 +1,5 @@
 import 'package:uuid/uuid.dart';
+
 import '../network/api_client.dart';
 import '../models/expense_model.dart';
 import '../constants/api_constants.dart';
@@ -25,21 +26,33 @@ class ExpenseRepository {
       ensureValidBackendUuid(groupId, fieldName: 'group_id');
     }
     if (originalExpenseId != null) {
-      ensureValidBackendUuid(originalExpenseId, fieldName: 'original_expense_id');
+      ensureValidBackendUuid(
+        originalExpenseId,
+        fieldName: 'original_expense_id',
+      );
     }
     if (payers != null) {
       for (int i = 0; i < payers.length; i++) {
-        ensureValidBackendUuid(payers[i].userId, fieldName: 'payers[$i].user_id');
+        ensureValidBackendUuid(
+          payers[i].userId,
+          fieldName: 'payers[$i].user_id',
+        );
       }
     }
     if (participantIds != null) {
       for (int i = 0; i < participantIds.length; i++) {
-        ensureValidBackendUuid(participantIds[i], fieldName: 'participant_ids[$i]');
+        ensureValidBackendUuid(
+          participantIds[i],
+          fieldName: 'participant_ids[$i]',
+        );
       }
     }
     if (splits != null) {
       for (int i = 0; i < splits.length; i++) {
-        ensureValidBackendUuid(splits[i].userId, fieldName: 'splits[$i].user_id');
+        ensureValidBackendUuid(
+          splits[i].userId,
+          fieldName: 'splits[$i].user_id',
+        );
       }
     }
     if (percentages != null) {
@@ -116,12 +129,15 @@ class ExpenseRepository {
       'currency': currency.toUpperCase(),
       'split_type': splitType.toUpperCase(),
       'category': category.toUpperCase(),
-      'expense_date': (expenseDate ?? DateTime.now()).toIso8601String().substring(0, 10),
+      'expense_date': (expenseDate ?? DateTime.now())
+          .toIso8601String()
+          .substring(0, 10),
       if (notes != null && notes.isNotEmpty) 'notes': notes.trim(),
       'transaction_type': transactionType.toUpperCase(),
       if (originalExpenseId != null) 'original_expense_id': originalExpenseId,
       if (exchangeRate != null) 'exchange_rate': exchangeRate,
-      if (exchangeRateSource != null) 'exchange_rate_source': exchangeRateSource,
+      if (exchangeRateSource != null)
+        'exchange_rate_source': exchangeRateSource,
       if (tax > 0) 'tax': tax,
       if (tip > 0) 'tip': tip,
       if (fee > 0) 'fee': fee,
@@ -207,7 +223,10 @@ class ExpenseRepository {
     if (fee != null) data['fee'] = fee;
     if (discount != null) data['discount'] = discount;
 
-    final res = await apiClient.put('${ApiConstants.expenses}$expenseId', data: data);
+    final res = await apiClient.put(
+      '${ApiConstants.expenses}$expenseId',
+      data: data,
+    );
     return ExpenseModel.fromJson(res as Map<String, dynamic>);
   }
 
@@ -265,7 +284,9 @@ class ExpenseRepository {
       queryParameters: params,
     );
     final list = res as List<dynamic>? ?? [];
-    return list.map((e) => ExpenseModel.fromJson(e as Map<String, dynamic>)).toList();
+    return list
+        .map((e) => ExpenseModel.fromJson(e as Map<String, dynamic>))
+        .toList();
   }
 
   Future<List<ExpenseModel>> listPersonalExpenses({
@@ -277,10 +298,15 @@ class ExpenseRepository {
       queryParameters: {'limit': limit, 'offset': offset},
     );
     final list = res as List<dynamic>? ?? [];
-    return list.map((e) => ExpenseModel.fromJson(e as Map<String, dynamic>)).toList();
+    return list
+        .map((e) => ExpenseModel.fromJson(e as Map<String, dynamic>))
+        .toList();
   }
 
-  Future<Map<String, dynamic>> get1on1Balance(String friendId, {String currency = 'USD'}) async {
+  Future<Map<String, dynamic>> get1on1Balance(
+    String friendId, {
+    String currency = 'USD',
+  }) async {
     final res = await apiClient.get(
       '${ApiConstants.expenses}balances/1on1',
       queryParameters: {

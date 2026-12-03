@@ -2,10 +2,7 @@ class SplitAllocationItem {
   final String userId;
   final double value;
 
-  const SplitAllocationItem({
-    required this.userId,
-    required this.value,
-  });
+  const SplitAllocationItem({required this.userId, required this.value});
 
   factory SplitAllocationItem.fromJson(Map<String, dynamic> json) {
     return SplitAllocationItem(
@@ -14,10 +11,7 @@ class SplitAllocationItem {
     );
   }
 
-  Map<String, dynamic> toJson() => {
-    'user_id': userId,
-    'value': value,
-  };
+  Map<String, dynamic> toJson() => {'user_id': userId, 'value': value};
 }
 
 class SplitTemplateModel {

@@ -14,10 +14,16 @@ class AppSpacing {
   static const double giant = 48.0;
 
   // Standard Insets
-  static const EdgeInsets screenPadding = EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0);
+  static const EdgeInsets screenPadding = EdgeInsets.symmetric(
+    horizontal: 16.0,
+    vertical: 12.0,
+  );
   static const EdgeInsets cardPadding = EdgeInsets.all(16.0);
   static const EdgeInsets dialogPadding = EdgeInsets.all(24.0);
-  static const EdgeInsets buttonPadding = EdgeInsets.symmetric(horizontal: 20.0, vertical: 14.0);
+  static const EdgeInsets buttonPadding = EdgeInsets.symmetric(
+    horizontal: 20.0,
+    vertical: 14.0,
+  );
 }
 
 /// Standardized Radius Tokens
@@ -34,6 +40,10 @@ class AppRadius {
   static const BorderRadius roundedMd = BorderRadius.all(Radius.circular(md));
   static const BorderRadius roundedLg = BorderRadius.all(Radius.circular(lg));
   static const BorderRadius roundedXl = BorderRadius.all(Radius.circular(xl));
-  static const BorderRadius roundedPill = BorderRadius.all(Radius.circular(pill));
-  static const BorderRadius roundedTopSheet = BorderRadius.vertical(top: Radius.circular(24.0));
+  static const BorderRadius roundedPill = BorderRadius.all(
+    Radius.circular(pill),
+  );
+  static const BorderRadius roundedTopSheet = BorderRadius.vertical(
+    top: Radius.circular(24.0),
+  );
 }

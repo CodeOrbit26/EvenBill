@@ -12,6 +12,7 @@ import '../repositories/subscription_repository.dart';
 import '../repositories/pro_repository.dart';
 import '../repositories/notification_repository.dart';
 import '../repositories/admin_repository.dart';
+import '../repositories/support_repository.dart';
 
 class Injection {
   static TokenStorage? _tokenStorage;
@@ -28,6 +29,7 @@ class Injection {
   static ProRepository? _proRepository;
   static NotificationRepository? _notificationRepository;
   static AdminRepository? _adminRepository;
+  static SupportRepository? _supportRepository;
 
   static TokenStorage get tokenStorage => _tokenStorage ??= TokenStorage();
   static ApiClient get apiClient =>
@@ -66,6 +68,9 @@ class Injection {
   static AdminRepository get adminRepository =>
       _adminRepository ??= AdminRepository(apiClient: apiClient);
 
+  static SupportRepository get supportRepository =>
+      _supportRepository ??= SupportRepository(apiClient: apiClient);
+
   /// Allows tests to swap in custom or mock implementations
   static void setMockRepositories({
     AuthRepository? auth,
@@ -78,6 +83,7 @@ class Injection {
     ProRepository? pro,
     NotificationRepository? notification,
     AdminRepository? admin,
+    SupportRepository? support,
     TokenStorage? tokens,
     ApiClient? client,
   }) {
@@ -91,6 +97,7 @@ class Injection {
     if (pro != null) _proRepository = pro;
     if (notification != null) _notificationRepository = notification;
     if (admin != null) _adminRepository = admin;
+    if (support != null) _supportRepository = support;
     if (tokens != null) _tokenStorage = tokens;
     if (client != null) _apiClient = client;
     _currencyPreference = CurrencyPreference(tokenStorage: tokenStorage);
@@ -115,5 +122,6 @@ class Injection {
     _proRepository = null;
     _notificationRepository = null;
     _adminRepository = null;
+    _supportRepository = null;
   }
 }

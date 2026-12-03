@@ -6,17 +6,19 @@ import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../inputs/app_text_field.dart';
 import 'evenbill_action_dialog.dart';
+import 'evenbill_bottom_sheet.dart';
 
-/// Displays a compact, keyboard-safe Join with Invite Code dialog with automatic
+/// Displays a compact, keyboard-safe Join with Invite Code bottom sheet with automatic
 /// uppercase formatting, submit-only inline validation, and duplicate prevention.
 Future<void> showJoinGroupDialog({
   required BuildContext context,
   required Future<void> Function(String code) onSubmit,
   VoidCallback? onAlreadyMember,
 }) {
-  return showDialog<void>(
+  return showEvenBillBottomSheet<void>(
     context: context,
-    barrierDismissible: false,
+    isDismissible: false,
+    enableDrag: false,
     builder: (_) =>
         JoinGroupDialog(onSubmit: onSubmit, onAlreadyMember: onAlreadyMember),
   );

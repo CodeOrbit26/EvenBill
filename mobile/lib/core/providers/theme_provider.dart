@@ -1,6 +1,8 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../di/injection.dart';
 
 ThemeMode parseThemeModeName(String? raw) {
@@ -42,4 +44,6 @@ class ThemeModeNotifier extends Notifier<ThemeMode> {
 }
 
 /// Global provider for the active theme mode
-final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(ThemeModeNotifier.new);
+final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
+  ThemeModeNotifier.new,
+);

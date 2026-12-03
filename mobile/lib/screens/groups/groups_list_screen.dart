@@ -31,6 +31,7 @@ class GroupsListScreen extends StatefulWidget {
   final String? defaultCurrency;
   final VoidCallback? onActivityTap;
   final VoidCallback? onScanAndPayTap;
+  final bool showScanAndPay;
   final VoidCallback? onSettleUpTap;
   final VoidCallback? onSearchTap;
   final ValueChanged<String>? onCurrencyChanged;
@@ -47,6 +48,7 @@ class GroupsListScreen extends StatefulWidget {
     this.defaultCurrency,
     this.onActivityTap,
     this.onScanAndPayTap,
+    this.showScanAndPay = false,
     this.onSettleUpTap,
     this.onSearchTap,
     this.onCurrencyChanged,
@@ -676,7 +678,8 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
                     ? _summary.currency
                     : Injection.currencyPreference.current),
             onSettleUp: widget.onSettleUpTap ?? () {},
-            onScanReceipt: widget.onScanAndPayTap ?? () {},
+            onScanReceipt: widget.onScanAndPayTap,
+            showScanAndPay: widget.showScanAndPay,
             onCurrencyTap: widget.onCurrencyChanged == null
                 ? null
                 : () => showCurrencyPickerSheet(

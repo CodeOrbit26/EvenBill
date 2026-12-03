@@ -37,7 +37,32 @@ class ApiConstants {
   static const String mockUpgrade = '/subscriptions/mock-upgrade';
   static const String verifyReceipt = '/subscriptions/verify-receipt';
   static const String userMe = '/users/me';
+  static const String userAvatar = '/users/me/avatar';
+  static const String userSessions = '/users/me/sessions';
+  static const String userSessionsRevokeAll = '/users/me/sessions/revoke-all';
+  static const String userDeleteConfirm = '/users/me/delete';
   static const String userExport = '/users/me/export';
+  static const String supportReports = '/support/reports';
+  static String supportReportDetail(String id) => '/support/reports/$id';
+
+  /// Resolves relative backend media/signed download paths (e.g. `/api/v1/users/avatar/...`)
+  /// against the origin of [baseUrl] while keeping absolute HTTPS URLs intact.
+  static String? resolveMediaUrl(String? rawUrl) {
+    final clean = rawUrl?.trim();
+    if (clean == null || clean.isEmpty) return null;
+    if (clean.startsWith('https://') || clean.startsWith('http://')) {
+      return clean;
+    }
+    if (!clean.startsWith('/')) return null;
+    final apiUri = Uri.tryParse(baseUrl);
+    if (apiUri == null || !apiUri.hasAuthority) return clean;
+    final origin = Uri(
+      scheme: apiUri.scheme,
+      host: apiUri.host,
+      port: apiUri.hasPort ? apiUri.port : null,
+    ).toString();
+    return '$origin$clean';
+  }
 
   // Pro Features Endpoints
   static const String receiptsUpload = '/receipts/upload';

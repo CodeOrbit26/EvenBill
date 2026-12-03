@@ -6,6 +6,7 @@ import '../../core/models/user_model.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/widgets/dialogs/evenbill_bottom_sheet.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 
 /// Shared scaffold shell for Settings detail pages matching EvenBill's light/dark design.
@@ -168,7 +169,7 @@ class SettingsStatusPill extends StatelessWidget {
   }
 }
 
-/// Shared password update dialog reused across Settings and Account Security.
+/// Shared password update bottom sheet reused across Settings and Account Security.
 Future<void> showChangePasswordDialog(
   BuildContext context, {
   EntitlementModel? entitlement,
@@ -180,111 +181,127 @@ Future<void> showChangePasswordDialog(
   bool saving = false;
   String? errorMsg;
 
-  await showDialog<void>(
+  await showEvenBillBottomSheet<void>(
     context: context,
     builder: (ctx) => StatefulBuilder(
-      builder: (dCtx, setDState) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Text('Change Password'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'Use at least 8 characters including letters and numbers.',
-              style: TextStyle(fontSize: 12),
+      builder: (dCtx, setDState) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          EvenBillBottomSheetHeader(
+            icon: Icons.lock_reset_rounded,
+            title: 'Change Password',
+            subtitle:
+                'Use at least 8 characters including letters and numbers.',
+            busy: saving,
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: pwdController,
+            obscureText: obscure,
+            decoration: InputDecoration(
+              labelText: 'New Password',
+              prefixIcon: const Icon(Icons.lock_outline_rounded),
+              suffixIcon: IconButton(
+                icon: Icon(
+                  obscure
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                ),
+                onPressed: () => setDState(() => obscure = !obscure),
+              ),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: pwdController,
-              obscureText: obscure,
-              decoration: InputDecoration(
-                labelText: 'New Password',
-                prefixIcon: const Icon(Icons.lock_outline_rounded),
-                suffixIcon: IconButton(
-                  icon: Icon(
-                    obscure
-                        ? Icons.visibility_outlined
-                        : Icons.visibility_off_outlined,
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: confirmController,
+            obscureText: obscure,
+            decoration: const InputDecoration(
+              labelText: 'Confirm Password',
+              prefixIcon: Icon(Icons.lock_reset_rounded),
+            ),
+          ),
+          if (errorMsg != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              errorMsg!,
+              style: TextStyle(
+                color: AppColors.negative(
+                  Theme.of(ctx).brightness == Brightness.dark,
+                ),
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 46,
+                  child: OutlinedButton(
+                    onPressed: saving ? null : () => Navigator.pop(ctx),
+                    child: const Text('Cancel'),
                   ),
-                  onPressed: () => setDState(() => obscure = !obscure),
                 ),
               ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: confirmController,
-              obscureText: obscure,
-              decoration: const InputDecoration(
-                labelText: 'Confirm Password',
-                prefixIcon: Icon(Icons.lock_reset_rounded),
-              ),
-            ),
-            if (errorMsg != null) ...[
-              const SizedBox(height: 10),
-              Text(
-                errorMsg!,
-                style: TextStyle(
-                  color: AppColors.negative(
-                    Theme.of(ctx).brightness == Brightness.dark,
+              const SizedBox(width: 12),
+              Expanded(
+                child: SizedBox(
+                  height: 46,
+                  child: ElevatedButton(
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            final pwd = pwdController.text;
+                            final confirm = confirmController.text;
+                            final hasAlpha = RegExp(r'[A-Za-z]').hasMatch(pwd);
+                            final hasNum = RegExp(r'[0-9]').hasMatch(pwd);
+                            if (pwd.length < 8 || !hasAlpha || !hasNum) {
+                              setDState(
+                                () => errorMsg = 'Password must be 8+ chars with letters and numbers.',
+                              );
+                              return;
+                            }
+                            if (pwd != confirm) {
+                              setDState(
+                                () => errorMsg = 'Passwords do not match.',
+                              );
+                              return;
+                            }
+                            setDState(() {
+                              saving = true;
+                              errorMsg = null;
+                            });
+                            try {
+                              final updated = await Injection.authRepository
+                                  .setPassword(password: pwd)
+                                  .timeout(const Duration(seconds: 20));
+                              Injection.dataCache.setProfile(
+                                updated,
+                                entitlement: entitlement,
+                              );
+                              if (ctx.mounted) Navigator.pop(ctx);
+                              onPasswordUpdated?.call(updated);
+                              if (context.mounted) {
+                                AppSnackbar.showSuccess(
+                                  context,
+                                  'Password updated cleanly!',
+                                );
+                              }
+                            } catch (e) {
+                              setDState(() {
+                                saving = false;
+                                errorMsg = e.toString();
+                              });
+                            }
+                          },
+                    child: Text(saving ? 'Updating...' : 'Update Password'),
                   ),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
                 ),
               ),
             ],
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: saving ? null : () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: saving
-                ? null
-                : () async {
-                    final pwd = pwdController.text;
-                    final confirm = confirmController.text;
-                    final hasAlpha = RegExp(r'[A-Za-z]').hasMatch(pwd);
-                    final hasNum = RegExp(r'[0-9]').hasMatch(pwd);
-                    if (pwd.length < 8 || !hasAlpha || !hasNum) {
-                      setDState(
-                        () => errorMsg = 'Password must be 8+ chars with letters and numbers.',
-                      );
-                      return;
-                    }
-                    if (pwd != confirm) {
-                      setDState(() => errorMsg = 'Passwords do not match.');
-                      return;
-                    }
-                    setDState(() {
-                      saving = true;
-                      errorMsg = null;
-                    });
-                    try {
-                      final updated = await Injection.authRepository
-                          .setPassword(password: pwd)
-                          .timeout(const Duration(seconds: 20));
-                      Injection.dataCache.setProfile(
-                        updated,
-                        entitlement: entitlement,
-                      );
-                      if (ctx.mounted) Navigator.pop(ctx);
-                      onPasswordUpdated?.call(updated);
-                      if (context.mounted) {
-                        AppSnackbar.showSuccess(
-                          context,
-                          'Password updated cleanly!',
-                        );
-                      }
-                    } catch (e) {
-                      setDState(() {
-                        saving = false;
-                        errorMsg = e.toString();
-                      });
-                    }
-                  },
-            child: Text(saving ? 'Updating...' : 'Update Password'),
           ),
         ],
       ),

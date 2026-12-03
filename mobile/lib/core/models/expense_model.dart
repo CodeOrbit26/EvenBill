@@ -13,7 +13,8 @@ class PayerModel {
     return PayerModel(
       userId: json['user_id'] as String,
       fullName: json['full_name'] as String? ?? 'User',
-      amountPaid: double.tryParse(json['amount_paid']?.toString() ?? '0') ?? 0.0,
+      amountPaid:
+          double.tryParse(json['amount_paid']?.toString() ?? '0') ?? 0.0,
     );
   }
 
@@ -40,7 +41,8 @@ class SplitModel {
     return SplitModel(
       userId: json['user_id'] as String,
       fullName: json['full_name'] as String? ?? 'User',
-      owedAmount: double.tryParse(json['owed_amount']?.toString() ?? '0') ?? 0.0,
+      owedAmount:
+          double.tryParse(json['owed_amount']?.toString() ?? '0') ?? 0.0,
       shareQuantity: json['share_quantity'] != null
           ? double.tryParse(json['share_quantity'].toString())
           : null,
@@ -135,10 +137,14 @@ class ExpenseModel {
       createdBy: json['created_by'] as String? ?? '',
       creatorName: json['creator_name'] as String? ?? 'User',
       description: json['description'] as String? ?? '',
-      totalAmount: double.tryParse(json['total_amount']?.toString() ?? '0') ?? 0.0,
+      totalAmount:
+          double.tryParse(json['total_amount']?.toString() ?? '0') ?? 0.0,
       currency: json['currency'] as String? ?? 'USD',
-      baseCurrencyAmount: double.tryParse(json['base_currency_amount']?.toString() ?? '0') ?? 0.0,
-      exchangeRate: double.tryParse(json['exchange_rate']?.toString() ?? '1.0') ?? 1.0,
+      baseCurrencyAmount:
+          double.tryParse(json['base_currency_amount']?.toString() ?? '0') ??
+          0.0,
+      exchangeRate:
+          double.tryParse(json['exchange_rate']?.toString() ?? '1.0') ?? 1.0,
       exchangeRateSource: json['exchange_rate_source'] as String? ?? 'DEFAULT',
       exchangeRateTimestamp: json['exchange_rate_timestamp'] != null
           ? DateTime.tryParse(json['exchange_rate_timestamp'] as String)
@@ -188,8 +194,12 @@ class ExpenseModel {
   }
 
   double getUserNetShare(String userId) {
-    final paid = payers.where((p) => p.userId == userId).fold<double>(0.0, (acc, p) => acc + p.amountPaid);
-    final owed = splits.where((s) => s.userId == userId).fold<double>(0.0, (acc, s) => acc + s.owedAmount);
+    final paid = payers
+        .where((p) => p.userId == userId)
+        .fold<double>(0.0, (acc, p) => acc + p.amountPaid);
+    final owed = splits
+        .where((s) => s.userId == userId)
+        .fold<double>(0.0, (acc, s) => acc + s.owedAmount);
     return paid - owed;
   }
 
@@ -207,16 +217,19 @@ class ExpenseModel {
     return splits.map((s) => s.fullName).toList();
   }
 
-  String get groupName => groupId != null ? 'Group Expense' : 'Non-group Expense';
+  String get groupName =>
+      groupId != null ? 'Group Expense' : 'Non-group Expense';
 
   double get yourNetShare {
     // If splits exist, calculate user share or default to equal
     if (payers.isNotEmpty) {
       final firstPayer = payers.first;
-      final split = splits.firstWhere((s) => s.userId == firstPayer.userId, orElse: () => splits.first);
+      final split = splits.firstWhere(
+        (s) => s.userId == firstPayer.userId,
+        orElse: () => splits.first,
+      );
       return firstPayer.amountPaid - split.owedAmount;
     }
     return 0.0;
   }
 }
-

@@ -28,7 +28,8 @@ import '../groups/create_group_bottom_sheet.dart';
 class OverviewScreen extends StatefulWidget {
   final Function(ExpenseModel) onExpenseTap;
   final VoidCallback onSettleUpTap;
-  final VoidCallback onScanReceiptTap;
+  final VoidCallback? onScanReceiptTap;
+  final bool showScanAndPay;
   final VoidCallback onAddExpenseTap;
   final VoidCallback? onSessionExpired;
   final ValueChanged<String>? onCurrencyChanged;
@@ -40,7 +41,8 @@ class OverviewScreen extends StatefulWidget {
     super.key,
     required this.onExpenseTap,
     required this.onSettleUpTap,
-    required this.onScanReceiptTap,
+    this.onScanReceiptTap,
+    this.showScanAndPay = false,
     required this.onAddExpenseTap,
     this.onSessionExpired,
     this.onCurrencyChanged,
@@ -650,6 +652,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
             currency: _summary.currency,
             onSettleUp: widget.onSettleUpTap,
             onScanReceipt: widget.onScanReceiptTap,
+            showScanAndPay: widget.showScanAndPay,
             onCurrencyTap: () => _showCurrencyPicker(context),
           ),
           if (_lastUpdatedAt != null && !_isRefreshing)

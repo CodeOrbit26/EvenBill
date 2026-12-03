@@ -700,6 +700,9 @@ void main() {
     'Journey 16: Camera-first Scan & Pay scans UPI QR, hands off to external UPI, confirms payment, and records expense',
     (tester) async {
       setMobileScreen(tester);
+      final proSub = MockSubscriptionRepository.pro();
+      Injection.setMockRepositories(subscription: proSub);
+      Injection.dataCache.setEntitlement(proSub.currentEntitlement);
       final fakeScanner = _JourneyQrScannerSession();
       Uri? launchedUri;
       final beforeCount = mockExpense.expenses.length;

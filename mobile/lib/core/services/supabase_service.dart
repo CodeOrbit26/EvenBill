@@ -1,6 +1,8 @@
 import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../config/app_config.dart';
 
 /// Centralized service managing the lifecycle and connectivity of the Supabase Client
@@ -27,10 +29,7 @@ class SupabaseService {
   }
 
   /// Initialize Supabase using environment-specific AppConfig (singleflight/idempotent).
-  static Future<bool> initialize({
-    String? url,
-    String? publishableKey,
-  }) async {
+  static Future<bool> initialize({String? url, String? publishableKey}) async {
     if (_initialized && url == null && publishableKey == null) {
       return true;
     }
@@ -48,7 +47,9 @@ class SupabaseService {
     final targetKey = publishableKey ?? AppConfig.supabasePublishableKey;
 
     if (targetUrl.isEmpty || targetKey.isEmpty) {
-      debugPrint('[SupabaseService] Skipping initialization: missing URL or publishable key');
+      debugPrint(
+        '[SupabaseService] Skipping initialization: missing URL or publishable key',
+      );
       return false;
     }
 
@@ -60,7 +61,9 @@ class SupabaseService {
           debug: kDebugMode,
         );
         _initialized = true;
-        debugPrint('[SupabaseService] Successfully initialized connected to $targetUrl');
+        debugPrint(
+          '[SupabaseService] Successfully initialized connected to $targetUrl',
+        );
         return true;
       } catch (e) {
         debugPrint('[SupabaseService] Initialization error: $e');

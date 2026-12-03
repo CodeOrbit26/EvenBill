@@ -9,6 +9,7 @@ import '../../core/theme/app_typography.dart';
 import '../../core/widgets/avatars/user_avatar.dart';
 import '../../core/widgets/financial/expense_row.dart';
 import '../../core/widgets/financial/amount_display.dart';
+import '../../core/widgets/dialogs/evenbill_bottom_sheet.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/widgets/feedback/empty_state_view.dart';
 import '../../core/widgets/feedback/error_state_view.dart';
@@ -1433,47 +1434,36 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     );
   }
 
-  void _confirmRevokeInvitation(
+  Future<void> _confirmRevokeInvitation(
     BuildContext context,
     GroupInvitationModel inv,
     VoidCallback onSuccess,
-  ) {
-    showDialog(
+  ) async {
+    final confirmed = await showEvenBillConfirmationSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Revoke Invitation?'),
-        content: Text(
+      icon: Icons.unsubscribe_outlined,
+      title: 'Revoke Invitation?',
+      message:
           'Are you sure you want to cancel the invitation for ${inv.email}?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Back'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.negative(
-                Theme.of(ctx).brightness == Brightness.dark,
-              ),
-            ),
-            onPressed: () async {
-              Navigator.pop(ctx);
-              try {
-                await Injection.groupRepository.revokeInvitation(inv.id);
-                AppSnackbar.showSuccess(
-                  context,
-                  'Invitation for ${inv.email} revoked.',
-                );
-                onSuccess();
-              } catch (e) {
-                AppSnackbar.showError(context, 'Failed to revoke: $e');
-              }
-            },
-            child: const Text('Revoke', style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
+      cancelLabel: 'Back',
+      confirmLabel: 'Revoke',
+      isDestructive: true,
     );
+    if (!confirmed || !context.mounted) return;
+    try {
+      await Injection.groupRepository.revokeInvitation(inv.id);
+      if (context.mounted) {
+        AppSnackbar.showSuccess(
+          context,
+          'Invitation for ${inv.email} revoked.',
+        );
+      }
+      onSuccess();
+    } catch (e) {
+      if (context.mounted) {
+        AppSnackbar.showError(context, 'Failed to revoke: $e');
+      }
+    }
   }
 
   void _showGroupOptions(BuildContext context) {
@@ -1507,7 +1497,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     );
   }
 
-  void _confirmLeaveGroup(BuildContext context) {
+  Future<void> _confirmLeaveGroup(BuildContext context) async {
     final activeGroup = _groupDetail?.group ?? widget.group;
     final uid = _currentUserId;
     if (uid == null || uid.isEmpty) return;
@@ -1519,53 +1509,61 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
         activeOwners.length <= 1 &&
         members.length > 1;
 
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Leave Group?'),
-        content: Text(
-          isSoleOwnerWithOthers
-              ? 'You are the only active owner of "${activeGroup.name}". Archive or delete the group from Group Settings instead of leaving while other members remain.'
-              : 'Are you sure you want to leave "${activeGroup.name}"? Any unsettled balances in this group will remain recorded on the ledger.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          if (!isSoleOwnerWithOthers)
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.negative(
-                  Theme.of(ctx).brightness == Brightness.dark,
-                ),
-              ),
-              onPressed: () async {
-                Navigator.pop(ctx);
-                try {
-                  await Injection.groupRepository.removeGroupMember(
-                    groupId: activeGroup.id,
-                    userId: uid,
-                  );
-                  Injection.dataCache.onGroupDeleted(activeGroup.id);
-                  if (context.mounted) {
-                    AppSnackbar.showInfo(
-                      context,
-                      'You left ${activeGroup.name}.',
-                    );
-                    widget.onBack();
-                  }
-                } catch (e) {
-                  if (context.mounted) {
-                    AppSnackbar.showError(context, 'Failed to leave group: $e');
-                  }
-                }
-              },
-              child: const Text('Leave', style: TextStyle(color: Colors.white)),
+    if (isSoleOwnerWithOthers) {
+      await showEvenBillBottomSheet<void>(
+        context: context,
+        builder: (ctx) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const EvenBillBottomSheetHeader(
+              icon: Icons.admin_panel_settings_outlined,
+              title: 'Cannot Leave Group Yet',
             ),
-        ],
-      ),
+            const SizedBox(height: 10),
+            Text(
+              'You are the only active owner of "${activeGroup.name}". Archive or delete the group from Group Settings instead of leaving while other members remain.',
+              style: const TextStyle(fontSize: 14, height: 1.45),
+            ),
+            const SizedBox(height: 18),
+            SizedBox(
+              height: 46,
+              child: ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Got it'),
+              ),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final confirmed = await showEvenBillConfirmationSheet(
+      context: context,
+      icon: Icons.exit_to_app_rounded,
+      title: 'Leave Group?',
+      message:
+          'Are you sure you want to leave "${activeGroup.name}"? Any unsettled balances in this group will remain recorded on the ledger.',
+      confirmLabel: 'Leave',
+      isDestructive: true,
     );
+    if (!confirmed || !context.mounted) return;
+    try {
+      await Injection.groupRepository.removeGroupMember(
+        groupId: activeGroup.id,
+        userId: uid,
+      );
+      Injection.dataCache.onGroupDeleted(activeGroup.id);
+      if (context.mounted) {
+        AppSnackbar.showInfo(context, 'You left ${activeGroup.name}.');
+        widget.onBack();
+      }
+    } catch (e) {
+      if (context.mounted) {
+        AppSnackbar.showError(context, 'Failed to leave group: $e');
+      }
+    }
   }
 
   void _openMembersScreen(BuildContext context) {
@@ -2123,46 +2121,32 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     );
   }
 
-  void _confirmDeleteGroup(BuildContext context) {
-    showDialog(
+  Future<void> _confirmDeleteGroup(BuildContext context) async {
+    final confirmed = await showEvenBillConfirmationSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Group?'),
-        content: Text(
+      icon: Icons.delete_forever_outlined,
+      title: 'Delete Group?',
+      message:
           'Are you sure you want to archive "${widget.group.name}"? This action cannot be undone.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.negative(
-                Theme.of(ctx).brightness == Brightness.dark,
-              ),
-            ),
-            onPressed: () async {
-              Navigator.pop(ctx);
-              try {
-                await Injection.groupRepository.deleteGroup(widget.group.id);
-                Injection.dataCache.onGroupDeleted(widget.group.id);
-                if (context.mounted) {
-                  AppSnackbar.showSuccess(
-                    context,
-                    'Group "${widget.group.name}" archived.',
-                  );
-                  widget.onBack();
-                }
-              } catch (e) {
-                AppSnackbar.showError(context, 'Failed to delete group: $e');
-              }
-            },
-            child: const Text('Delete', style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
+      confirmLabel: 'Delete',
+      isDestructive: true,
     );
+    if (!confirmed || !context.mounted) return;
+    try {
+      await Injection.groupRepository.deleteGroup(widget.group.id);
+      Injection.dataCache.onGroupDeleted(widget.group.id);
+      if (context.mounted) {
+        AppSnackbar.showSuccess(
+          context,
+          'Group "${widget.group.name}" archived.',
+        );
+        widget.onBack();
+      }
+    } catch (e) {
+      if (context.mounted) {
+        AppSnackbar.showError(context, 'Failed to delete group: $e');
+      }
+    }
   }
 
   @override
@@ -2334,33 +2318,43 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                       tooltip: 'Filter group expenses',
                       onPressed: () => _showFilterSheet(context),
                     ),
-                    PopupMenuButton<String>(
+                    IconButton(
                       icon: const Icon(Icons.sort_rounded, size: 20),
                       tooltip: 'Sort expenses',
-                      initialValue: _sortBy,
-                      onSelected: (value) {
-                        if (value == _sortBy) return;
-                        setState(() => _sortBy = value);
-                        _reloadFilteredExpenses();
+                      onPressed: () async {
+                        final selected = await showEvenBillOptionsSheet<String>(
+                          context: context,
+                          title: 'Sort Expenses',
+                          icon: Icons.sort_rounded,
+                          selectedValue: _sortBy,
+                          options: const [
+                            EvenBillSheetOption(
+                              value: 'date_desc',
+                              label: 'Newest first',
+                              icon: Icons.schedule_rounded,
+                            ),
+                            EvenBillSheetOption(
+                              value: 'date_asc',
+                              label: 'Oldest first',
+                              icon: Icons.history_rounded,
+                            ),
+                            EvenBillSheetOption(
+                              value: 'amount_desc',
+                              label: 'Highest amount',
+                              icon: Icons.arrow_upward_rounded,
+                            ),
+                            EvenBillSheetOption(
+                              value: 'amount_asc',
+                              label: 'Lowest amount',
+                              icon: Icons.arrow_downward_rounded,
+                            ),
+                          ],
+                        );
+                        if (selected != null && selected != _sortBy) {
+                          setState(() => _sortBy = selected);
+                          _reloadFilteredExpenses();
+                        }
                       },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(
-                          value: 'date_desc',
-                          child: Text('Newest first'),
-                        ),
-                        PopupMenuItem(
-                          value: 'date_asc',
-                          child: Text('Oldest first'),
-                        ),
-                        PopupMenuItem(
-                          value: 'amount_desc',
-                          child: Text('Highest amount'),
-                        ),
-                        PopupMenuItem(
-                          value: 'amount_asc',
-                          child: Text('Lowest amount'),
-                        ),
-                      ],
                     ),
                   ],
                 ),

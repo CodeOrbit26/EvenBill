@@ -41,8 +41,11 @@ class GroupInvitationModel {
     );
   }
 
-  bool get isPending => status == 'PENDING' && expiresAt.isAfter(DateTime.now());
-  bool get isExpired => status == 'EXPIRED' || (status == 'PENDING' && expiresAt.isBefore(DateTime.now()));
+  bool get isPending =>
+      status == 'PENDING' && expiresAt.isAfter(DateTime.now());
+  bool get isExpired =>
+      status == 'EXPIRED' ||
+      (status == 'PENDING' && expiresAt.isBefore(DateTime.now()));
   bool get isAccepted => status == 'ACCEPTED';
   bool get isRevoked => status == 'REVOKED';
 
@@ -74,4 +77,3 @@ class GroupInvitationModel {
     );
   }
 }
-

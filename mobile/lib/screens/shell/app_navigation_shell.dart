@@ -10,6 +10,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/widgets/logo/evenbill_logo.dart';
+import '../../core/models/entitlement_model.dart';
 import '../../core/models/group_model.dart';
 import '../../core/models/friend_model.dart';
 import '../../core/models/expense_model.dart';
@@ -65,6 +66,7 @@ class _AppNavigationShellState extends State<AppNavigationShell>
 
   // Active Sub-screen State
   UserModel? _currentUser;
+  EntitlementModel? _entitlement;
   GroupModel? _selectedGroup;
   FriendModel? _selectedFriend;
   ExpenseModel? _selectedExpense;
@@ -100,12 +102,14 @@ class _AppNavigationShellState extends State<AppNavigationShell>
     _currentIndex = widget.initialTabIndex.clamp(0, 2);
     WidgetsBinding.instance.addObserver(this);
     _currentUser = Injection.dataCache.cachedProfile;
+    _entitlement = Injection.dataCache.cachedEntitlement;
     _activeCurrency = Injection.currencyPreference.current;
     _groupLoadStatus = Injection.dataCache.groupLoadStatus;
     _unreadNotifications = Injection.dataCache.unreadNotificationsCount;
     Injection.currencyPreference.notifier.addListener(_onCurrencyPrefChanged);
     Injection.dataCache.groupStatusNotifier.addListener(_onGroupStatusChanged);
     Injection.dataCache.overviewVersion.addListener(_syncCachedUserProfile);
+    Injection.dataCache.entitlementNotifier.addListener(_onEntitlementChanged);
     Injection.dataCache.unreadNotificationsNotifier.addListener(
       _onUnreadChanged,
     );
@@ -115,6 +119,7 @@ class _AppNavigationShellState extends State<AppNavigationShell>
     );
     PushNotificationService.setOnNotificationTap(_handlePushNotificationTap);
     _loadUserCurrency();
+    unawaited(_refreshEntitlementInBackground());
     // Defer low-priority unread count and push sync until Groups settle (or 350ms fallback)
     // so critical balance sync lands first without competing on cold starts.
     if (Injection.dataCache.hasInitialOverviewSettled) {
@@ -137,8 +142,54 @@ class _AppNavigationShellState extends State<AppNavigationShell>
     if (state == AppLifecycleState.resumed && mounted) {
       _syncCachedUserProfile();
       _refreshUnreadCount();
+      unawaited(_refreshEntitlementInBackground());
       unawaited(_syncPushRegistrationInBackground());
     }
+  }
+
+  bool get _canUseVoice =>
+      (_entitlement?.isPro ?? false) && (_entitlement?.voiceEnabled ?? false);
+
+  bool get _canUseScanAndPay =>
+      (_entitlement?.isPro ?? false) &&
+      (_entitlement?.scanAndPayEnabled ?? false);
+
+  void _onEntitlementChanged() {
+    final next = Injection.dataCache.cachedEntitlement;
+    if (!mounted || next == _entitlement) return;
+    setState(() {
+      _entitlement = next;
+      if (!_canUseVoice && (_isVoiceOverlayOpen || _isHoldingVoiceFab)) {
+        _isVoiceOverlayOpen = false;
+        _isHoldingVoiceFab = false;
+      }
+      if (!_canUseScanAndPay && _isScanningAndPaying) {
+        _isScanningAndPaying = false;
+      }
+    });
+  }
+
+  Future<void> _refreshEntitlementInBackground() async {
+    try {
+      final ent = await Injection.dataCache.deduplicate<EntitlementModel>(
+        'profile:entitlements',
+        () => Injection.subscriptionRepository.getEntitlements().timeout(
+          const Duration(seconds: 12),
+        ),
+      );
+      Injection.dataCache.setEntitlement(ent);
+      if (mounted && _entitlement != ent) {
+        setState(() => _entitlement = ent);
+      }
+    } catch (_) {}
+  }
+
+  void _requestScanAndPay() {
+    if (!_canUseScanAndPay) {
+      setState(() => _isOpenPaywall = true);
+      return;
+    }
+    setState(() => _isScanningAndPaying = true);
   }
 
   void _syncCachedUserProfile() {
@@ -186,6 +237,9 @@ class _AppNavigationShellState extends State<AppNavigationShell>
       _onGroupStatusChanged,
     );
     Injection.dataCache.overviewVersion.removeListener(_syncCachedUserProfile);
+    Injection.dataCache.entitlementNotifier.removeListener(
+      _onEntitlementChanged,
+    );
     Injection.dataCache.unreadNotificationsNotifier.removeListener(
       _onUnreadChanged,
     );
@@ -209,11 +263,19 @@ class _AppNavigationShellState extends State<AppNavigationShell>
   }
 
   void _handleVoiceQuickTap() {
+    if (!_canUseVoice) {
+      setState(() => _isOpenPaywall = true);
+      return;
+    }
     _ensureVoiceController();
     setState(() => _isVoiceOverlayOpen = true);
   }
 
   void _handleVoiceHoldStart() {
+    if (!_canUseVoice) {
+      setState(() => _isOpenPaywall = true);
+      return;
+    }
     final controller = _ensureVoiceController();
     setState(() {
       _isVoiceOverlayOpen = true;
@@ -784,6 +846,13 @@ class _AppNavigationShellState extends State<AppNavigationShell>
     if (_isOpenPaywall) {
       return ProPaywallScreen(
         onBack: () => setState(() => _isOpenPaywall = false),
+        onUpgradeSuccess: () {
+          unawaited(_refreshEntitlementInBackground());
+          setState(() {
+            _entitlement = Injection.dataCache.cachedEntitlement;
+            _isOpenPaywall = false;
+          });
+        },
       );
     }
 
@@ -801,6 +870,17 @@ class _AppNavigationShellState extends State<AppNavigationShell>
     }
 
     if (_isScanningAndPaying) {
+      if (!_canUseScanAndPay) {
+        return ProPaywallScreen(
+          onBack: () => setState(() => _isScanningAndPaying = false),
+          onUpgradeSuccess: () {
+            unawaited(_refreshEntitlementInBackground());
+            setState(
+              () => _entitlement = Injection.dataCache.cachedEntitlement,
+            );
+          },
+        );
+      }
       return ScanAndPayScreen(
         onBack: () => setState(() => _isScanningAndPaying = false),
         defaultCurrency: _activeCurrency,
@@ -871,7 +951,9 @@ class _AppNavigationShellState extends State<AppNavigationShell>
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final showVoiceFab =
-        _currentIndex != 2 && (!_isVoiceOverlayOpen || _isHoldingVoiceFab);
+        _canUseVoice &&
+        _currentIndex != 2 &&
+        (!_isVoiceOverlayOpen || _isHoldingVoiceFab);
     final showAddExpenseFab =
         _currentIndex != 2 &&
         _groupLoadStatus == GroupLoadStatus.loadedHasGroups &&
@@ -922,7 +1004,7 @@ class _AppNavigationShellState extends State<AppNavigationShell>
       body: Stack(
         children: [
           _buildTabContent(),
-          if (_isVoiceOverlayOpen) ...[
+          if (_canUseVoice && _isVoiceOverlayOpen) ...[
             Positioned.fill(
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
@@ -979,28 +1061,29 @@ class _AppNavigationShellState extends State<AppNavigationShell>
           ],
         ],
       ),
-      floatingActionButton: showVoiceFab
+      floatingActionButton: (showVoiceFab || showAddExpenseFab)
           ? Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                HoldToTalkVoiceFab(
-                  isHolding: _isHoldingVoiceFab,
-                  onQuickTap: _handleVoiceQuickTap,
-                  onHoldStart: _handleVoiceHoldStart,
-                  onHoldEnd: _handleVoiceHoldEnd,
-                  onHoldCancel: _handleVoiceHoldCancel,
-                ),
+                if (showVoiceFab)
+                  HoldToTalkVoiceFab(
+                    isHolding: _isHoldingVoiceFab,
+                    onQuickTap: _handleVoiceQuickTap,
+                    onHoldStart: _handleVoiceHoldStart,
+                    onHoldEnd: _handleVoiceHoldEnd,
+                    onHoldCancel: _handleVoiceHoldCancel,
+                  ),
                 if (showAddExpenseFab)
                   Visibility(
-                    visible: !_isVoiceOverlayOpen,
+                    visible: !(_canUseVoice && _isVoiceOverlayOpen),
                     maintainSize: true,
                     maintainAnimation: true,
                     maintainState: true,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const SizedBox(height: 12),
+                        if (showVoiceFab) const SizedBox(height: 12),
                         FloatingActionButton.extended(
                           key: const Key('add_expense_fab'),
                           heroTag: 'add_expense_fab',
@@ -1078,7 +1161,8 @@ class _AppNavigationShellState extends State<AppNavigationShell>
             onExpenseTap: (exp) => setState(() => _selectedExpense = exp),
             onGroupTap: (grp) => setState(() => _selectedGroup = grp),
             onSettleUpTap: () => _openSettlement(),
-            onScanReceiptTap: () => setState(() => _isScanningAndPaying = true),
+            showScanAndPay: _canUseScanAndPay,
+            onScanReceiptTap: _canUseScanAndPay ? _requestScanAndPay : null,
             onAddExpenseTap: () => _requestAddExpense(),
             onSessionExpired: widget.onSignOut,
             onCurrencyChanged: (curr) {
@@ -1095,6 +1179,8 @@ class _AppNavigationShellState extends State<AppNavigationShell>
           child: GroupsListScreen(
             defaultCurrency: _activeCurrency,
             isTabActive: _currentIndex == 1,
+            showScanAndPay: _canUseScanAndPay,
+            onScanAndPayTap: _canUseScanAndPay ? _requestScanAndPay : null,
             onGroupTap: (grp) => setState(() => _selectedGroup = grp),
             onFriendTap: (friend) => setState(() => _selectedFriend = friend),
             onActivityTap: () => setState(() => _isOpenNotifications = true),

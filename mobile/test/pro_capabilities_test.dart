@@ -112,15 +112,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Open currency popup menu
-      final currencyAction = find.byType(PopupMenuButton<String>);
+      // Open currency bottom sheet selector
+      final currencyAction = find.byTooltip('Change Currency');
       expect(currencyAction, findsOneWidget);
 
       await tester.tap(currencyAction);
       await tester.pumpAndSettle();
 
       // Select EUR
-      final eurItem = find.text('EUR (€)').last;
+      final eurItem = find.text('EUR - Euro');
       await tester.tap(eurItem);
       await tester.pumpAndSettle();
 
