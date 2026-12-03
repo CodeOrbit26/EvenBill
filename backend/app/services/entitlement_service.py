@@ -39,6 +39,8 @@ class FeatureKey:
     SAVED_SPLIT_TEMPLATES = "SAVED_SPLIT_TEMPLATES"
     AD_FREE = "AD_FREE"
     BANK_IMPORT = "BANK_IMPORT"
+    VOICE_ASSISTANT = "VOICE_ASSISTANT"
+    SCAN_AND_PAY = "SCAN_AND_PAY"
 
 
 class PlanTier:
@@ -698,6 +700,27 @@ class EntitlementService:
         return bool(feature_map.get(feature_key, resolved_plan == PlanTier.PRO))
 
     @classmethod
+    async def ensure_voice_entitlement(cls, db: AsyncSession, user: User) -> str:
+        """Enforce Pro entitlement + enabled VOICE_ASSISTANT plan feature on backend Voice APIs."""
+        details = await cls.get_effective_subscription_details(db, user)
+        if not details["is_pro"]:
+            raise FeatureLockedException(
+                feature_key=FeatureKey.VOICE_ASSISTANT,
+                detail="EvenBill Voice requires an active EvenBill Pro subscription.",
+                plan=details["plan"],
+                permitted_next_action="Upgrade to EvenBill Pro to unlock EvenBill Voice.",
+            )
+        config = await cls.get_plan_configuration(db)
+        if not bool(config["pro_features"].get(FeatureKey.VOICE_ASSISTANT, True)):
+            raise FeatureLockedException(
+                feature_key=FeatureKey.VOICE_ASSISTANT,
+                detail="EvenBill Voice is currently disabled for your plan.",
+                plan=details["plan"],
+                permitted_next_action="Upgrade or check active plan features to access EvenBill Voice.",
+            )
+        return details["plan"]
+
+    @classmethod
     async def check_expense_creation_allowance(
         cls,
         db: AsyncSession,
@@ -913,6 +936,10 @@ class EntitlementService:
         return {
             "plan": plan,
             "is_pro": is_pro,
+            "voice_enabled": bool(is_pro and plan_features.get(FeatureKey.VOICE_ASSISTANT, is_pro)),
+            "scan_and_pay_enabled": bool(
+                is_pro and plan_features.get(FeatureKey.SCAN_AND_PAY, is_pro)
+            ),
             "status": details["status"],
             "entitlement_source": details["entitlement_source"],
             "is_lifetime": details["is_lifetime"],
@@ -980,6 +1007,16 @@ class EntitlementService:
                     "enabled": bool(plan_features.get(FeatureKey.BANK_IMPORT, is_pro)),
                     "provider_approved": False,
                     "supported_jurisdictions": ["US", "GB", "EU"],
+                },
+                FeatureKey.VOICE_ASSISTANT: {
+                    "enabled": bool(
+                        is_pro and plan_features.get(FeatureKey.VOICE_ASSISTANT, is_pro)
+                    ),
+                },
+                FeatureKey.SCAN_AND_PAY: {
+                    "enabled": bool(
+                        is_pro and plan_features.get(FeatureKey.SCAN_AND_PAY, is_pro)
+                    ),
                 },
             },
             "upgrade_options": [

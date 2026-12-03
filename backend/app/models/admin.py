@@ -186,13 +186,15 @@ DEFAULT_FREE_FEATURES_JSON = (
     '{"RECEIPT_OCR": false, "CROSS_GROUP_SIMPLIFICATION": false, '
     '"ADVANCED_ANALYTICS_EXPORT": true, "RECURRING_EXPENSES": true, '
     '"MULTI_CURRENCY_CONVERSION": true, "SEARCH_AND_FILTER": false, '
-    '"SAVED_SPLIT_TEMPLATES": false, "AD_FREE": false, "BANK_IMPORT": false}'
+    '"SAVED_SPLIT_TEMPLATES": false, "AD_FREE": false, "BANK_IMPORT": false, '
+    '"VOICE_ASSISTANT": false, "SCAN_AND_PAY": false}'
 )
 DEFAULT_PRO_FEATURES_JSON = (
     '{"RECEIPT_OCR": true, "CROSS_GROUP_SIMPLIFICATION": true, '
     '"ADVANCED_ANALYTICS_EXPORT": true, "RECURRING_EXPENSES": true, '
     '"MULTI_CURRENCY_CONVERSION": true, "SEARCH_AND_FILTER": true, '
-    '"SAVED_SPLIT_TEMPLATES": true, "AD_FREE": true, "BANK_IMPORT": true}'
+    '"SAVED_SPLIT_TEMPLATES": true, "AD_FREE": true, "BANK_IMPORT": true, '
+    '"VOICE_ASSISTANT": true, "SCAN_AND_PAY": true}'
 )
 DEFAULT_DURATION_PRESETS_JSON = '["30d", "90d", "1y", "lifetime"]'
 

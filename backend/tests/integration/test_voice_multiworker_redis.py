@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.rate_limit import SlidingWindowRateLimiter, limiter
 from app.core.redis_store import RedisSharedStore, SharedStoreUnavailableError, shared_store
-from app.models.user import User
+from app.models.user import User, Subscription
 from app.services.entitlement_service import EntitlementService, FeatureLockedException
 from app.services.voice_service import VoiceSessionService
 
@@ -209,7 +209,7 @@ def _openai_ok_transport(hangup_urls: Optional[List[str]] = None) -> httpx.MockT
     return httpx.MockTransport(handler)
 
 
-async def _create_db_user(db_session: AsyncSession, email: str) -> User:
+async def _create_db_user(db_session: AsyncSession, email: str, *, pro: bool = True) -> User:
     user = User(
         id=str(uuid.uuid4()),
         email=email,
@@ -219,6 +219,13 @@ async def _create_db_user(db_session: AsyncSession, email: str) -> User:
         is_verified=True,
     )
     db_session.add(user)
+    db_session.add(
+        Subscription(
+            user_id=user.id,
+            tier="PRO_MONTHLY" if pro else "FREE",
+            status="ACTIVE",
+        )
+    )
     await db_session.commit()
     await db_session.refresh(user)
     return user
@@ -234,7 +241,7 @@ async def test_four_simulated_workers_share_sessions_quotas_and_rate_limits_ci_s
     (zero shared Python memory). Verifies cross-worker lifecycle, concurrency, and rollback.
     """
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-worker-ci-secret-1234567890")
-    monkeypatch.setattr(settings, "VOICE_FREE_DAILY_SESSION_LIMIT", 3)
+    monkeypatch.setattr(settings, "VOICE_PRO_DAILY_SESSION_LIMIT", 3)
     monkeypatch.setattr(settings, "VOICE_RATE_LIMIT_MAX_REQUESTS", 20)
 
     mock_redis = _AtomicSharedMockRedis()
@@ -300,10 +307,24 @@ async def test_four_simulated_workers_share_sessions_quotas_and_rate_limits_ci_s
     #    limit is 3 -> at most 2 more succeed and 6 fail with FeatureLockedException!
     #    Patch plan lookup to avoid concurrent SQLite :memory: StaticPool contention in test harness
     #    while all 4 workers execute Redis quota Lua + OpenAI + session writes concurrently.
-    async def _free_plan(_db, _u):
-        return "FREE"
+    async def _pro_plan_details(_db, _u):
+        return {
+            "plan": "PRO",
+            "is_pro": True,
+            "status": "ACTIVE",
+            "entitlement_source": "SUBSCRIPTION",
+            "is_lifetime": False,
+            "effective_expires_at": None,
+        }
 
-    monkeypatch.setattr(EntitlementService, "get_user_plan", _free_plan)
+    async def _pro_plan_cfg(_db):
+        return {
+            "pro_features": {"VOICE_ASSISTANT": True},
+            "free_features": {"VOICE_ASSISTANT": False},
+        }
+
+    monkeypatch.setattr(EntitlementService, "get_effective_subscription_details", _pro_plan_details)
+    monkeypatch.setattr(EntitlementService, "get_plan_configuration", _pro_plan_cfg)
     results = await asyncio.gather(
         *[
             workers[i % 4].create_realtime_session(db_session, owner)
@@ -316,12 +337,11 @@ async def test_four_simulated_workers_share_sessions_quotas_and_rate_limits_ci_s
     assert len(successes) == 2
     assert len(locked) == 6
 
-    # 4. Pro upgrade immediately raises ceiling on another worker
+    # 4. Raising Pro ceiling allows creating another session cleanly
     monkeypatch.undo()
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-worker-ci-secret-1234567890")
-    monkeypatch.setattr(settings, "VOICE_FREE_DAILY_SESSION_LIMIT", 3)
+    monkeypatch.setattr(settings, "VOICE_PRO_DAILY_SESSION_LIMIT", 10)
     monkeypatch.setattr(settings, "VOICE_RATE_LIMIT_MAX_REQUESTS", 20)
-    await EntitlementService.override_subscription(db_session, str(owner.id), "PRO_MONTHLY", "ACTIVE")
     await db_session.refresh(owner, attribute_names=["subscriptions"])
     pro_sess = await workers[3].create_realtime_session(db_session, owner)
     assert pro_sess["quota"]["plan"] == "PRO"
@@ -379,6 +399,12 @@ async def test_production_fails_safely_when_redis_missing_localhost_or_unreachab
     )
     assert login.status_code == 200
     headers = {"Authorization": f"Bearer {login.json()['data']['access_token']}"}
+    up = await client.post(
+        "/api/v1/subscriptions/mock-upgrade",
+        headers=headers,
+        json={"tier": "PRO_MONTHLY"},
+    )
+    assert up.status_code == 200
 
     # Case 1: Production environment accidentally configured with localhost REDIS_URL -> 503
     monkeypatch.setattr(settings, "ENVIRONMENT", "production")
@@ -458,6 +484,12 @@ async def test_http_endpoints_coordinate_across_simulated_workers(
         json={"email": "voice_http_mw@evenbill.app", "password": "VoicePassword123!"},
     )
     headers = {"Authorization": f"Bearer {login.json()['data']['access_token']}"}
+    up = await client.post(
+        "/api/v1/subscriptions/mock-upgrade",
+        headers=headers,
+        json={"tier": "PRO_MONTHLY"},
+    )
+    assert up.status_code == 200
 
     original_svc = voice_endpoint.voice_session_service
     try:
@@ -510,7 +542,7 @@ async def test_live_redis_multiworker_lua_atomic_operations(
 
     prefix = f"test:live_mw:{uuid.uuid4().hex[:8]}"
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-live-redis-test-123456")
-    monkeypatch.setattr(settings, "VOICE_FREE_DAILY_SESSION_LIMIT", 2)
+    monkeypatch.setattr(settings, "VOICE_PRO_DAILY_SESSION_LIMIT", 2)
     monkeypatch.setattr(settings, "VOICE_RATE_LIMIT_MAX_REQUESTS", 20)
 
     try:
@@ -526,12 +558,26 @@ async def test_live_redis_multiworker_lua_atomic_operations(
             for _ in range(4)
         ]
 
-        user = await _create_db_user(db_session, "live_redis_mw@evenbill.app")
+        user = await _create_db_user(db_session, "live_redis_mw@evenbill.app", pro=True)
 
-        async def _free_plan_live(_db, _u):
-            return "FREE"
+        async def _pro_details_live(_db, _u):
+            return {
+                "plan": "PRO",
+                "is_pro": True,
+                "status": "ACTIVE",
+                "entitlement_source": "SUBSCRIPTION",
+                "is_lifetime": False,
+                "effective_expires_at": None,
+            }
 
-        monkeypatch.setattr(EntitlementService, "get_user_plan", _free_plan_live)
+        async def _pro_cfg_live(_db):
+            return {
+                "pro_features": {"VOICE_ASSISTANT": True},
+                "free_features": {"VOICE_ASSISTANT": False},
+            }
+
+        monkeypatch.setattr(EntitlementService, "get_effective_subscription_details", _pro_details_live)
+        monkeypatch.setattr(EntitlementService, "get_plan_configuration", _pro_cfg_live)
 
         # Launch 5 concurrent session requests across 4 distinct worker services against real Redis
         results = await asyncio.gather(

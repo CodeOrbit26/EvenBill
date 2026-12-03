@@ -25,6 +25,11 @@ from app.models.notification_preference import NotificationPreference
 from app.models.push_device_token import PushDeviceToken
 from app.models.exchange_rate import ExchangeRateSnapshot
 from app.models.admin import AdminSubscriptionGrant, AdminAuditLog, PlanConfiguration
+from app.models.support import (
+    AccountDeletionJob,
+    SupportReport,
+    SupportReportAttachment,
+)
 
 __all__ = [
     "Base",
@@ -59,4 +64,7 @@ __all__ = [
     "AdminSubscriptionGrant",
     "AdminAuditLog",
     "PlanConfiguration",
+    "SupportReport",
+    "SupportReportAttachment",
+    "AccountDeletionJob",
 ]

@@ -22,6 +22,8 @@ class Profile(Base):
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     phone_number: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     avatar_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    google_avatar_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    avatar_storage_key: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     default_currency: Mapped[str] = mapped_column(String(3), default="USD", nullable=False)
     timezone: Mapped[Optional[str]] = mapped_column(String(64), default="Asia/Kolkata", nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
@@ -29,6 +31,9 @@ class Profile(Base):
     is_pro: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     mfa_secret: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    session_valid_after: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

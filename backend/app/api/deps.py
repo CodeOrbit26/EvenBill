@@ -4,7 +4,8 @@ Handles token extraction, Supabase JWKS cryptographic verification, and user res
 """
 
 from datetime import datetime, timezone
-from typing import AsyncGenerator, Optional
+import hashlib
+from typing import AsyncGenerator, List, Optional
 import logging
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -16,7 +17,7 @@ from app.core.config import settings
 from app.core.supabase_jwt import SupabaseJWTVerifier
 from app.db.session import get_db
 from app.models.notification_preference import NotificationPreference
-from app.models.user import User, Subscription
+from app.models.user import User, Subscription, RevokedToken
 from app.models.admin import AdminSubscriptionGrant
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,11 @@ async def _load_user_with_claims(
     token_has_password: Optional[bool] = None,
     token_email: Optional[str] = None,
     token_email_verified: Optional[bool] = None,
+    token_iat: Optional[float] = None,
+    token_auth_time: Optional[float] = None,
+    token_providers: Optional[List[str]] = None,
+    token_revocation_id: Optional[str] = None,
+    token_exp: Optional[float] = None,
 ) -> Optional[User]:
     """Load User with required relationships eagerly and optionally stamp transient token claims."""
     stmt = (
@@ -47,6 +53,11 @@ async def _load_user_with_claims(
         setattr(loaded, "_token_has_password", token_has_password)
         setattr(loaded, "_token_email", token_email)
         setattr(loaded, "_token_email_verified", token_email_verified)
+        setattr(loaded, "_token_iat", token_iat)
+        setattr(loaded, "_token_auth_time", token_auth_time)
+        setattr(loaded, "_token_providers", token_providers or [])
+        setattr(loaded, "_token_revocation_id", token_revocation_id)
+        setattr(loaded, "_token_exp", token_exp)
     return loaded
 
 
@@ -110,6 +121,11 @@ async def _ensure_notification_preferences_exist(
     token_has_password: bool,
     token_email: Optional[str],
     token_email_verified: bool,
+    token_iat: Optional[float] = None,
+    token_auth_time: Optional[float] = None,
+    token_providers: Optional[List[str]] = None,
+    token_revocation_id: Optional[str] = None,
+    token_exp: Optional[float] = None,
 ) -> User:
     """
     Idempotently initializes default notification preferences and returns a fresh
@@ -152,6 +168,11 @@ async def _ensure_notification_preferences_exist(
         token_has_password=token_has_password,
         token_email=token_email,
         token_email_verified=token_email_verified,
+        token_iat=token_iat,
+        token_auth_time=token_auth_time,
+        token_providers=token_providers,
+        token_revocation_id=token_revocation_id,
+        token_exp=token_exp,
     )
     return reloaded or user
 
@@ -218,6 +239,19 @@ async def get_current_user(
                         break
 
     token_provider = app_meta.get("provider")
+    raw_providers = app_meta.get("providers") or []
+    if isinstance(raw_providers, str):
+        raw_providers = [raw_providers]
+    providers_list: List[str] = [
+        str(p).strip().lower()
+        for p in raw_providers
+        if isinstance(p, str) and p.strip()
+    ]
+    if isinstance(token_provider, str) and token_provider.strip():
+        tp_norm = token_provider.strip().lower()
+        if tp_norm not in providers_list:
+            providers_list = [tp_norm, *providers_list]
+
     token_email = clean_primary_token_email or clean_meta_email or identity_email
     raw_meta_name = (
         user_meta.get("full_name")
@@ -232,8 +266,45 @@ async def get_current_user(
     raw_meta_avatar = user_meta.get("avatar_url") or user_meta.get("picture")
     clean_meta_avatar = (
         str(raw_meta_avatar).strip()[:512]
-        if isinstance(raw_meta_avatar, str) and raw_meta_avatar.strip()
+        if isinstance(raw_meta_avatar, str)
+        and raw_meta_avatar.strip().lower().startswith("https://")
         else None
+    )
+    google_identity_avatar = None
+    if isinstance(identities, list):
+        for item in identities:
+            if isinstance(item, dict) and str(item.get("provider") or "").lower() == "google":
+                id_data = item.get("identity_data")
+                if isinstance(id_data, dict):
+                    cand = id_data.get("picture") or id_data.get("avatar_url")
+                    if isinstance(cand, str) and cand.strip().lower().startswith("https://"):
+                        google_identity_avatar = cand.strip()[:512]
+                        break
+    clean_google_avatar = google_identity_avatar or (
+        clean_meta_avatar
+        if ("google" in providers_list or str(token_provider or "").lower() == "google")
+        else None
+    )
+
+    raw_iat = payload.get("iat")
+    token_iat: Optional[float] = None
+    if isinstance(raw_iat, (int, float)):
+        token_iat = float(raw_iat)
+    elif isinstance(raw_iat, str) and raw_iat.strip().isdigit():
+        token_iat = float(int(raw_iat.strip()))
+
+    raw_auth_time = payload.get("auth_time")
+    token_auth_time: Optional[float] = None
+    if isinstance(raw_auth_time, (int, float)):
+        token_auth_time = float(raw_auth_time)
+
+    raw_exp = payload.get("exp")
+    token_exp: Optional[float] = float(raw_exp) if isinstance(raw_exp, (int, float)) else None
+    raw_rev_id = payload.get("jti") or payload.get("session_id")
+    token_revocation_id = (
+        str(raw_rev_id).strip()[:64]
+        if isinstance(raw_rev_id, str) and raw_rev_id.strip()
+        else hashlib.sha256(token.encode("utf-8")).hexdigest()[:64]
     )
     is_admin_candidate = bool(
         clean_primary_token_email
@@ -306,6 +377,7 @@ async def get_current_user(
                 email=clean_email,
                 full_name=full_name,
                 avatar_url=clean_meta_avatar,
+                google_avatar_url=clean_google_avatar,
                 default_currency=default_currency,
                 timezone=default_timezone,
                 is_active=True,
@@ -340,6 +412,29 @@ async def get_current_user(
             detail="User account is deactivated"
         )
 
+    # Reject explicitly revoked tokens and sessions predating session_valid_after.
+    # Only query revoked_tokens when session_valid_after is set so normal requests add zero queries.
+    if user.session_valid_after is not None:
+        sva = user.session_valid_after
+        if sva.tzinfo is None:
+            sva = sva.replace(tzinfo=timezone.utc)
+        if token_iat is None or int(token_iat) < int(sva.timestamp()):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session has been invalidated. Please sign in again.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        if token_revocation_id:
+            rev_check = await db.execute(
+                select(RevokedToken.id).where(RevokedToken.jti == token_revocation_id)
+            )
+            if rev_check.scalar_one_or_none() is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Session has been revoked. Please sign in again.",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+
     # Synchronize verification flag, name, avatar & normalized email if Supabase trigger pre-created profile row
     if token_email:
         clean_token_email = token_email.lower().strip()
@@ -353,7 +448,10 @@ async def get_current_user(
         if verified_for_sync and not user.is_verified and user.email.lower().strip() == clean_token_email:
             user.is_verified = True
             needs_sync = True
-        if clean_meta_avatar and not user.avatar_url:
+        if clean_google_avatar and user.google_avatar_url != clean_google_avatar:
+            user.google_avatar_url = clean_google_avatar
+            needs_sync = True
+        if clean_meta_avatar and not user.avatar_url and not user.avatar_storage_key:
             user.avatar_url = clean_meta_avatar
             needs_sync = True
         if clean_meta_name and (not user.full_name or user.full_name == clean_token_email.split("@")[0]):
@@ -366,16 +464,18 @@ async def get_current_user(
                 user = reloaded
 
     # Derive password-auth capability from verified JWT metadata without modifying DB schema
-    providers = app_meta.get("providers") or []
-    if isinstance(providers, str):
-        providers = [providers]
     token_has_email_auth = (
-        "email" in providers
-        or app_meta.get("provider") == "email"
+        "email" in providers_list
+        or str(app_meta.get("provider") or "").lower() == "email"
     )
     setattr(user, "_token_has_password", token_has_email_auth)
     setattr(user, "_token_email", clean_primary_token_email)
     setattr(user, "_token_email_verified", admin_token_email_verified)
+    setattr(user, "_token_iat", token_iat)
+    setattr(user, "_token_auth_time", token_auth_time)
+    setattr(user, "_token_providers", providers_list)
+    setattr(user, "_token_revocation_id", token_revocation_id)
+    setattr(user, "_token_exp", token_exp)
 
     # Ensure Free tier subscription exists for authenticated user
     if not user.subscriptions:
@@ -395,6 +495,11 @@ async def get_current_user(
                 token_has_password=token_has_email_auth,
                 token_email=clean_primary_token_email,
                 token_email_verified=admin_token_email_verified,
+                token_iat=token_iat,
+                token_auth_time=token_auth_time,
+                token_providers=providers_list,
+                token_revocation_id=token_revocation_id,
+                token_exp=token_exp,
             )
             if reloaded_user is not None:
                 user = reloaded_user
@@ -405,6 +510,11 @@ async def get_current_user(
         token_has_password=token_has_email_auth,
         token_email=clean_primary_token_email,
         token_email_verified=admin_token_email_verified,
+        token_iat=token_iat,
+        token_auth_time=token_auth_time,
+        token_providers=providers_list,
+        token_revocation_id=token_revocation_id,
+        token_exp=token_exp,
     )
     setattr(user, "_is_super_admin", is_user_super_admin(user))
     return user

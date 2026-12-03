@@ -116,6 +116,7 @@ async def _register_and_login(
     email: str,
     name: str,
     default_currency: str = "INR",
+    pro: bool = True,
 ) -> dict:
     limiter.reset()
     reg = await client.post(
@@ -135,12 +136,20 @@ async def _register_and_login(
     )
     assert login.status_code == 200
     token = login.json()["data"]["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    if pro:
+        up = await client.post(
+            "/api/v1/subscriptions/mock-upgrade",
+            headers=headers,
+            json={"tier": "PRO_MONTHLY"},
+        )
+        assert up.status_code == 200
     return {
         "id": uid,
         "email": email,
         "name": name,
         "token": token,
-        "headers": {"Authorization": f"Bearer {token}"},
+        "headers": headers,
     }
 
 

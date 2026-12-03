@@ -144,6 +144,7 @@ class VoiceSessionService:
             )
 
         user_key = str(user.id)
+        plan = await EntitlementService.ensure_voice_entitlement(db, user)
         await self.enforce_user_rate_limit(user_key)
 
         api_key = self._resolve_openai_api_key()
@@ -153,7 +154,6 @@ class VoiceSessionService:
                 detail="Voice assistant provider is not configured on the server.",
             )
 
-        plan = await EntitlementService.get_user_plan(db, user)
         daily_limit = (
             settings.VOICE_PRO_DAILY_SESSION_LIMIT
             if plan == PlanTier.PRO

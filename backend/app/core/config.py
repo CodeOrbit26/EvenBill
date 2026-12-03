@@ -93,7 +93,7 @@ class Settings(BaseSettings):
     REDIS_SOCKET_TIMEOUT_SECONDS: float = Field(default=2.0, validation_alias="REDIS_SOCKET_TIMEOUT_SECONDS")
     RATE_LIMIT_FAIL_CLOSED: bool = Field(default=False, validation_alias="RATE_LIMIT_FAIL_CLOSED")
 
-    # S3 Object Storage (Receipts & Exports)
+    # Private Storage (Receipts, Support Attachments & Avatars)
     STORAGE_PROVIDER: str = "MINIO"  # MINIO, S3, LOCAL
     S3_ENDPOINT: Optional[str] = "http://localhost:9000"
     S3_BUCKET: str = "evenbill-receipts"
@@ -101,6 +101,18 @@ class Settings(BaseSettings):
     S3_SECRET_KEY: Optional[str] = "minioadmin"
     S3_REGION: str = "us-east-1"
     S3_SECURE: bool = False
+    STORAGE_PRIVATE_BUCKET: str = Field(
+        default="evenbill-private",
+        validation_alias="STORAGE_PRIVATE_BUCKET",
+    )
+    STORAGE_LOCAL_DIR: str = Field(
+        default="./.evenbill_private_storage",
+        validation_alias="STORAGE_LOCAL_DIR",
+    )
+    ACCOUNT_DELETION_REAUTH_MAX_AGE_SECONDS: int = Field(
+        default=600,
+        validation_alias="ACCOUNT_DELETION_REAUTH_MAX_AGE_SECONDS",
+    )
 
     # Email Delivery (Mailpit / SES)
     EMAIL_PROVIDER: str = "MAILPIT"  # MAILPIT, SES, MOCK

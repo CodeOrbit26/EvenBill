@@ -16,10 +16,19 @@ from app.db.session import get_db
 from app.models.user import User
 from app.schemas.common import APIResponse, validate_uuid_str
 from app.schemas.voice_draft import VoiceExpenseDraft, VoiceTurnRequest, VoiceTurnResponse
+from app.services.entitlement_service import EntitlementService
 from app.services.voice_intelligence import voice_expense_intelligence_service
 from app.services.voice_service import VoiceLanguage, voice_session_service
 
 router = APIRouter(prefix="/voice", tags=["EvenBill Voice (Phase 1)"])
+
+
+async def require_voice_pro_access(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    await EntitlementService.ensure_voice_entitlement(db, current_user)
+    return current_user
 
 
 class VoiceSessionCreateRequest(BaseModel):
@@ -88,7 +97,7 @@ async def create_voice_session(
 )
 async def get_voice_session_status(
     session_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_voice_pro_access),
 ):
     """Inspect temporary voice session status and expiration without re-issuing credentials."""
     try:
@@ -109,7 +118,7 @@ async def get_voice_session_status(
 async def end_voice_session(
     session_id: str,
     payload: VoiceSessionEndRequest = VoiceSessionEndRequest(),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_voice_pro_access),
 ):
     """Terminate an active voice session and expire temporary session metadata immediately."""
     try:
@@ -134,7 +143,7 @@ async def end_voice_session(
 async def delete_voice_session(
     session_id: str,
     call_id: Optional[str] = None,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_voice_pro_access),
 ):
     """Terminate and purge temporary voice session metadata via DELETE semantics."""
     try:
@@ -170,7 +179,7 @@ async def delete_voice_session(
 async def interpret_voice_expense_turn(
     session_id: str,
     payload: VoiceTurnRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_voice_pro_access),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -201,7 +210,7 @@ async def interpret_voice_expense_turn(
 )
 async def get_voice_expense_draft(
     session_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_voice_pro_access),
     db: AsyncSession = Depends(get_db),
 ):
     """Inspect current temporary Phase 2 expense draft for an active owned session."""
@@ -226,7 +235,7 @@ async def get_voice_expense_draft(
 )
 async def cancel_voice_expense_draft(
     session_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_voice_pro_access),
 ):
     """Explicitly discard the current Phase 2 draft without saving anything."""
     try:
@@ -249,7 +258,7 @@ async def cancel_voice_expense_draft(
 )
 async def delete_voice_expense_draft(
     session_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_voice_pro_access),
 ):
     """Discard temporary Phase 2 expense draft via DELETE semantics."""
     try:

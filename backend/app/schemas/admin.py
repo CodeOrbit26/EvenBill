@@ -303,6 +303,8 @@ ALLOWED_FEATURE_KEYS = {
     "SAVED_SPLIT_TEMPLATES",
     "AD_FREE",
     "BANK_IMPORT",
+    "VOICE_ASSISTANT",
+    "SCAN_AND_PAY",
 }
 
 ALLOWED_PRESET_KEYS = {"7d", "30d", "90d", "180d", "1y", "lifetime"}

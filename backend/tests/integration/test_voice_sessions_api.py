@@ -38,7 +38,13 @@ from app.services.entitlement_service import EntitlementService
 from app.services.voice_service import voice_session_service
 
 
-async def _register_and_login(client: AsyncClient, email: str, name: str) -> dict:
+async def _register_and_login(
+    client: AsyncClient,
+    email: str,
+    name: str,
+    *,
+    pro: bool = True,
+) -> dict:
     reg_resp = await client.post(
         "/api/v1/auth/register",
         json={
@@ -57,11 +63,19 @@ async def _register_and_login(client: AsyncClient, email: str, name: str) -> dic
     )
     assert login_resp.status_code == 200
     token = login_resp.json()["data"]["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    if pro:
+        up = await client.post(
+            "/api/v1/subscriptions/mock-upgrade",
+            headers=headers,
+            json={"tier": "PRO_MONTHLY"},
+        )
+        assert up.status_code == 200
     return {
         "id": user_id,
         "email": email,
         "token": token,
-        "headers": {"Authorization": f"Bearer {token}"},
+        "headers": headers,
     }
 
 
@@ -359,7 +373,25 @@ async def test_voice_rate_limit_and_daily_quota_enforcement(
         transport=httpx.MockTransport(handler)
     )
 
-    user = await _register_and_login(client, "voice_rate@evenbill.app", "Rate User")
+    # Verify Free user is blocked server-side across Voice endpoints (403 FEATURE_LOCKED)
+    free_user = await _register_and_login(
+        client, "voice_free_gate@evenbill.app", "Free Gate User", pro=False
+    )
+    free_create = await client.post("/api/v1/voice/sessions", headers=free_user["headers"], json={})
+    assert free_create.status_code == 403
+    assert free_create.json()["detail"]["code"] == "FEATURE_LOCKED"
+    assert free_create.json()["detail"]["feature_key"] == "VOICE_ASSISTANT"
+
+    sample_sid = str(uuid.uuid4())
+    free_turn = await client.post(
+        f"/api/v1/voice/sessions/{sample_sid}/turns",
+        headers=free_user["headers"],
+        json={"transcript": "Spent 500 on dinner", "language_hint": "en"},
+    )
+    assert free_turn.status_code == 403
+    assert free_turn.json()["detail"]["feature_key"] == "VOICE_ASSISTANT"
+
+    user = await _register_and_login(client, "voice_rate@evenbill.app", "Rate User", pro=True)
 
     r1 = await client.post("/api/v1/voice/sessions", headers=user["headers"], json={})
     r2 = await client.post("/api/v1/voice/sessions", headers=user["headers"], json={})
@@ -370,18 +402,18 @@ async def test_voice_rate_limit_and_daily_quota_enforcement(
     assert r3.status_code == 429
     assert int(r3.headers["Retry-After"]) >= 1
 
-    # Now relax rate limit and verify Free vs Pro daily session quota
+    # Now relax rate limit and verify Pro daily session quota enforcement
     limiter.reset()
     monkeypatch.setattr(settings, "VOICE_RATE_LIMIT_MAX_REQUESTS", 20)
-    monkeypatch.setattr(settings, "VOICE_FREE_DAILY_SESSION_LIMIT", 2)
+    monkeypatch.setattr(settings, "VOICE_PRO_DAILY_SESSION_LIMIT", 2)
     # 2 sessions already recorded for today -> 3rd triggers FEATURE_LOCKED (403)
     blocked = await client.post("/api/v1/voice/sessions", headers=user["headers"], json={})
     assert blocked.status_code == 403
     assert blocked.json()["detail"]["code"] == "FEATURE_LOCKED"
     assert blocked.json()["detail"]["feature_key"] == "VOICE_ASSISTANT"
 
-    # Upgrading user to Pro raises voice session ceiling cleanly
-    await EntitlementService.override_subscription(db_session, user["id"], "PRO_MONTHLY", "ACTIVE")
+    # Raising daily ceiling allows creating additional Pro session cleanly
+    monkeypatch.setattr(settings, "VOICE_PRO_DAILY_SESSION_LIMIT", 10)
     pro_resp = await client.post("/api/v1/voice/sessions", headers=user["headers"], json={})
     assert pro_resp.status_code == 201
     assert pro_resp.json()["data"]["quota"]["plan"] == "PRO"
@@ -484,7 +516,7 @@ async def test_voice_concurrent_session_requests_cannot_bypass_daily_quota(
     from app.models.user import User
 
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-test-concurrent-key-12345")
-    monkeypatch.setattr(settings, "VOICE_FREE_DAILY_SESSION_LIMIT", 2)
+    monkeypatch.setattr(settings, "VOICE_PRO_DAILY_SESSION_LIMIT", 2)
     monkeypatch.setattr(settings, "VOICE_RATE_LIMIT_MAX_REQUESTS", 20)
 
     class _DelayedOpenAITransport(httpx.AsyncBaseTransport):
@@ -503,15 +535,29 @@ async def test_voice_concurrent_session_requests_cannot_bypass_daily_quota(
         transport=_DelayedOpenAITransport()
     )
 
-    user = await _register_and_login(client, "voice_race@evenbill.app", "Race User")
+    user = await _register_and_login(client, "voice_race@evenbill.app", "Race User", pro=True)
     db_user = (
         await db_session.execute(sa_select(User).where(User.id == user["id"]))
     ).scalar_one()
 
-    async def _free_plan(_db, _u):
-        return "FREE"
+    async def _pro_plan(_db, _u):
+        return {
+            "plan": "PRO",
+            "is_pro": True,
+            "status": "ACTIVE",
+            "entitlement_source": "SUBSCRIPTION",
+            "is_lifetime": False,
+            "effective_expires_at": None,
+        }
 
-    monkeypatch.setattr(EntitlementService, "get_user_plan", _free_plan)
+    async def _pro_plan_cfg(_db):
+        return {
+            "pro_features": {"VOICE_ASSISTANT": True},
+            "free_features": {"VOICE_ASSISTANT": False},
+        }
+
+    monkeypatch.setattr(EntitlementService, "get_effective_subscription_details", _pro_plan)
+    monkeypatch.setattr(EntitlementService, "get_plan_configuration", _pro_plan_cfg)
     app.dependency_overrides[get_current_user] = lambda: db_user
     try:
         responses = await asyncio.gather(
