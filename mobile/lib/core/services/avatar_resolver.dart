@@ -14,6 +14,9 @@ class AvatarResolver {
     final resolved = ApiConstants.resolveMediaUrl(raw);
     if (resolved == null) return null;
     final lower = resolved.toLowerCase();
+    if (lower == 'null' || lower == 'none' || lower == 'undefined') {
+      return null;
+    }
     if (!lower.startsWith('https://') && !lower.startsWith('http://')) {
       return null;
     }
@@ -22,7 +25,27 @@ class AvatarResolver {
     return resolved;
   }
 
-  static bool _looksLikeGooglePhotoUrl(String url) {
+  static String? _extractAvatarField(
+    Map<String, dynamic>? map, {
+    List<String> keys = const <String>[
+      'picture',
+      'avatar_url',
+      'photo_url',
+      'photoUrl',
+      'image_url',
+      'profile_image_url',
+      'image',
+    ],
+  }) {
+    if (map == null || map.isEmpty) return null;
+    for (final key in keys) {
+      final candidate = _cleanUrl(map[key]?.toString());
+      if (candidate != null) return candidate;
+    }
+    return null;
+  }
+
+  static bool looksLikeGooglePhotoUrl(String url) {
     final lower = url.toLowerCase();
     return lower.contains('googleusercontent.com') ||
         lower.contains('ggpht.com') ||
@@ -35,9 +58,7 @@ class AvatarResolver {
     if (identities != null) {
       for (final identity in identities) {
         if (identity.provider.toLowerCase() == 'google') {
-          final data = identity.identityData;
-          final raw = data?['picture'] ?? data?['avatar_url'];
-          final valid = _cleanUrl(raw?.toString());
+          final valid = _extractAvatarField(identity.identityData);
           if (valid != null) return valid;
         }
       }
@@ -50,13 +71,11 @@ class AvatarResolver {
         const <String>[];
     final meta = sbUser.userMetadata;
     if (meta != null) {
-      final candidate = _cleanUrl(
-        (meta['picture'] ?? meta['avatar_url'])?.toString(),
-      );
+      final candidate = _extractAvatarField(meta);
       if (candidate != null &&
           (provider == 'google' ||
               providers.contains('google') ||
-              _looksLikeGooglePhotoUrl(candidate))) {
+              looksLikeGooglePhotoUrl(candidate))) {
         return candidate;
       }
     }
@@ -65,8 +84,18 @@ class AvatarResolver {
 
   static String? extractSupabaseMetadataAvatar(sb.User? sbUser) {
     final meta = sbUser?.userMetadata;
-    if (meta == null) return null;
-    return _cleanUrl((meta['avatar_url'] ?? meta['picture'])?.toString());
+    return _extractAvatarField(
+      meta,
+      keys: const <String>[
+        'avatar_url',
+        'picture',
+        'photo_url',
+        'photoUrl',
+        'image_url',
+        'profile_image_url',
+        'image',
+      ],
+    );
   }
 
   static List<String> resolveCandidates(
@@ -80,7 +109,9 @@ class AvatarResolver {
             (user == null ||
                 user.id.isEmpty ||
                 sbClientUser.id == user.id ||
-                sbClientUser.email?.toLowerCase() == user.email.toLowerCase()))
+                (user.email.trim().isNotEmpty &&
+                    sbClientUser.email?.trim().toLowerCase() ==
+                        user.email.trim().toLowerCase())))
         ? sbClientUser
         : null;
 
@@ -95,10 +126,10 @@ class AvatarResolver {
     }
 
     // Priority 1: Google account profile photo
-    addCandidate(user?.googleAvatarUrl);
     addCandidate(extractGoogleAvatarFromSupabase(matchingSbUser));
+    addCandidate(user?.googleAvatarUrl);
     final rawAvatar = user?.avatarUrl;
-    if (rawAvatar != null && _looksLikeGooglePhotoUrl(rawAvatar)) {
+    if (rawAvatar != null && looksLikeGooglePhotoUrl(rawAvatar)) {
       addCandidate(rawAvatar);
     }
 

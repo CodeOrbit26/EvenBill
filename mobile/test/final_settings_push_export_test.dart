@@ -14,6 +14,7 @@ import 'package:evenbill/screens/settings/data_export_sheet.dart';
 import 'package:evenbill/screens/settings/help_faq_screen.dart';
 import 'package:evenbill/screens/settings/legal_document_screen.dart';
 import 'package:evenbill/screens/settings/privacy_data_protection_screen.dart';
+import 'package:evenbill/screens/settings/privacy_security_screen.dart';
 import 'package:evenbill/screens/settlements/record_settlement_screen.dart';
 import 'package:evenbill/screens/shell/app_navigation_shell.dart';
 
@@ -634,18 +635,25 @@ void main() {
         await tester.pageBack();
         await tester.pumpAndSettle();
 
-        // Privacy & Security + Legal are collapsed under "Show more" initially
+        // Privacy & Security card navigates cleanly to PrivacySecurityScreen (no Show more toggle)
+        expect(
+          find.byKey(const Key('accounts_show_more_toggle')),
+          findsNothing,
+        );
         expect(find.text('Privacy & Data Protection'), findsNothing);
         expect(find.text('About EvenBill'), findsNothing);
 
         await tester.scrollUntilVisible(
-          find.byKey(const Key('accounts_show_more_toggle')),
+          find.byKey(const Key('accounts_privacy_security_tile')),
           -200,
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('accounts_show_more_toggle')));
+        await tester.tap(
+          find.byKey(const Key('accounts_privacy_security_tile')),
+        );
         await tester.pumpAndSettle();
+        expect(find.byType(PrivacySecurityScreen), findsOneWidget);
 
         // 1. About EvenBill page
         await tester.scrollUntilVisible(
@@ -722,6 +730,10 @@ void main() {
         expect(find.byType(AccountSecurityScreen), findsOneWidget);
         expect(find.text('Active Session Status'), findsOneWidget);
         expect(find.textContaining('eyJ'), findsNothing);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await tester.pageBack();
+        await tester.pumpAndSettle();
       },
     );
 

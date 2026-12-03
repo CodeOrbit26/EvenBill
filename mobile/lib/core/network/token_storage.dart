@@ -69,16 +69,32 @@ class TokenStorage {
     return _warmUpFuture ??= _performWarmUp();
   }
 
+  Future<void> _readKeyIntoFallback(String key, {Duration timeout = const Duration(milliseconds: 2500)}) async {
+    try {
+      final val = await _storage.read(key: key).timeout(timeout);
+      if (val != null) {
+        _fallback[key] = val;
+      }
+    } catch (_) {}
+  }
+
   Future<void> _performWarmUp() async {
     try {
       await ensureFreshInstallCheck();
-      final all = await _storage.readAll().timeout(
-        const Duration(milliseconds: 3000),
-      );
-      _fallback.addAll(all);
-      _readAllSucceeded = true;
+      await Future.wait([
+        _readKeyIntoFallback(_keyAccessToken),
+        _readKeyIntoFallback(_keyRefreshToken),
+        _readKeyIntoFallback(_keyUser),
+        _readKeyIntoFallback(_keyThemeMode),
+      ]);
+      final cachedUser = getCachedUserSync();
+      if (cachedUser != null && cachedUser.id.trim().isNotEmpty) {
+        await _readKeyIntoFallback(
+          '$_keyOverviewSnapshotPrefix${cachedUser.id.trim()}',
+        );
+      }
+      _readAllSucceeded = false;
     } catch (_) {
-      // Leave _readAllSucceeded = false so single-key reads fall back to _storage.read
       _readAllSucceeded = false;
     } finally {
       _warmedUp = true;
@@ -294,6 +310,23 @@ class TokenStorage {
     } catch (_) {}
   }
 
+  bool get isWarmedUp => _warmedUp || _isTest;
+
+  String? getCachedAccessTokenSync() => _fallback[_keyAccessToken];
+
+  String? getCachedRefreshTokenSync() => _fallback[_keyRefreshToken];
+
+  UserModel? getCachedUserSync() {
+    final str = _fallback[_keyUser];
+    if (str == null) return null;
+    try {
+      final map = jsonDecode(str) as Map<String, dynamic>;
+      return UserModel.fromJson(map);
+    } catch (_) {
+      return null;
+    }
+  }
+
   String? getCachedThemeModeSync() => _fallback[_keyThemeMode];
 
   Future<String?> getThemeMode() => _readCachedOrStore(_keyThemeMode);
@@ -378,6 +411,26 @@ class InMemoryTokenStorage extends TokenStorage {
   @override
   Future<void> setRememberEmailEnabled(bool enabled) async {
     _memory['remember_email'] = enabled ? 'true' : 'false';
+  }
+
+  @override
+  bool get isWarmedUp => true;
+
+  @override
+  String? getCachedAccessTokenSync() => _memory['access_token'];
+
+  @override
+  String? getCachedRefreshTokenSync() => _memory['refresh_token'];
+
+  @override
+  UserModel? getCachedUserSync() {
+    final str = _memory['user'];
+    if (str == null) return null;
+    try {
+      return UserModel.fromJson(jsonDecode(str) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
   }
 
   @override

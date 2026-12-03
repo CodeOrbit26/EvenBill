@@ -23,6 +23,7 @@ import 'package:evenbill/screens/groups/groups_list_screen.dart';
 import 'package:evenbill/screens/notifications/notifications_screen.dart';
 import 'package:evenbill/screens/overview/overview_screen.dart';
 import 'package:evenbill/screens/profile/profile_settings_screen.dart';
+import 'package:evenbill/screens/settings/privacy_security_screen.dart';
 import 'package:evenbill/screens/shell/app_navigation_shell.dart';
 
 import 'mocks/mock_repositories.dart';
@@ -818,35 +819,34 @@ void main() {
         await tester.pumpAndSettle();
         expect(mockNotification.prefs.friendRequests, isFalse);
 
-        // Collapsed by default behind "Show more"
-        expect(find.text('PRIVACY & SECURITY'), findsNothing);
-        expect(find.text('LEGAL'), findsNothing);
-
-        await tester.scrollUntilVisible(
-          find.byKey(const Key('accounts_show_more_toggle')),
-          180,
-          scrollable: find.byType(Scrollable).first,
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('accounts_show_more_toggle')));
-        await tester.pumpAndSettle();
-
+        // Privacy & Security card opens dedicated PrivacySecurityScreen
         await tester.scrollUntilVisible(
           find.text('PRIVACY & SECURITY'),
-          180,
+          120,
           scrollable: find.byType(Scrollable).first,
         );
+        await tester.pumpAndSettle();
         expect(find.text('PRIVACY & SECURITY'), findsOneWidget);
-
         await tester.scrollUntilVisible(
-          find.text('About EvenBill'),
-          180,
+          find.byKey(const Key('accounts_privacy_security_tile')),
+          120,
           scrollable: find.byType(Scrollable).first,
         );
-        expect(find.text('LEGAL'), findsOneWidget);
+        await tester.pumpAndSettle();
+        expect(find.text('Privacy & Security'), findsOneWidget);
+        await tester.tap(
+          find.byKey(const Key('accounts_privacy_security_tile')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(PrivacySecurityScreen), findsOneWidget);
+        expect(find.text('PRIVACY & DATA PROTECTION'), findsOneWidget);
+        expect(find.text('ACTIVE SESSIONS & ACCESS'), findsOneWidget);
+        expect(find.text('LEGAL & POLICIES'), findsOneWidget);
         expect(find.text('Privacy Policy'), findsOneWidget);
         expect(find.text('Terms of Service'), findsOneWidget);
         expect(find.text('About EvenBill'), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
 
         await tester.scrollUntilVisible(
           find.text('SUPPORT'),

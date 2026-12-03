@@ -11,6 +11,7 @@ import '../network/token_storage.dart';
 import '../models/user_model.dart';
 import '../constants/api_constants.dart';
 import '../constants/currency_constants.dart';
+import '../services/avatar_cache_service.dart';
 import '../services/avatar_resolver.dart';
 import '../services/google_auth_service.dart';
 import '../services/push_notification_service.dart';
@@ -133,14 +134,23 @@ class AuthRepository {
         providers.contains('apple');
   }
 
+  UserModel enrichUserWithSupabaseIdentity(UserModel user) =>
+      _enrichWithSupabaseIdentity(user);
+
   UserModel _enrichWithSupabaseIdentity(UserModel user) {
     final sbUser = SupabaseService.client?.auth.currentUser;
-    if (sbUser == null || (user.id.isNotEmpty && sbUser.id != user.id)) {
+    if (sbUser == null) return user;
+    final idMatches = user.id.isNotEmpty && sbUser.id == user.id;
+    final emailMatches =
+        user.email.trim().isNotEmpty &&
+        sbUser.email?.trim().toLowerCase() == user.email.trim().toLowerCase();
+    if (user.id.isNotEmpty && !idMatches && !emailMatches) {
       return user;
     }
-    final googlePhoto =
-        user.googleAvatarUrl ??
-        AvatarResolver.extractGoogleAvatarFromSupabase(sbUser);
+    final liveGooglePhoto = AvatarResolver.extractGoogleAvatarFromSupabase(
+      sbUser,
+    );
+    final googlePhoto = liveGooglePhoto ?? user.googleAvatarUrl;
     final sbPhoto = AvatarResolver.extractSupabaseMetadataAvatar(sbUser);
     final rawProviders = sbUser.appMetadata['providers'];
     final sbProviders = <String>[
@@ -154,13 +164,22 @@ class AuthRepository {
       ...sbProviders,
     }.toList();
 
+    final currentAvatar = user.avatarUrl?.trim();
+    final resolvedFallbackAvatar =
+        (liveGooglePhoto != null &&
+            (currentAvatar == null ||
+                currentAvatar.isEmpty ||
+                AvatarResolver.looksLikeGooglePhotoUrl(currentAvatar)))
+        ? liveGooglePhoto
+        : ((currentAvatar != null && currentAvatar.isNotEmpty)
+              ? currentAvatar
+              : sbPhoto);
+
     return user.copyWith(
       hasPassword: user.hasPassword || _supabaseUserHasPassword(sbUser),
       isVerified: user.isVerified || _supabaseUserIsVerified(sbUser),
       googleAvatarUrl: googlePhoto,
-      avatarUrl: (user.avatarUrl != null && user.avatarUrl!.trim().isNotEmpty)
-          ? user.avatarUrl
-          : sbPhoto,
+      avatarUrl: resolvedFallbackAvatar,
       authProviders: mergedProviders,
     );
   }
@@ -169,6 +188,7 @@ class AuthRepository {
     try {
       await SupabaseService.client?.auth.signOut(scope: SignOutScope.local);
     } catch (_) {}
+    await AvatarCacheService.clearAll();
     await tokenStorage.clearAll();
   }
 
@@ -197,7 +217,10 @@ class AuthRepository {
     try {
       var user = await getMe();
       final metaName = fallbackFullName?.trim();
-      final metaAvatar = fallbackAvatarUrl?.trim();
+      final metaAvatar =
+          AvatarResolver.extractGoogleAvatarFromSupabase(sbUser) ??
+          AvatarResolver.extractSupabaseMetadataAvatar(sbUser) ??
+          fallbackAvatarUrl?.trim();
       final metaPhone = fallbackPhoneNumber?.trim();
       final emailPrefix = user.email.contains('@')
           ? user.email.split('@').first
@@ -206,10 +229,15 @@ class AuthRepository {
           metaName != null &&
           metaName.isNotEmpty &&
           (user.fullName.trim().isEmpty || user.fullName == emailPrefix);
+      final currentAvatar = user.avatarUrl?.trim();
       final needsAvatar =
           metaAvatar != null &&
           metaAvatar.isNotEmpty &&
-          (user.avatarUrl == null || user.avatarUrl!.trim().isEmpty);
+          (currentAvatar == null ||
+              currentAvatar.isEmpty ||
+              (AvatarResolver.looksLikeGooglePhotoUrl(metaAvatar) &&
+                  AvatarResolver.looksLikeGooglePhotoUrl(currentAvatar) &&
+                  currentAvatar != metaAvatar));
       final needsPhone =
           metaPhone != null &&
           metaPhone.isNotEmpty &&
@@ -546,6 +574,14 @@ class AuthRepository {
     return access;
   }
 
+  Future<void> refreshSupabaseIdentityMetadata() async {
+    final client = SupabaseService.client;
+    if (client == null || client.auth.currentSession == null) return;
+    try {
+      await client.auth.getUser().timeout(const Duration(seconds: 4));
+    } catch (_) {}
+  }
+
   Future<UserModel> getMe() async {
     final res = await apiClient.get(ApiConstants.me);
     final user = _enrichWithSupabaseIdentity(
@@ -640,6 +676,7 @@ class AuthRepository {
       Injection.dataCache.clear();
       Injection.currencyPreference.clear();
       PushNotificationService.resetSessionBinding();
+      await AvatarCacheService.clearAll();
       await tokenStorage.clearAll();
     }
   }
@@ -774,11 +811,14 @@ class AuthRepository {
     Injection.dataCache.clear();
     Injection.currencyPreference.clear();
     PushNotificationService.resetSessionBinding();
+    await AvatarCacheService.clearAll();
     await tokenStorage.clearAll();
   }
 
   Future<UserModel?> getCachedUser() async {
-    return await tokenStorage.getCachedUser();
+    final cached = await tokenStorage.getCachedUser();
+    if (cached == null) return null;
+    return _enrichWithSupabaseIdentity(cached);
   }
 
   Future<bool> isAuthenticated() async {

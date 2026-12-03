@@ -6,8 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/config/app_config.dart';
 import 'core/theme/app_theme.dart';
 import 'core/providers/theme_provider.dart';
+import 'core/utils/identity_utils.dart';
 import 'routing/app_router.dart';
-import 'screens/splash/splash_screen.dart';
+import 'screens/splash/startup_transition_screen.dart';
 import 'screens/onboarding/onboarding_screen.dart';
 import 'screens/auth/sign_in_screen.dart';
 import 'screens/auth/registration_screen.dart';
@@ -29,9 +30,24 @@ Future<void> main() async {
   unawaited(SupabaseService.initialize());
   unawaited(PushNotificationService.initializeClient());
   await Injection.tokenStorage.warmUp().timeout(
-    const Duration(milliseconds: 700),
+    const Duration(milliseconds: 3000),
     onTimeout: () {},
   );
+  final cachedUser = Injection.tokenStorage.getCachedUserSync();
+  final cachedAccess = Injection.tokenStorage.getCachedAccessTokenSync() ?? '';
+  final cachedRefresh =
+      Injection.tokenStorage.getCachedRefreshTokenSync() ?? '';
+  if (cachedUser != null &&
+      !isPlaceholderUserId(cachedUser.id) &&
+      !cachedUser.email.endsWith('@member.evenbill.local') &&
+      (cachedAccess.isNotEmpty || cachedRefresh.isNotEmpty)) {
+    Injection.dataCache.bindOwner(cachedUser.id);
+    Injection.dataCache.setProfile(cachedUser);
+    Injection.currencyPreference.syncFromUser(cachedUser);
+    await Injection.dataCache
+        .restorePersistedOverview(Injection.tokenStorage, cachedUser.id)
+        .timeout(const Duration(milliseconds: 400), onTimeout: () => null);
+  }
   final savedThemeRaw = Injection.tokenStorage.getCachedThemeModeSync();
   final initialThemeMode = parseThemeModeName(savedThemeRaw);
   StartupPerf.mark('main_init_done');
@@ -39,7 +55,7 @@ Future<void> main() async {
 }
 
 enum AppFlowState {
-  splash,
+  initializing,
   onboarding,
   signIn,
   registration,
@@ -64,12 +80,28 @@ class EvenBillApp extends StatefulWidget {
 
 class _EvenBillAppState extends State<EvenBillApp> {
   late ThemeMode _themeMode;
-  AppFlowState _flowState = AppFlowState.splash;
+  AppFlowState _flowState = AppFlowState.initializing;
 
   @override
   void initState() {
     super.initState();
     _themeMode = widget.initialThemeMode;
+    if (!widget.useRouter) {
+      _resolveInitialFlowState();
+    }
+  }
+
+  Future<void> _resolveInitialFlowState() async {
+    try {
+      final token = await Injection.tokenStorage.getAccessToken();
+      if (token != null && token.isNotEmpty && mounted) {
+        setState(() => _flowState = AppFlowState.authenticatedShell);
+        return;
+      }
+    } catch (_) {}
+    if (mounted) {
+      setState(() => _flowState = AppFlowState.onboarding);
+    }
   }
 
   void _handleThemeChange(ThemeMode mode) {
@@ -123,21 +155,8 @@ class _EvenBillAppState extends State<EvenBillApp> {
 
   Widget _buildCurrentScreen() {
     switch (_flowState) {
-      case AppFlowState.splash:
-        return SplashScreen(
-          onFinish: () async {
-            try {
-              final token = await Injection.tokenStorage.getAccessToken();
-              if (token != null && token.isNotEmpty && mounted) {
-                setState(() => _flowState = AppFlowState.authenticatedShell);
-                return;
-              }
-            } catch (_) {}
-            if (mounted) {
-              setState(() => _flowState = AppFlowState.onboarding);
-            }
-          },
-        );
+      case AppFlowState.initializing:
+        return const StartupTransitionScreen();
 
       case AppFlowState.onboarding:
         return OnboardingScreen(

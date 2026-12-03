@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 
 import 'package:evenbill/core/di/injection.dart';
 import 'package:evenbill/core/models/entitlement_model.dart';
@@ -11,6 +13,7 @@ import 'package:evenbill/core/models/user_model.dart';
 import 'package:evenbill/core/network/api_client.dart';
 import 'package:evenbill/core/network/token_storage.dart';
 import 'package:evenbill/core/repositories/support_repository.dart';
+import 'package:evenbill/core/services/avatar_cache_service.dart';
 import 'package:evenbill/core/services/avatar_resolver.dart';
 import 'package:evenbill/core/services/push_notification_service.dart';
 import 'package:evenbill/core/services/qr_scanner_controller.dart';
@@ -19,8 +22,14 @@ import 'package:evenbill/core/widgets/avatars/user_avatar.dart';
 import 'package:evenbill/core/widgets/dialogs/evenbill_bottom_sheet.dart';
 import 'package:evenbill/features/voice/evenbill_voice_screen.dart';
 import 'package:evenbill/screens/payments/scan_and_pay_screen.dart';
+import 'package:evenbill/screens/profile/edit_profile_screen.dart';
 import 'package:evenbill/screens/profile/profile_settings_screen.dart';
+import 'package:evenbill/screens/settings/about_evenbill_screen.dart';
+import 'package:evenbill/screens/settings/account_security_screen.dart';
 import 'package:evenbill/screens/settings/delete_account_flow_sheet.dart';
+import 'package:evenbill/screens/settings/legal_document_screen.dart';
+import 'package:evenbill/screens/settings/privacy_data_protection_screen.dart';
+import 'package:evenbill/screens/settings/privacy_security_screen.dart';
 import 'package:evenbill/screens/settings/report_problem_screen.dart';
 import 'package:evenbill/screens/shell/app_navigation_shell.dart';
 import 'package:evenbill/screens/subscription/pro_paywall_screen.dart';
@@ -180,11 +189,12 @@ void main() {
   });
 
   tearDown(() {
+    AvatarCacheService.resetForTesting();
     PushNotificationService.resetForTesting();
     Injection.reset();
   });
 
-  test('AvatarResolver follows strict 4-tier priority order', () {
+  test('AvatarResolver follows strict 4-tier priority order and extracts Supabase Google identity photos', () {
     const withGoogle = UserModel(
       id: 'u1',
       email: 'a@test.com',
@@ -228,17 +238,207 @@ void main() {
       avatarUrl: 'not-a-valid-url',
     );
     expect(AvatarResolver.resolveCandidates(noAvatar), isEmpty);
+
+    // Supabase Auth identity extraction for the matching user only
+    final sbGoogleUser = sb.User.fromJson({
+      'id': 'u_google_1',
+      'email': 'abhay@evenbill.app',
+      'aud': 'authenticated',
+      'created_at': '2026-12-01T00:00:00Z',
+      'app_metadata': {
+        'provider': 'google',
+        'providers': ['google'],
+      },
+      'user_metadata': {
+        'avatar_url': 'https://lh3.googleusercontent.com/a/meta_v1',
+      },
+      'identities': [
+        {
+          'id': 'id_1',
+          'user_id': 'u_google_1',
+          'provider': 'google',
+          'identity_data': {
+            'picture': 'https://lh3.googleusercontent.com/a/identity_v2',
+          },
+          'identity_id': 'gid_1',
+          'created_at': '2026-12-01T00:00:00Z',
+          'updated_at': '2026-12-01T00:00:00Z',
+        },
+      ],
+    });
+    expect(
+      AvatarResolver.extractGoogleAvatarFromSupabase(sbGoogleUser),
+      'https://lh3.googleusercontent.com/a/identity_v2',
+    );
+    // Matching user receives Google identity image first with metadata fallback
+    expect(
+      AvatarResolver.resolvePrimaryUrl(
+        const UserModel(
+          id: 'u_google_1',
+          email: 'abhay@evenbill.app',
+          fullName: 'Abhay',
+        ),
+        supabaseUser: sbGoogleUser,
+      ),
+      'https://lh3.googleusercontent.com/a/identity_v2',
+    );
+    expect(
+      AvatarResolver.resolveCandidates(
+        const UserModel(
+          id: 'u_google_1',
+          email: 'abhay@evenbill.app',
+          fullName: 'Abhay',
+        ),
+        supabaseUser: sbGoogleUser,
+      ),
+      [
+        'https://lh3.googleusercontent.com/a/identity_v2',
+        'https://lh3.googleusercontent.com/a/meta_v1',
+      ],
+    );
+    // Different user must NEVER inherit another user's Google profile image
+    expect(
+      AvatarResolver.resolveCandidates(
+        const UserModel(
+          id: 'u_other_user',
+          email: 'other@evenbill.app',
+          fullName: 'Other User',
+        ),
+        supabaseUser: sbGoogleUser,
+      ),
+      isEmpty,
+    );
+  });
+
+  test('AvatarCacheService caches images per user+URL on disk and prunes stale files cleanly', () async {
+    final tempDir = await Directory.systemTemp.createTemp('avatar_cache_test_');
+    try {
+      var fetchCalls = 0;
+      AvatarCacheService.setTestingHooks(
+        cacheDir: tempDir,
+        fetcher: (url) async {
+          fetchCalls++;
+          return Uint8List.fromList(_kTestPngBytes);
+        },
+      );
+
+      const urlV1 = 'https://lh3.googleusercontent.com/a/disk_v1';
+      const urlV2 = 'https://lh3.googleusercontent.com/a/disk_v2';
+
+      final bytes1 = await AvatarCacheService.getOrFetch(
+        userId: 'u_disk_1',
+        url: urlV1,
+      );
+      expect(bytes1, isNotNull);
+      expect(fetchCalls, 1);
+      expect(tempDir.listSync().length, 1);
+
+      // Clearing memory cache still hits disk cache without another HTTP request
+      AvatarCacheService.resetForTesting();
+      AvatarCacheService.setTestingHooks(
+        cacheDir: tempDir,
+        fetcher: (url) async {
+          fetchCalls++;
+          return Uint8List.fromList(_kTestPngBytes);
+        },
+      );
+      final diskHit = await AvatarCacheService.getOrFetch(
+        userId: 'u_disk_1',
+        url: urlV1,
+      );
+      expect(diskHit, isNotNull);
+      expect(fetchCalls, 1);
+
+      // Fetching an updated Google photo URL prunes the prior URL file for that user
+      final bytes2 = await AvatarCacheService.getOrFetch(
+        userId: 'u_disk_1',
+        url: urlV2,
+      );
+      expect(bytes2, isNotNull);
+      expect(fetchCalls, 2);
+      expect(tempDir.listSync().length, 1);
+    } finally {
+      AvatarCacheService.resetForTesting();
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    }
   });
 
   testWidgets(
-    'UserAvatar falls back cleanly to initials when URL is absent or fails',
+    'UserAvatar loads Google image, caches by user+URL, refreshes when URL changes, and falls back to initials/icon on error',
     (tester) async {
+      final fetchCounts = <String, int>{};
+      AvatarCacheService.setTestingHooks(
+        fetcher: (url) async {
+          fetchCounts[url] = (fetchCounts[url] ?? 0) + 1;
+          if (url.contains('broken')) return null;
+          return Uint8List.fromList(_kTestPngBytes);
+        },
+      );
+
+      // 1. Initial load fetches once and renders circular Image
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
             body: UserAvatar(
+              userId: 'u_google_1',
+              name: 'Abhay Sharma',
+              imageUrl: 'https://lh3.googleusercontent.com/a/photo_v1',
+              size: 62,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
+      expect(fetchCounts['https://lh3.googleusercontent.com/a/photo_v1'], 1);
+
+      // 2. Rebuilding with same userId & URL hits memory/disk cache without network re-fetch
+      await tester.pumpWidget(
+        const MaterialApp(
+          key: ValueKey('rebuild_same'),
+          home: Scaffold(
+            body: UserAvatar(
+              userId: 'u_google_1',
+              name: 'Abhay Sharma',
+              imageUrl: 'https://lh3.googleusercontent.com/a/photo_v1',
+              size: 62,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(Image), findsOneWidget);
+      expect(fetchCounts['https://lh3.googleusercontent.com/a/photo_v1'], 1);
+
+      // 3. Updating Google profile URL refreshes avatar and fetches new URL
+      await tester.pumpWidget(
+        const MaterialApp(
+          key: ValueKey('refresh_url'),
+          home: Scaffold(
+            body: UserAvatar(
+              userId: 'u_google_1',
+              name: 'Abhay Sharma',
+              imageUrl: 'https://lh3.googleusercontent.com/a/photo_v2',
+              size: 62,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
+      expect(fetchCounts['https://lh3.googleusercontent.com/a/photo_v2'], 1);
+
+      // 4. Failed image URL falls back cleanly to user initials
+      await tester.pumpWidget(
+        const MaterialApp(
+          key: ValueKey('broken_url'),
+          home: Scaffold(
+            body: UserAvatar(
+              userId: 'u_google_2',
               name: 'Maya Nair',
-              imageUrl: 'invalid-url',
+              imageUrl: 'https://lh3.googleusercontent.com/a/broken',
               size: 52,
             ),
           ),
@@ -246,11 +446,23 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('MN'), findsOneWidget);
+
+      // 5. Missing URL & blank name falls back cleanly to default profile icon
+      await tester.pumpWidget(
+        const MaterialApp(
+          key: ValueKey('empty_name'),
+          home: Scaffold(
+            body: UserAvatar(userId: 'u_empty', name: '', size: 52),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.person_rounded), findsOneWidget);
     },
   );
 
   testWidgets(
-    'Accounts screen displays Pro profile card, hides Bank Sandbox Preview, and persists Show more expansion',
+    'Accounts screen removes the three legacy account rows, replaces Show more with dedicated Privacy & Security navigation, and supports back navigation',
     (tester) async {
       final proEnt = MockSubscriptionRepository.pro().currentEntitlement;
       mockSub.currentEntitlement = proEnt;
@@ -259,6 +471,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.lightTheme,
+          darkTheme: AppTheme.darkTheme,
           home: ProfileSettingsScreen(
             currentThemeMode: ThemeMode.light,
             onThemeChanged: (_) {},
@@ -275,27 +488,45 @@ void main() {
       expect(find.byKey(const Key('accounts_pro_badge')), findsOneWidget);
       expect(find.byKey(const Key('edit_profile_button')), findsOneWidget);
 
-      // Bank Transaction Import Sandbox Preview is removed
-      expect(find.text('Bank Transaction Import'), findsNothing);
-      expect(find.text('Sandbox Preview'), findsNothing);
+      // Removed three rows must NOT appear on the visible Accounts screen
+      expect(find.text('Profile & Personal Details'), findsNothing);
+      expect(find.text('Account Security'), findsNothing);
+      expect(find.text('Change Password'), findsNothing);
+      expect(find.text('Set Direct Login Password'), findsNothing);
 
-      // Privacy & Security + Legal hidden under "Show more" initially
-      expect(find.text('PRIVACY & SECURITY'), findsNothing);
-      expect(find.text('LEGAL'), findsNothing);
-      expect(find.text('Privacy Policy'), findsNothing);
+      // Remaining Account items remain visible
+      expect(find.text('Subscription & Pro Status'), findsOneWidget);
+      expect(find.text('Export My Data'), findsOneWidget);
 
-      // Tap "Show more" to expand Privacy & Security + Legal
+      // Collapsible "Show more" / "Show less" toggle is permanently removed
+      expect(find.byKey(const Key('accounts_show_more_toggle')), findsNothing);
+      expect(find.text('Show more'), findsNothing);
+      expect(find.text('Show less'), findsNothing);
+
+      // Edit profile still works cleanly via the top card edit icon
+      await tester.tap(find.byKey(const Key('edit_profile_button')));
+      await tester.pumpAndSettle();
+      expect(find.byType(EditProfileScreen), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Dedicated Privacy & Security card is clearly visible on Accounts
       await tester.scrollUntilVisible(
-        find.byKey(const Key('accounts_show_more_toggle')),
+        find.byKey(const Key('accounts_privacy_security_tile')),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('accounts_show_more_toggle')));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Show less'), findsOneWidget);
       expect(find.text('PRIVACY & SECURITY'), findsOneWidget);
+      expect(find.text('Privacy & Security'), findsOneWidget);
+
+      // Tapping opens the dedicated PrivacySecurityScreen
+      await tester.tap(find.byKey(const Key('accounts_privacy_security_tile')));
+      await tester.pumpAndSettle();
+      expect(find.byType(PrivacySecurityScreen), findsOneWidget);
+      expect(find.text('PRIVACY & DATA PROTECTION'), findsOneWidget);
+      expect(find.text('ACTIVE SESSIONS & ACCESS'), findsOneWidget);
+      expect(find.text('LEGAL & POLICIES'), findsOneWidget);
       expect(
         find.byKey(const Key('accounts_privacy_data_tile')),
         findsOneWidget,
@@ -304,29 +535,59 @@ void main() {
         find.byKey(const Key('accounts_permissions_sessions_tile')),
         findsOneWidget,
       );
-      expect(find.text('LEGAL'), findsOneWidget);
+      expect(find.text('Privacy Policy'), findsOneWidget);
+      expect(find.text('Terms of Service'), findsOneWidget);
+      expect(find.text('About EvenBill'), findsOneWidget);
 
-      // Rebuild widget to verify session persistence via AppDataCache.accountsShowMoreExpanded
+      // Reuse existing screens cleanly from Privacy & Security
+      await tester.tap(find.byKey(const Key('accounts_privacy_data_tile')));
+      await tester.pumpAndSettle();
+      expect(find.byType(PrivacyDataProtectionScreen), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const Key('accounts_permissions_sessions_tile')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(AccountSecurityScreen), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('privacy_security_about_tile')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AboutEvenBillScreen), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('privacy_security_terms_tile')));
+      await tester.pumpAndSettle();
+      expect(find.byType(LegalDocumentScreen), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Back navigation returns cleanly to Accounts
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileSettingsScreen), findsOneWidget);
+
+      // Verify Dark theme rendering of PrivacySecurityScreen as well
       await tester.pumpWidget(
         MaterialApp(
-          key: const ValueKey('rebuilt_accounts'),
           theme: AppTheme.lightTheme,
-          home: ProfileSettingsScreen(
-            currentThemeMode: ThemeMode.light,
-            onThemeChanged: (_) {},
-            onOpenPaywall: () {},
-            onSignOut: () {},
+          darkTheme: AppTheme.darkTheme,
+          themeMode: ThemeMode.dark,
+          home: PrivacySecurityScreen(
+            user: mockAuth.currentUser,
+            entitlement: proEnt,
+            appVersion: '1.0.0+1',
+            onSignOutRequested: () async {},
           ),
         ),
       );
       await tester.pumpAndSettle();
-      expect(Injection.dataCache.accountsShowMoreExpanded, isTrue);
-      await tester.scrollUntilVisible(
-        find.text('PRIVACY & SECURITY'),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text('PRIVACY & SECURITY'), findsOneWidget);
+      expect(find.text('Privacy & Security'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 

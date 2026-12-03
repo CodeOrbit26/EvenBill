@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../models/user_model.dart';
+import '../../services/avatar_cache_service.dart';
 import '../../services/avatar_resolver.dart';
 import '../../theme/app_colors.dart';
 
 class UserAvatar extends StatefulWidget {
+  final String? userId;
   final String name;
   final String? imageUrl;
   final List<String> fallbackUrls;
@@ -14,6 +18,7 @@ class UserAvatar extends StatefulWidget {
 
   const UserAvatar({
     super.key,
+    this.userId,
     required this.name,
     this.imageUrl,
     this.fallbackUrls = const <String>[],
@@ -30,6 +35,7 @@ class UserAvatar extends StatefulWidget {
     final candidates = AvatarResolver.resolveCandidates(user);
     return UserAvatar(
       key: key,
+      userId: user.id,
       name: user.fullName,
       imageUrl: candidates.isNotEmpty ? candidates.first : null,
       fallbackUrls: candidates.length > 1 ? candidates.sublist(1) : const [],
@@ -45,23 +51,27 @@ class UserAvatar extends StatefulWidget {
 class _UserAvatarState extends State<UserAvatar> {
   late List<String> _candidates;
   int _candidateIndex = 0;
+  Uint8List? _loadedBytes;
+  int _loadGeneration = 0;
 
   @override
   void initState() {
     super.initState();
-    _rebuildCandidates();
+    _rebuildAndResolve();
   }
 
   @override
   void didUpdateWidget(covariant UserAvatar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.imageUrl != widget.imageUrl ||
-        !listEquals(oldWidget.fallbackUrls, widget.fallbackUrls)) {
-      _rebuildCandidates();
+    if (oldWidget.userId != widget.userId ||
+        oldWidget.imageUrl != widget.imageUrl ||
+        !listEquals(oldWidget.fallbackUrls, widget.fallbackUrls) ||
+        (_loadedBytes == null && _candidateIndex >= _candidates.length)) {
+      _rebuildAndResolve();
     }
   }
 
-  void _rebuildCandidates() {
+  void _rebuildAndResolve() {
     final seen = <String>{};
     final list = <String>[];
     void addUrl(String? raw) {
@@ -77,13 +87,75 @@ class _UserAvatarState extends State<UserAvatar> {
     for (final url in widget.fallbackUrls) {
       addUrl(url);
     }
+
     _candidates = list;
     _candidateIndex = 0;
+    _loadedBytes = null;
+    _loadGeneration++;
+
+    if (_candidates.isEmpty) return;
+
+    // Fast synchronous hit from memory cache when available so switching tabs
+    // or rebuilding widgets renders the profile photo on frame 1 without flicker.
+    for (var i = 0; i < _candidates.length; i++) {
+      final cached = AvatarCacheService.getCachedBytesSync(
+        userId: widget.userId,
+        url: _candidates[i],
+      );
+      if (cached != null) {
+        _candidateIndex = i;
+        _loadedBytes = cached;
+        return;
+      }
+    }
+
+    unawaited(_resolveNextCandidate(_loadGeneration));
+  }
+
+  Future<void> _resolveNextCandidate(int generation) async {
+    while (mounted &&
+        generation == _loadGeneration &&
+        _candidateIndex < _candidates.length) {
+      final url = _candidates[_candidateIndex];
+      final bytes = await AvatarCacheService.getOrFetch(
+        userId: widget.userId,
+        url: url,
+      );
+      if (!mounted || generation != _loadGeneration) return;
+      if (bytes != null && bytes.isNotEmpty) {
+        setState(() {
+          _loadedBytes = bytes;
+        });
+        return;
+      }
+      _candidateIndex++;
+    }
+    if (mounted && generation == _loadGeneration && _loadedBytes != null) {
+      setState(() {
+        _loadedBytes = null;
+      });
+    }
+  }
+
+  void _handleDecodeFailure() {
+    if (!mounted) return;
+    final gen = _loadGeneration;
+    setState(() {
+      _loadedBytes = null;
+      _candidateIndex++;
+    });
+    if (_candidateIndex < _candidates.length) {
+      unawaited(_resolveNextCandidate(gen));
+    }
   }
 
   String _getInitials(String fullName) {
-    final parts = fullName.trim().split(RegExp(r'\s+'));
-    if (parts.isEmpty || parts[0].isEmpty) return '?';
+    final parts = fullName
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return '';
     if (parts.length == 1) return parts[0][0].toUpperCase();
     return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
   }
@@ -105,13 +177,6 @@ class _UserAvatarState extends State<UserAvatar> {
     return colors[hash.abs() % colors.length];
   }
 
-  void _advanceFallback() {
-    if (!mounted) return;
-    if (_candidateIndex < _candidates.length) {
-      setState(() => _candidateIndex++);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -121,15 +186,21 @@ class _UserAvatarState extends State<UserAvatar> {
         ? _candidates[_candidateIndex]
         : null;
 
-    final initialsChild = Text(
-      initials,
-      style: TextStyle(
-        color: Colors.white,
-        fontWeight: FontWeight.w700,
-        fontSize: widget.size * 0.40,
-        letterSpacing: -0.5,
-      ),
-    );
+    final Widget fallbackChild = initials.isNotEmpty
+        ? Text(
+            initials,
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w700,
+              fontSize: widget.size * 0.40,
+              letterSpacing: -0.5,
+            ),
+          )
+        : Icon(
+            Icons.person_rounded,
+            size: widget.size * 0.54,
+            color: Colors.white,
+          );
 
     return Stack(
       children: [
@@ -140,28 +211,31 @@ class _UserAvatarState extends State<UserAvatar> {
             color: bgColor,
             shape: BoxShape.circle,
             border: Border.all(
-              color: Colors.white.withValues(alpha: 0.15),
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.16)
+                  : Colors.black.withValues(alpha: 0.08),
               width: 1.5,
             ),
           ),
           alignment: Alignment.center,
-          child: activeUrl != null
+          child: (_loadedBytes != null && activeUrl != null)
               ? ClipOval(
-                  child: Image.network(
-                    activeUrl,
-                    key: ValueKey<String>(activeUrl),
+                  child: Image.memory(
+                    _loadedBytes!,
+                    key: ValueKey<String>('${widget.userId ?? ''}|$activeUrl'),
                     width: widget.size,
                     height: widget.size,
                     fit: BoxFit.cover,
+                    gaplessPlayback: true,
                     errorBuilder: (context, error, stackTrace) {
                       WidgetsBinding.instance.addPostFrameCallback((_) {
-                        _advanceFallback();
+                        _handleDecodeFailure();
                       });
-                      return initialsChild;
+                      return fallbackChild;
                     },
                   ),
                 )
-              : initialsChild,
+              : fallbackChild,
         ),
         if (widget.showBadge)
           Positioned(

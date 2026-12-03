@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../core/config/app_config.dart';
 import '../../core/constants/currency_constants.dart';
 import '../../core/di/injection.dart';
 import '../../core/models/entitlement_model.dart';
@@ -26,14 +25,10 @@ import '../admin/admin_audit_logs_screen.dart';
 import '../admin/admin_plan_config_screen.dart';
 import '../admin/admin_users_screen.dart';
 import '../admin/super_admin_dashboard_screen.dart';
-import '../auth/complete_setup_modal.dart';
-import '../settings/about_evenbill_screen.dart';
-import '../settings/account_security_screen.dart';
 import '../settings/data_export_sheet.dart';
 import '../settings/delete_account_flow_sheet.dart';
 import '../settings/help_faq_screen.dart';
-import '../settings/legal_document_screen.dart';
-import '../settings/privacy_data_protection_screen.dart';
+import '../settings/privacy_security_screen.dart';
 import '../settings/report_problem_screen.dart';
 import '../settings/settings_section_widgets.dart';
 import 'edit_profile_screen.dart';
@@ -81,15 +76,14 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
   bool _friendRequestNotifications = true;
   bool _emailDigests = true;
   bool _pushConfigured = false;
-  bool _showMoreExpanded = false;
   PushNotificationSnapshot _pushSnapshot =
       PushNotificationService.currentSnapshot;
 
   @override
   void initState() {
     super.initState();
-    _showMoreExpanded = Injection.dataCache.accountsShowMoreExpanded;
     WidgetsBinding.instance.addObserver(this);
+    Injection.dataCache.profileNotifier.addListener(_onCachedProfileChanged);
     _loadPackageVersion();
     _isLoading = widget.isTabActive;
     final cachedProfile = Injection.dataCache.cachedProfile;
@@ -120,8 +114,28 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
 
   @override
   void dispose() {
+    Injection.dataCache.profileNotifier.removeListener(_onCachedProfileChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _onCachedProfileChanged() {
+    if (!mounted) return;
+    final nextProfile = Injection.dataCache.profileNotifier.value;
+    if (nextProfile == null || isPlaceholderUserId(nextProfile.id)) return;
+    if (_user == null ||
+        _user!.id != nextProfile.id ||
+        _user!.fullName != nextProfile.fullName ||
+        _user!.avatarUrl != nextProfile.avatarUrl ||
+        _user!.googleAvatarUrl != nextProfile.googleAvatarUrl ||
+        _user!.uploadedAvatarUrl != nextProfile.uploadedAvatarUrl ||
+        _user!.isPro != nextProfile.isPro ||
+        _user!.isVerified != nextProfile.isVerified) {
+      setState(() {
+        _user = nextProfile;
+        _isLoading = false;
+      });
+    }
   }
 
   @override
@@ -266,6 +280,9 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
 
     const timeout = Duration(seconds: 22);
     try {
+      if (forceRefresh) {
+        await Injection.authRepository.refreshSupabaseIdentityMetadata();
+      }
       final results = await Future.wait([
         Injection.dataCache.deduplicate(
           'profile:me',
@@ -636,82 +653,6 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
                     Card(
                       child: Column(
                         children: [
-                          ListTile(
-                            leading: const Icon(Icons.person_outline_rounded),
-                            title: const Text(
-                              'Profile & Personal Details',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            subtitle: Text(
-                              _user?.phoneNumber?.trim().isNotEmpty == true
-                                  ? '$userName • ${_user!.phoneNumber}'
-                                  : 'Name, phone number & profile photo',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            trailing: const Icon(Icons.chevron_right_rounded),
-                            onTap: () => _openEditProfileScreen(context),
-                          ),
-                          const Divider(height: 1),
-                          ListTile(
-                            leading: const Icon(Icons.verified_user_outlined),
-                            title: const Text(
-                              'Account Security',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            subtitle: Text(
-                              '$userEmail • ${_user?.isVerified == true ? 'Verified' : 'Unverified'}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            trailing: const Icon(Icons.chevron_right_rounded),
-                            onTap: () => _openSecurityScreen(context),
-                          ),
-                          const Divider(height: 1),
-                          if (_user != null) ...[
-                            ListTile(
-                              leading: const Icon(Icons.lock_outline_rounded),
-                              title: Text(
-                                _user!.hasPassword
-                                    ? 'Change Password'
-                                    : 'Set Direct Login Password',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              subtitle: Text(
-                                _user!.hasPassword
-                                    ? 'Update your EvenBill sign-in password'
-                                    : 'Add a direct password alongside Google sign-in',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                              trailing: const Icon(Icons.chevron_right_rounded),
-                              onTap: () {
-                                if (_user!.hasPassword) {
-                                  showChangePasswordDialog(
-                                    context,
-                                    entitlement: _entitlement,
-                                    onPasswordUpdated: (updated) {
-                                      if (mounted) {
-                                        setState(() => _user = updated);
-                                      }
-                                    },
-                                  );
-                                } else {
-                                  showCompleteSetupModal(
-                                    context,
-                                    user: _user!,
-                                    onComplete: _loadProfile,
-                                  );
-                                }
-                              },
-                            ),
-                            const Divider(height: 1),
-                          ],
                           ListTile(
                             leading: Icon(
                               isPro
@@ -1337,171 +1278,27 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
                       const SizedBox(height: AppSpacing.md),
                     ],
 
-                    // 4. EXPANDABLE "Show more" (Privacy & Security + Legal)
+                    // 4. PRIVACY & SECURITY
+                    _SettingsSectionHeading(
+                      title: 'PRIVACY & SECURITY',
+                      isDark: isDark,
+                    ),
                     Card(
-                      child: Column(
-                        children: [
-                          ListTile(
-                            key: const Key('accounts_show_more_toggle'),
-                            leading: Icon(
-                              _showMoreExpanded
-                                  ? Icons.expand_less_rounded
-                                  : Icons.expand_more_rounded,
-                              color: accent,
-                            ),
-                            title: Text(
-                              _showMoreExpanded ? 'Show less' : 'Show more',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            subtitle: const Text(
-                              'Privacy & Security, active sessions & legal policies',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 12),
-                            ),
-                            trailing: Icon(
-                              _showMoreExpanded
-                                  ? Icons.keyboard_arrow_up_rounded
-                                  : Icons.keyboard_arrow_down_rounded,
-                            ),
-                            onTap: () {
-                              setState(() {
-                                _showMoreExpanded = !_showMoreExpanded;
-                                Injection.dataCache.accountsShowMoreExpanded =
-                                    _showMoreExpanded;
-                              });
-                            },
-                          ),
-                          if (_showMoreExpanded) ...[
-                            const Divider(height: 1),
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: Text(
-                                  'PRIVACY & SECURITY',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 0.7,
-                                    color: AppColors.textMutedCol(isDark),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            ListTile(
-                              key: const Key('accounts_privacy_data_tile'),
-                              leading: const Icon(Icons.shield_outlined),
-                              title: const Text(
-                                'Privacy & Data Protection',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              subtitle: const Text(
-                                'Data scope, security, voice privacy & controls',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 12),
-                              ),
-                              trailing: const Icon(Icons.chevron_right_rounded),
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) =>
-                                      const PrivacyDataProtectionScreen(),
-                                ),
-                              ),
-                            ),
-                            const Divider(height: 1),
-                            ListTile(
-                              key: const Key(
-                                'accounts_permissions_sessions_tile',
-                              ),
-                              leading: const Icon(Icons.lock_person_outlined),
-                              title: const Text(
-                                'Account Permissions & Sessions',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              subtitle: const Text(
-                                'Active authentication & sign-in controls',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 12),
-                              ),
-                              trailing: const Icon(Icons.chevron_right_rounded),
-                              onTap: () => _openSecurityScreen(context),
-                            ),
-                            const Divider(height: 1),
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: Text(
-                                  'LEGAL',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 0.7,
-                                    color: AppColors.textMutedCol(isDark),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            ListTile(
-                              leading: const Icon(Icons.privacy_tip_outlined),
-                              title: const Text(
-                                'Privacy Policy',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              trailing: const Icon(Icons.chevron_right_rounded),
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => const LegalDocumentScreen(
-                                    documentType:
-                                        LegalDocumentType.privacyPolicy,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const Divider(height: 1),
-                            ListTile(
-                              leading: const Icon(Icons.description_outlined),
-                              title: const Text(
-                                'Terms of Service',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              trailing: const Icon(Icons.chevron_right_rounded),
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => const LegalDocumentScreen(
-                                    documentType:
-                                        LegalDocumentType.termsOfService,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const Divider(height: 1),
-                            ListTile(
-                              leading: const Icon(Icons.info_outline_rounded),
-                              title: const Text(
-                                'About EvenBill',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              subtitle: Text(
-                                'Version $_appVersion • ${AppConfig.environmentName.toUpperCase()}',
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                              trailing: const Icon(Icons.chevron_right_rounded),
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => AboutEvenBillScreen(
-                                    fallbackVersion: _appVersion,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
+                      child: ListTile(
+                        key: const Key('accounts_privacy_security_tile'),
+                        leading: Icon(Icons.shield_outlined, color: accent),
+                        title: const Text(
+                          'Privacy & Security',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: const Text(
+                          'Data protection, active sessions & legal policies',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => _openPrivacySecurityScreen(context),
                       ),
                     ),
                     const SizedBox(height: AppSpacing.md),
@@ -1960,13 +1757,13 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
     );
   }
 
-  void _openSecurityScreen(BuildContext context) {
-    if (_user == null) return;
+  void _openPrivacySecurityScreen(BuildContext context) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => AccountSecurityScreen(
-          user: _user!,
+        builder: (_) => PrivacySecurityScreen(
+          user: _user,
           entitlement: _entitlement,
+          appVersion: _appVersion,
           onUserUpdated: (updated) {
             if (mounted) {
               setState(() => _user = updated);

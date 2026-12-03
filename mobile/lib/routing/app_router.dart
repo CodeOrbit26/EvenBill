@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/providers/theme_provider.dart';
 import '../core/providers/auth_provider.dart';
 import '../core/di/injection.dart';
-import '../screens/splash/splash_screen.dart';
+import '../screens/splash/startup_transition_screen.dart';
 import '../screens/onboarding/onboarding_screen.dart';
 import '../screens/auth/sign_in_screen.dart';
 import '../screens/auth/registration_screen.dart';
@@ -89,16 +89,7 @@ GoRouter createAppRouter({
     routes: [
       GoRoute(
         path: AppRoutes.splash,
-        builder: (context, state) => SplashScreen(
-          onFinish: () {
-            final auth = getAuthState != null ? getAuthState() : null;
-            if (auth == null || !auth.isAuthenticated) {
-              context.go(AppRoutes.onboarding);
-            } else {
-              context.go(AppRoutes.shell);
-            }
-          },
-        ),
+        builder: (context, state) => const StartupTransitionScreen(),
       ),
       GoRoute(
         path: AppRoutes.onboarding,

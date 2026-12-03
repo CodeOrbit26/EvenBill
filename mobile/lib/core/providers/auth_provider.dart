@@ -143,6 +143,24 @@ class AuthNotifier extends Notifier<AuthState> {
             accessToken: session.accessToken,
             refreshToken: session.refreshToken ?? '',
           );
+          if ((event == AuthChangeEvent.userUpdated ||
+                  event == AuthChangeEvent.tokenRefreshed) &&
+              state.isAuthenticated &&
+              state.user != null &&
+              state.user!.id == session.user.id) {
+            final updatedUser = _authRepository.enrichUserWithSupabaseIdentity(
+              state.user!,
+            );
+            if (updatedUser.googleAvatarUrl != state.user!.googleAvatarUrl ||
+                updatedUser.avatarUrl != state.user!.avatarUrl) {
+              Injection.dataCache.setProfile(updatedUser);
+              unawaited(_tokenStorage.saveUser(updatedUser));
+              state = AuthState.authenticated(
+                updatedUser,
+                setupSkipped: state.setupSkipped,
+              );
+            }
+          }
           final isFreshExternalOAuth =
               event == AuthChangeEvent.signedIn &&
               _foregroundAuthDepth == 0 &&
@@ -163,6 +181,43 @@ class AuthNotifier extends Notifier<AuthState> {
       _authStateSubscription?.cancel();
       _authStateSubscription = null;
     });
+
+    // Synchronous cached-session fast path when main() already warmed TokenStorage,
+    // transitioning directly to the authenticated shell on Frame 1 without showing a launch screen.
+    if (_tokenStorage.isWarmedUp) {
+      final syncCached = _tokenStorage.getCachedUserSync();
+      final syncAccess = _tokenStorage.getCachedAccessTokenSync() ?? '';
+      final syncRefresh = _tokenStorage.getCachedRefreshTokenSync() ?? '';
+      final activeSbId = client?.auth.currentSession?.user.id;
+      final canFastBuildRestore =
+          syncCached != null &&
+          !isPlaceholderUserId(syncCached.id) &&
+          !syncCached.email.endsWith('@member.evenbill.local') &&
+          (activeSbId == null || syncCached.id == activeSbId) &&
+          (syncAccess.isNotEmpty || syncRefresh.isNotEmpty);
+
+      if (canFastBuildRestore) {
+        final enriched = _authRepository.enrichUserWithSupabaseIdentity(
+          syncCached,
+        );
+        Injection.dataCache.bindOwner(enriched.id);
+        Injection.dataCache.setProfile(enriched);
+        Injection.currencyPreference.syncFromUser(enriched);
+        _initialRestoreScheduled = true;
+        StartupPerf.mark('auth_stage_b_cached', detail: 'uid=${enriched.id}');
+        Future.microtask(() async {
+          if (!ref.mounted || _authEpoch != 0) return;
+          await Injection.dataCache
+              .restorePersistedOverview(_tokenStorage, enriched.id)
+              .timeout(
+                const Duration(milliseconds: 400),
+                onTimeout: () => null,
+              );
+          unawaited(_revalidateSessionInBackground(_authEpoch, client));
+        });
+        return AuthState.authenticated(enriched);
+      }
+    }
 
     // Auto-restore session asynchronously on app start unless caller started first
     Future.microtask(() {
@@ -189,27 +244,65 @@ class AuthNotifier extends Notifier<AuthState> {
   Future<void> _performRestoreSession() async {
     if (!ref.mounted) return;
     final epoch = _authEpoch;
-    state = const AuthState.initializing();
+    if (!state.isAuthenticated) {
+      state = const AuthState.initializing();
+    }
+    await _tokenStorage.warmUp();
+
+    final hasAccess = await _tokenStorage.hasAccessToken();
+    final refreshToken = await _tokenStorage.getRefreshToken();
+    final cachedUser = await _tokenStorage.getCachedUser();
+    var client = SupabaseService.client;
+    var activeSbId = client?.auth.currentSession?.user.id;
+
+    // Stage B (Instant Local Session Restoration before waiting on Supabase SDK init):
+    // If verified non-placeholder cached profile + local credentials exist,
+    // render the authenticated shell immediately and revalidate/refresh in Stage C.
+    final hasAnyCredential =
+        hasAccess ||
+        (refreshToken != null && refreshToken.isNotEmpty) ||
+        activeSbId != null;
+    final canFastRestoreCached =
+        cachedUser != null &&
+        !isPlaceholderUserId(cachedUser.id) &&
+        !cachedUser.email.endsWith('@member.evenbill.local') &&
+        (activeSbId == null || cachedUser.id == activeSbId) &&
+        hasAnyCredential;
+
+    if (canFastRestoreCached) {
+      final enriched = _authRepository.enrichUserWithSupabaseIdentity(
+        cachedUser,
+      );
+      Injection.dataCache.bindOwner(enriched.id);
+      Injection.dataCache.setProfile(enriched);
+      Injection.currencyPreference.syncFromUser(enriched);
+      await Injection.dataCache
+          .restorePersistedOverview(_tokenStorage, enriched.id)
+          .timeout(const Duration(milliseconds: 400), onTimeout: () => null);
+      if (ref.mounted && epoch == _authEpoch) {
+        StartupPerf.mark('auth_stage_b_cached', detail: 'uid=${enriched.id}');
+        state = AuthState.authenticated(enriched);
+      }
+      unawaited(_revalidateSessionInBackground(epoch, client));
+      return;
+    }
+
+    // No fast cached profile available: wait briefly for Supabase init to check native session
     final pendingSb = SupabaseService.pendingInitialization;
     if (pendingSb != null) {
-      await Future.wait([
-        _tokenStorage.warmUp(),
-        pendingSb.timeout(const Duration(seconds: 4), onTimeout: () => false),
-      ]);
-    } else {
-      await _tokenStorage.warmUp();
+      await pendingSb.timeout(
+        const Duration(milliseconds: 1200),
+        onTimeout: () => false,
+      );
     }
 
     // Synchronize Supabase active session to token storage if present
-    final client = SupabaseService.client;
-    String? activeSbId;
+    client = SupabaseService.client;
+    activeSbId = client?.auth.currentSession?.user.id;
     if (client != null) {
       Session? currentSession = client.auth.currentSession;
-      activeSbId = currentSession?.user.id;
       if (currentSession != null) {
-        final existingCached = await _tokenStorage.getCachedUser();
-        if (existingCached != null &&
-            existingCached.id != currentSession.user.id) {
+        if (cachedUser != null && cachedUser.id != currentSession.user.id) {
           await _tokenStorage.clearAll();
         }
         if (!currentSession.isExpired) {
@@ -223,44 +316,15 @@ class AuthNotifier extends Notifier<AuthState> {
 
     if (!ref.mounted || epoch != _authEpoch) return;
 
-    final hasAccess = await _tokenStorage.hasAccessToken();
-    final refreshToken = await _tokenStorage.getRefreshToken();
+    final effectiveHasAccess = await _tokenStorage.hasAccessToken();
+    final effectiveRefreshToken = await _tokenStorage.getRefreshToken();
 
-    if (!hasAccess && (refreshToken == null || refreshToken.isEmpty)) {
+    if (!effectiveHasAccess &&
+        (effectiveRefreshToken == null || effectiveRefreshToken.isEmpty)) {
       StartupPerf.mark('auth_stage_b_unauthenticated');
       if (ref.mounted && epoch == _authEpoch) {
         state = const AuthState.unauthenticated();
       }
-      return;
-    }
-
-    // Stage B (Instant Local Session Restoration):
-    // If a verified non-placeholder cached profile exists AND matches active Supabase user,
-    // render the authenticated shell immediately and revalidate/refresh in Stage C.
-    final cachedUser = await _tokenStorage.getCachedUser();
-    final hasAnyCredential =
-        hasAccess ||
-        (refreshToken != null && refreshToken.isNotEmpty) ||
-        activeSbId != null;
-    final canFastRestoreCached =
-        cachedUser != null &&
-        !isPlaceholderUserId(cachedUser.id) &&
-        !cachedUser.email.endsWith('@member.evenbill.local') &&
-        (activeSbId == null || cachedUser.id == activeSbId) &&
-        hasAnyCredential;
-
-    if (canFastRestoreCached) {
-      Injection.dataCache.bindOwner(cachedUser.id);
-      Injection.dataCache.setProfile(cachedUser);
-      Injection.currencyPreference.syncFromUser(cachedUser);
-      await Injection.dataCache
-          .restorePersistedOverview(_tokenStorage, cachedUser.id)
-          .timeout(const Duration(milliseconds: 120), onTimeout: () => null);
-      if (ref.mounted && epoch == _authEpoch) {
-        StartupPerf.mark('auth_stage_b_cached', detail: 'uid=${cachedUser.id}');
-        state = AuthState.authenticated(cachedUser);
-      }
-      unawaited(_revalidateSessionInBackground(epoch, client));
       return;
     }
 
@@ -280,7 +344,7 @@ class AuthNotifier extends Notifier<AuthState> {
     }
 
     try {
-      if (hasAccess) {
+      if (effectiveHasAccess) {
         final user = await _authRepository.getMe();
         Injection.currencyPreference.syncFromUser(user);
         Injection.dataCache.bindOwner(user.id);
@@ -370,19 +434,35 @@ class AuthNotifier extends Notifier<AuthState> {
     dynamic sbClient,
   ) async {
     try {
-      if (sbClient != null) {
-        final session = sbClient.auth.currentSession;
-        if (session != null && session.isExpired) {
-          try {
-            final refreshRes = await sbClient.auth.refreshSession();
-            final next = refreshRes.session;
-            if (next != null) {
-              await _tokenStorage.saveTokens(
-                accessToken: next.accessToken,
-                refreshToken: next.refreshToken ?? '',
-              );
-            }
-          } catch (_) {}
+      final pendingSb = SupabaseService.pendingInitialization;
+      if (sbClient == null && pendingSb != null) {
+        await pendingSb.timeout(
+          const Duration(seconds: 4),
+          onTimeout: () => false,
+        );
+      }
+      final client = sbClient ?? SupabaseService.client;
+      if (client != null) {
+        final session = client.auth.currentSession;
+        if (session != null) {
+          if (session.isExpired) {
+            try {
+              final refreshRes = await client.auth.refreshSession();
+              final next = refreshRes.session;
+              if (next != null) {
+                await _tokenStorage.saveTokens(
+                  accessToken: next.accessToken,
+                  refreshToken: next.refreshToken ?? '',
+                );
+              }
+            } catch (_) {}
+          } else {
+            await _tokenStorage.saveTokens(
+              accessToken: session.accessToken,
+              refreshToken: session.refreshToken ?? '',
+            );
+          }
+          await _authRepository.refreshSupabaseIdentityMetadata();
         }
       }
       if (!ref.mounted || epoch != _authEpoch) return;
