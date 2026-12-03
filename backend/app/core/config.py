@@ -246,9 +246,16 @@ class Settings(BaseSettings):
     def _empty_string_to_none(cls, v: Any, info: Any) -> Any:
         if isinstance(v, str):
             stripped = v.strip()
+            if info.field_name == "FIREBASE_SERVICE_ACCOUNT_PATH" and len(stripped) >= 2 and (
+                (stripped.startswith('"') and stripped.endswith('"'))
+                or (stripped.startswith("'") and stripped.endswith("'"))
+            ):
+                stripped = stripped[1:-1].strip()
             if not stripped:
                 return None
             if info.field_name == "PUSH_NOTIFICATIONS_ENABLED":
+                return stripped
+            if info.field_name == "FIREBASE_SERVICE_ACCOUNT_PATH":
                 return stripped
         return v
 
