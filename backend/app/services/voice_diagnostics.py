@@ -252,9 +252,10 @@ async def _probe_generate_content(
     *,
     local_address: Optional[str] = None,
     model_override: Optional[str] = None,
+    api_version: str = "v1beta",
 ) -> Dict[str, Any]:
     model_name = (model_override or settings.GEMINI_VOICE_INTELLIGENCE_MODEL).strip()
-    url = f"{settings.GEMINI_API_BASE_URL.rstrip('/')}/v1beta/models/{model_name}:generateContent"
+    url = f"{settings.GEMINI_API_BASE_URL.rstrip('/')}/{api_version}/models/{model_name}:generateContent"
     headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
     payload = {
         "contents": [{"role": "user", "parts": [{"text": "Reply with OK."}]}],
@@ -436,12 +437,12 @@ async def run_gemini_network_diagnostics() -> Dict[str, Any]:
         rest_v4,
         rest_def,
         rest_v6,
-        rest_25,
-        rest_20,
+        rest_35_lite,
+        rest_36,
+        rest_25_v1,
         ws_v4_cfg,
-        ws_v4_min,
-        ws_def,
-        ws_v6_min,
+        ws_38,
+        ws_31,
     ) = await asyncio.gather(
         _probe_models_api(api_key),
         _probe_single_model_get(api_key, settings.GEMINI_LIVE_MODEL),
@@ -449,26 +450,13 @@ async def run_gemini_network_diagnostics() -> Dict[str, Any]:
         _probe_generate_content(api_key, local_address="0.0.0.0"),
         _probe_generate_content(api_key, local_address=None),
         _probe_generate_content(api_key, local_address="::"),
-        _probe_generate_content(api_key, local_address="0.0.0.0", model_override="gemini-2.5-flash-lite"),
-        _probe_generate_content(api_key, local_address="0.0.0.0", model_override="gemini-2.0-flash"),
+        _probe_generate_content(api_key, local_address="0.0.0.0", model_override="gemini-3.5-flash-lite"),
+        _probe_generate_content(api_key, local_address="0.0.0.0", model_override="gemini-3.6-flash"),
+        _probe_generate_content(api_key, local_address="0.0.0.0", model_override="gemini-2.5-flash", api_version="v1"),
         _probe_live_ws_once(api_key, model=settings.GEMINI_LIVE_MODEL, family=socket.AF_INET, minimal=False),
-        _probe_live_ws_once(api_key, model=settings.GEMINI_LIVE_MODEL, family=socket.AF_INET, minimal=True),
-        _probe_live_ws_once(api_key, model=settings.GEMINI_LIVE_MODEL, family=0, minimal=True),
-        _probe_live_ws_once(api_key, model=settings.GEMINI_LIVE_MODEL, family=socket.AF_INET6, minimal=True),
+        _probe_live_ws_once(api_key, model="gemini-3.8-live", family=socket.AF_INET, minimal=True),
+        _probe_live_ws_once(api_key, model="gemini-3.1-flash-live-preview", family=socket.AF_INET, minimal=True),
     )
-
-    alt_ws = None
-    bidi_list = models_res.get("bidi_models") if isinstance(models_res, dict) else []
-    configured_res = normalize_gemini_model_resource(settings.GEMINI_LIVE_MODEL)
-    if isinstance(bidi_list, list):
-        alt_candidates = [m for m in bidi_list if m != configured_res]
-        if alt_candidates:
-            alt_ws = await _probe_live_ws_once(
-                api_key,
-                model=alt_candidates[0],
-                family=socket.AF_INET,
-                minimal=True,
-            )
 
     raw_report = {
         "runtime": runtime,
@@ -483,15 +471,14 @@ async def run_gemini_network_diagnostics() -> Dict[str, Any]:
                 "ipv4": rest_v4,
                 "default": rest_def,
                 "ipv6": rest_v6,
-                "flash_lite": rest_25,
-                "flash_20": rest_20,
+                "flash_35_lite": rest_35_lite,
+                "flash_36": rest_36,
+                "flash_25_v1": rest_25_v1,
             },
             "live_ws": {
                 "ipv4_configured": ws_v4_cfg,
-                "ipv4_minimal": ws_v4_min,
-                "default_minimal": ws_def,
-                "ipv6_minimal": ws_v6_min,
-                "alt_bidi_model": alt_ws,
+                "live_38": ws_38,
+                "live_31": ws_31,
             },
         },
     }
@@ -512,33 +499,24 @@ def _short_ws_tag(res: Optional[Dict[str, Any]]) -> str:
 
 def format_compact_diagnostics(diag: Dict[str, Any]) -> str:
     """Produces a <=235-char sanitized Gemini API & model error breakdown without exposing keys."""
-    rt = diag.get("runtime", {})
     gem = diag.get("gemini", {})
-    m = gem.get("models_list") or {}
     mget = gem.get("model_get") or {}
     lg = mget.get("live") or {}
-    rg = mget.get("rest") or {}
     rest = gem.get("rest_generate_content") or {}
-    rest4 = rest.get("ipv4") or {}
-    rlite = rest.get("flash_lite") or {}
-    r20 = rest.get("flash_20") or {}
+    r35 = rest.get("flash_35_lite") or {}
+    r36 = rest.get("flash_36") or {}
+    rv1 = rest.get("flash_25_v1") or {}
     live = gem.get("live_ws") or {}
-    ws4 = live.get("ipv4_configured") or {}
+    w38 = live.get("live_38") or {}
+    w31 = live.get("live_31") or {}
 
-    rm = str(rt.get("gemini_rest_model") or "?")[:18]
-    lm = str(rt.get("gemini_live_model") or "?").replace("gemini-2.5-flash-", "2.5f-")[:18]
-    base_host = str(rt.get("gemini_api_base_url") or "?").replace("https://", "")[:32]
-    m_msg = str(m.get("error") or m.get("total_models") or "")[:20]
-    m_st = str(m.get("upstream_status") or "")[:8]
-    r4_msg = str(rest4.get("error") or rest4.get("reply") or "")[:22]
-    r4_st = str(rest4.get("upstream_status") or "")[:8]
-    rl_part = f"rl:{rlite.get('status')}({str(rlite.get('error') or rlite.get('reply') or '')[:10]})"
-    r20_part = f"20:{r20.get('status')}({str(r20.get('error') or r20.get('reply') or '')[:10]})"
-    w_msg = str(ws4.get("reason") or ws4.get("error") or "")[:18]
+    def _rtag(label: str, d: Dict[str, Any]) -> str:
+        msg = str(d.get("reply") or d.get("error") or "")[:20]
+        return f"{label}={d.get('status')}:{str(d.get('upstream_status') or '')[:8]}:{msg}"
 
-    summary = (
-        f"b={base_host}|rm={rm}|lm={lm}|m={m.get('status')}:{m_st}:{m_msg}|"
-        f"g={lg.get('status')}/{rg.get('status')}|r4={rest4.get('status')}:{r4_st}:{r4_msg}|"
-        f"{rl_part}/{r20_part}|w={_short_ws_tag(ws4)}:{w_msg}"
-    )
+    lg_tag = f"lg={lg.get('status')}:{str(lg.get('error') or '')[:22]}"
+    w38_tag = f"w38={_short_ws_tag(w38)}:{str(w38.get('reason') or w38.get('error') or '')[:16]}"
+    w31_tag = f"w31={_short_ws_tag(w31)}:{str(w31.get('reason') or w31.get('error') or '')[:16]}"
+
+    summary = f"{lg_tag}|{_rtag('r35', r35)}|{_rtag('r36', r36)}|{_rtag('rv1', rv1)}|{w38_tag}|{w31_tag}"
     return sanitize_voice_error(summary)[:235]

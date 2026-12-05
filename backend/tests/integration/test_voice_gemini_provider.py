@@ -709,7 +709,7 @@ async def test_voice_diagnostics_access_control_redaction_and_compact_formatting
             ],
         }
 
-    async def fake_rest_gen(api_key, *, local_address=None, model_override=None):
+    async def fake_rest_gen(api_key, *, local_address=None, model_override=None, api_version="v1beta"):
         if local_address == "::":
             return {"ok": False, "status": None, "error": f"OSError unreachable key={api_key}"}
         return {"ok": True, "status": 200, "reply": "OK"}
@@ -745,7 +745,7 @@ async def test_voice_diagnostics_access_control_redaction_and_compact_formatting
     compact = voice_diagnostics.format_compact_diagnostics(payload)
     assert len(compact) <= 235
     assert secret_key not in compact
-    for required_token in ("b=", "rm=", "m=200:", "r4=200:", "w=1007:"):
+    for required_token in ("lg=200", "r35=200", "r36=200", "w38=1007", "w31=1007"):
         assert required_token in compact
 
 
@@ -800,28 +800,19 @@ async def test_voice_diagnostics_direct_probes_and_compact_format(monkeypatch):
     assert secret_key not in direct_rest["error"]
 
     sample_diag = {
-        "runtime": {
-            "gemini_api_base_url": settings.GEMINI_API_BASE_URL,
-            "gemini_rest_model": settings.GEMINI_VOICE_INTELLIGENCE_MODEL,
-            "gemini_live_model": settings.GEMINI_LIVE_MODEL,
-        },
         "gemini": {
-            "models_list": direct_models,
-            "model_get": {"live": {"status": 200}, "rest": {"status": 200}},
+            "model_get": {"live": {"status": 400, "error": "User location is not supported"}, "rest": {"status": 400}},
             "rest_generate_content": {
-                "ipv4": direct_rest,
-                "flash_lite": direct_rest,
-                "flash_20": direct_rest,
+                "flash_35_lite": direct_rest,
+                "flash_36": direct_rest,
+                "flash_25_v1": direct_rest,
             },
             "live_ws": {
-                "ipv4_configured": {
-                    "ok": False,
-                    "close_code": 1007,
-                    "reason": "User location is not supported",
-                },
+                "live_38": {"ok": False, "close_code": 1007, "reason": "User location is not supported"},
+                "live_31": {"ok": False, "close_code": 1007, "reason": "User location is not supported"},
             },
         },
     }
     compact_loc = voice_diagnostics.format_compact_diagnostics(sample_diag)
     assert len(compact_loc) <= 235
-    assert "r4=400:FAILED_P" in compact_loc and "User location" in compact_loc and "w=1007:" in compact_loc
+    assert "r35=400:FAILED_P:User location" in compact_loc and "w38=1007:" in compact_loc
