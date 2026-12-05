@@ -709,10 +709,13 @@ async def test_voice_diagnostics_access_control_redaction_and_compact_formatting
             ],
         }
 
-    async def fake_rest_gen(api_key, *, local_address=None):
+    async def fake_rest_gen(api_key, *, local_address=None, model_override=None):
         if local_address == "::":
             return {"ok": False, "status": None, "error": f"OSError unreachable key={api_key}"}
         return {"ok": True, "status": 200, "reply": "OK"}
+
+    async def fake_single_model_get(api_key, model_name):
+        return {"ok": True, "status": 200, "name": f"models/{model_name}", "supported_methods": []}
 
     async def fake_ws_probe(api_key, *, model, family, minimal):
         return {
@@ -726,6 +729,7 @@ async def test_voice_diagnostics_access_control_redaction_and_compact_formatting
     monkeypatch.setattr(voice_diagnostics, "_fetch_public_ip", fake_fetch_public_ip)
     monkeypatch.setattr(voice_diagnostics, "_lookup_ip_geo", fake_lookup_geo)
     monkeypatch.setattr(voice_diagnostics, "_probe_models_api", fake_models_api)
+    monkeypatch.setattr(voice_diagnostics, "_probe_single_model_get", fake_single_model_get)
     monkeypatch.setattr(voice_diagnostics, "_probe_generate_content", fake_rest_gen)
     monkeypatch.setattr(voice_diagnostics, "_probe_live_ws_once", fake_ws_probe)
 
@@ -741,7 +745,7 @@ async def test_voice_diagnostics_access_control_redaction_and_compact_formatting
     compact = voice_diagnostics.format_compact_diagnostics(payload)
     assert len(compact) <= 235
     assert secret_key not in compact
-    for required_token in ("reg=", "4=44.229.227.142", "6=", "dns=64", "m:200", "r4:200", "w:1007/"):
+    for required_token in ("b=", "rm=", "m=200:", "r4=200:", "w=1007:"):
         assert required_token in compact
 
 
@@ -796,26 +800,28 @@ async def test_voice_diagnostics_direct_probes_and_compact_format(monkeypatch):
     assert secret_key not in direct_rest["error"]
 
     sample_diag = {
-        "runtime": {"render_env": {"RENDER_REGION": "oregon"}, "gemini_live_model": settings.GEMINI_LIVE_MODEL},
-        "dns_gemini": {"resolution_order_head": ["AF_INET6", "AF_INET"]},
-        "outbound_ip": {
-            "ipv4": {"ip": "44.229.227.142"},
-            "ipv6": {"ip": "2600:1f14:1234:5678:90ab:cdef:1111:2222"},
-            "default": {"ip": "44.229.227.142"},
+        "runtime": {
+            "gemini_api_base_url": settings.GEMINI_API_BASE_URL,
+            "gemini_rest_model": settings.GEMINI_VOICE_INTELLIGENCE_MODEL,
+            "gemini_live_model": settings.GEMINI_LIVE_MODEL,
         },
-        "geolocation": {"ipv4": {"country_code": "US", "region": "Oregon", "asn": 16509}},
         "gemini": {
             "models_list": direct_models,
-            "rest_generate_content": {"ipv4": direct_rest, "default": direct_rest, "ipv6": {"status": None}},
+            "model_get": {"live": {"status": 200}, "rest": {"status": 200}},
+            "rest_generate_content": {
+                "ipv4": direct_rest,
+                "flash_lite": direct_rest,
+                "flash_20": direct_rest,
+            },
             "live_ws": {
-                "ipv4_configured": {"ok": False, "close_code": 1007, "remote_ip": "142.250.189.170"},
-                "ipv4_minimal": {"ok": False, "close_code": 1007},
-                "default_minimal": {"ok": False, "close_code": 1007, "remote_ip": "142.250.189.170"},
-                "ipv6_minimal": {"ok": False, "error": "Network unreachable"},
-                "alt_bidi_model": None,
+                "ipv4_configured": {
+                    "ok": False,
+                    "close_code": 1007,
+                    "reason": "User location is not supported",
+                },
             },
         },
     }
     compact_loc = voice_diagnostics.format_compact_diagnostics(sample_diag)
     assert len(compact_loc) <= 235
-    assert "r4:400(" in compact_loc and "!loc)" in compact_loc and "reg=oregon" in compact_loc
+    assert "r4=400:FAILED_P" in compact_loc and "User location" in compact_loc and "w=1007:" in compact_loc

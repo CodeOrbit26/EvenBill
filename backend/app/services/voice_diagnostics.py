@@ -53,6 +53,7 @@ def collect_safe_runtime_metadata() -> Dict[str, Any]:
         "timezone": list(time.tzname),
         "render_env": render_env,
         "voice_provider_mode": settings.VOICE_PROVIDER,
+        "gemini_api_base_url": settings.GEMINI_API_BASE_URL,
         "gemini_live_model": settings.GEMINI_LIVE_MODEL,
         "gemini_rest_model": settings.GEMINI_VOICE_INTELLIGENCE_MODEL,
     }
@@ -144,19 +145,33 @@ async def _lookup_ip_geo(ip: Optional[str]) -> Dict[str, Any]:
 
 
 async def _probe_models_api(api_key: str) -> Dict[str, Any]:
-    url = f"{settings.GEMINI_API_BASE_URL.rstrip('/')}/v1beta/models?pageSize=200"
+    base_url = settings.GEMINI_API_BASE_URL.rstrip("/")
+    url = f"{base_url}/v1beta/models?pageSize=100"
     headers = {"x-goog-api-key": api_key}
     transport = httpx.AsyncHTTPTransport(local_address="0.0.0.0")
     try:
         async with httpx.AsyncClient(transport=transport, timeout=6.0) as client:
             resp = await client.get(url, headers=headers)
+        body_json = None
+        try:
+            body_json = resp.json()
+        except Exception:
+            pass
         if resp.status_code >= 400:
+            err_msg = ""
+            err_status = ""
+            if isinstance(body_json, dict) and isinstance(body_json.get("error"), dict):
+                err_msg = str(body_json["error"].get("message") or "")
+                err_status = str(body_json["error"].get("status") or "")
+            else:
+                err_msg = resp.text[:220]
             return {
                 "ok": False,
                 "status": resp.status_code,
-                "error": sanitize_voice_error(resp.text[:240], api_key),
+                "upstream_status": err_status or None,
+                "error": sanitize_voice_error(err_msg, api_key),
             }
-        data = resp.json()
+        data = body_json if isinstance(body_json, dict) else {}
         models = data.get("models") if isinstance(data, dict) else []
         by_name: Dict[str, List[str]] = {}
         bidi_models: List[str] = []
@@ -191,12 +206,54 @@ async def _probe_models_api(api_key: str) -> Dict[str, Any]:
         }
 
 
+async def _probe_single_model_get(api_key: str, model_name: str) -> Dict[str, Any]:
+    resource = normalize_gemini_model_resource(model_name)
+    url = f"{settings.GEMINI_API_BASE_URL.rstrip('/')}/v1beta/{resource}"
+    headers = {"x-goog-api-key": api_key}
+    transport = httpx.AsyncHTTPTransport(local_address="0.0.0.0")
+    try:
+        async with httpx.AsyncClient(transport=transport, timeout=6.0) as client:
+            resp = await client.get(url, headers=headers)
+        body_json = None
+        try:
+            body_json = resp.json()
+        except Exception:
+            pass
+        if resp.status_code < 400 and isinstance(body_json, dict):
+            return {
+                "ok": True,
+                "status": resp.status_code,
+                "name": body_json.get("name"),
+                "supported_methods": body_json.get("supportedGenerationMethods") or [],
+            }
+        err_msg = ""
+        err_status = ""
+        if isinstance(body_json, dict) and isinstance(body_json.get("error"), dict):
+            err_msg = str(body_json["error"].get("message") or "")
+            err_status = str(body_json["error"].get("status") or "")
+        else:
+            err_msg = resp.text[:220]
+        return {
+            "ok": False,
+            "status": resp.status_code,
+            "upstream_status": err_status or None,
+            "error": sanitize_voice_error(err_msg, api_key),
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "status": None,
+            "error": sanitize_voice_error(f"{type(exc).__name__}: {exc}", api_key),
+        }
+
+
 async def _probe_generate_content(
     api_key: str,
     *,
     local_address: Optional[str] = None,
+    model_override: Optional[str] = None,
 ) -> Dict[str, Any]:
-    model_name = settings.GEMINI_VOICE_INTELLIGENCE_MODEL.strip()
+    model_name = (model_override or settings.GEMINI_VOICE_INTELLIGENCE_MODEL).strip()
     url = f"{settings.GEMINI_API_BASE_URL.rstrip('/')}/v1beta/models/{model_name}:generateContent"
     headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
     payload = {
@@ -372,11 +429,28 @@ async def run_gemini_network_diagnostics() -> Dict[str, Any]:
             "gemini": {"configured": False},
         }
 
-    models_res, rest_v4, rest_def, rest_v6, ws_v4_cfg, ws_v4_min, ws_def, ws_v6_min = await asyncio.gather(
+    (
+        models_res,
+        live_get,
+        rest_get,
+        rest_v4,
+        rest_def,
+        rest_v6,
+        rest_25,
+        rest_20,
+        ws_v4_cfg,
+        ws_v4_min,
+        ws_def,
+        ws_v6_min,
+    ) = await asyncio.gather(
         _probe_models_api(api_key),
+        _probe_single_model_get(api_key, settings.GEMINI_LIVE_MODEL),
+        _probe_single_model_get(api_key, settings.GEMINI_VOICE_INTELLIGENCE_MODEL),
         _probe_generate_content(api_key, local_address="0.0.0.0"),
         _probe_generate_content(api_key, local_address=None),
         _probe_generate_content(api_key, local_address="::"),
+        _probe_generate_content(api_key, local_address="0.0.0.0", model_override="gemini-2.5-flash-lite"),
+        _probe_generate_content(api_key, local_address="0.0.0.0", model_override="gemini-2.0-flash"),
         _probe_live_ws_once(api_key, model=settings.GEMINI_LIVE_MODEL, family=socket.AF_INET, minimal=False),
         _probe_live_ws_once(api_key, model=settings.GEMINI_LIVE_MODEL, family=socket.AF_INET, minimal=True),
         _probe_live_ws_once(api_key, model=settings.GEMINI_LIVE_MODEL, family=0, minimal=True),
@@ -404,7 +478,14 @@ async def run_gemini_network_diagnostics() -> Dict[str, Any]:
         "gemini": {
             "configured": True,
             "models_list": models_res,
-            "rest_generate_content": {"ipv4": rest_v4, "default": rest_def, "ipv6": rest_v6},
+            "model_get": {"live": live_get, "rest": rest_get},
+            "rest_generate_content": {
+                "ipv4": rest_v4,
+                "default": rest_def,
+                "ipv6": rest_v6,
+                "flash_lite": rest_25,
+                "flash_20": rest_20,
+            },
             "live_ws": {
                 "ipv4_configured": ws_v4_cfg,
                 "ipv4_minimal": ws_v4_min,
@@ -430,61 +511,34 @@ def _short_ws_tag(res: Optional[Dict[str, Any]]) -> str:
 
 
 def format_compact_diagnostics(diag: Dict[str, Any]) -> str:
-    """Produces a <=235-char sanitized diagnostic string without exposing keys."""
+    """Produces a <=235-char sanitized Gemini API & model error breakdown without exposing keys."""
     rt = diag.get("runtime", {})
-    r_env = rt.get("render_env", {})
-    reg = str(
-        r_env.get("RENDER_REGION") or r_env.get("RENDER_SERVICE_NAME") or rt.get("hostname") or "?"
-    )[:14]
-
-    out_ip = diag.get("outbound_ip", {})
-    ip4 = (out_ip.get("ipv4") or {}).get("ip") or "none"
-    ip6_raw = str((out_ip.get("ipv6") or {}).get("ip") or "")
-    ip6_short = (
-        "no"
-        if not ip6_raw
-        else (f"{ip6_raw[:12]}..{ip6_raw[-4:]}" if len(ip6_raw) > 18 else ip6_raw)
-    )
-    def_ip = str((out_ip.get("default") or {}).get("ip") or "")
-    def_ver = "6" if ":" in def_ip else ("4" if def_ip else "?")
-
-    g4 = diag.get("geolocation", {}).get("ipv4") or {}
-    g4_rgn = str(g4.get("region") or "?")[:10]
-    geo = f"{g4.get('country_code') or '?'}/{g4_rgn}/{g4.get('asn') or '?'}"
-
-    dns = diag.get("dns_gemini") or {}
-    dns_head = "".join(
-        "6" if f == "AF_INET6" else ("4" if f == "AF_INET" else "?")
-        for f in (dns.get("resolution_order_head") or [])[:4]
-    ) or "?"
-
     gem = diag.get("gemini", {})
     m = gem.get("models_list") or {}
-    bidi_list = m.get("bidi_models") or []
-    cfg_res = normalize_gemini_model_resource(str(rt.get("gemini_live_model") or ""))
-    alt_names = [str(x).replace("models/", "") for x in bidi_list if x != cfg_res]
-    alt_tag = f":{alt_names[0][:16]}" if alt_names else ""
-
+    mget = gem.get("model_get") or {}
+    lg = mget.get("live") or {}
+    rg = mget.get("rest") or {}
     rest = gem.get("rest_generate_content") or {}
     rest4 = rest.get("ipv4") or {}
-    restd = rest.get("default") or {}
-    rest6 = rest.get("ipv6") or {}
-
+    rlite = rest.get("flash_lite") or {}
+    r20 = rest.get("flash_20") or {}
     live = gem.get("live_ws") or {}
-    w4_ip = (live.get("default_minimal") or {}).get("remote_ip") or (live.get("ipv4_configured") or {}).get("remote_ip")
-    w_peer = f"@{w4_ip}" if w4_ip else ""
+    ws4 = live.get("ipv4_configured") or {}
 
-    m_part = f"m:{m.get('status')}(r{int(bool(m.get('rest_model_present')))},l{int(bool(m.get('live_model_present')))},b{len(bidi_list)}{alt_tag})"
-    r4_loc = "!loc" if "location" in str(rest4.get("error") or "").lower() else ""
-    r4_info = str(rest4.get("upstream_status") or rest4.get("reply") or rest4.get("error") or "")[:12] + r4_loc
-    r_part = f"r4:{rest4.get('status')}({r4_info})/d{restd.get('status')}/6{rest6.get('status') or 'x'}"
-    w_part = (
-        f"w:{_short_ws_tag(live.get('ipv4_configured'))}/"
-        f"{_short_ws_tag(live.get('ipv4_minimal'))}/"
-        f"{_short_ws_tag(live.get('default_minimal'))}/"
-        f"{_short_ws_tag(live.get('ipv6_minimal'))}/"
-        f"a{_short_ws_tag(live.get('alt_bidi_model'))}{w_peer}"
+    rm = str(rt.get("gemini_rest_model") or "?")[:18]
+    lm = str(rt.get("gemini_live_model") or "?").replace("gemini-2.5-flash-", "2.5f-")[:18]
+    base_host = str(rt.get("gemini_api_base_url") or "?").replace("https://", "")[:32]
+    m_msg = str(m.get("error") or m.get("total_models") or "")[:20]
+    m_st = str(m.get("upstream_status") or "")[:8]
+    r4_msg = str(rest4.get("error") or rest4.get("reply") or "")[:22]
+    r4_st = str(rest4.get("upstream_status") or "")[:8]
+    rl_part = f"rl:{rlite.get('status')}({str(rlite.get('error') or rlite.get('reply') or '')[:10]})"
+    r20_part = f"20:{r20.get('status')}({str(r20.get('error') or r20.get('reply') or '')[:10]})"
+    w_msg = str(ws4.get("reason") or ws4.get("error") or "")[:18]
+
+    summary = (
+        f"b={base_host}|rm={rm}|lm={lm}|m={m.get('status')}:{m_st}:{m_msg}|"
+        f"g={lg.get('status')}/{rg.get('status')}|r4={rest4.get('status')}:{r4_st}:{r4_msg}|"
+        f"{rl_part}/{r20_part}|w={_short_ws_tag(ws4)}:{w_msg}"
     )
-
-    summary = f"reg={reg}|4={ip4}({geo})|6={ip6_short}/d{def_ver}|dns={dns_head}|{m_part}|{r_part}|{w_part}"
     return sanitize_voice_error(summary)[:235]
