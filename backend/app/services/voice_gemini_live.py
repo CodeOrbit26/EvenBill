@@ -298,9 +298,34 @@ def default_gemini_ws_connect_factory(upstream_url: str) -> AbstractAsyncContext
     return websockets.connect(
         upstream_url,
         open_timeout=10,
-        close_timeout=5,
+        close_timeout=4,
         max_size=2 * 1024 * 1024,
+        compression=None,
+        happy_eyeballs_delay=0.25,
     )
+
+
+async def _await_gemini_setup_complete(
+    *,
+    client_ws: WebSocket,
+    gemini_ws: Any,
+    state: _GeminiLiveBridgeState,
+    api_key: str,
+    timeout_seconds: float = 10.0,
+) -> bool:
+    """Waits for Gemini setupComplete (forwarding any immediate upstream error) before streaming audio."""
+    deadline = asyncio.get_running_loop().time() + timeout_seconds
+    while not state.setup_announced:
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            raise TimeoutError("Timed out waiting for Gemini Live setupComplete.")
+        upstream_raw = await asyncio.wait_for(gemini_ws.__anext__(), timeout=remaining)
+        events = translate_gemini_server_message(upstream_raw, state, api_key)
+        for event in events:
+            await client_ws.send_json(event)
+            if event.get("type") == "error":
+                return False
+    return True
 
 
 async def run_gemini_live_relay(
@@ -332,6 +357,15 @@ async def run_gemini_live_relay(
                 instructions=instructions,
             )
             await gemini_ws.send(json.dumps(setup_payload))
+
+            ready_ok = await _await_gemini_setup_complete(
+                client_ws=client_ws,
+                gemini_ws=gemini_ws,
+                state=state,
+                api_key=api_key,
+            )
+            if not ready_ok:
+                return
 
             commit_flush_task: Optional[asyncio.Task[None]] = None
 
@@ -468,13 +502,17 @@ async def run_gemini_live_relay(
             gemini_task = asyncio.create_task(_pump_gemini_to_client())
             expiry_task = asyncio.create_task(_watch_session_expiry())
             try:
-                _, pending = await asyncio.wait(
+                done, pending = await asyncio.wait(
                     {client_task, gemini_task, expiry_task},
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 for task in pending:
                     task.cancel()
                 await asyncio.gather(*pending, return_exceptions=True)
+                for finished in done:
+                    exc = finished.exception()
+                    if exc is not None and not isinstance(exc, (asyncio.CancelledError, WebSocketDisconnect)):
+                        raise exc
             finally:
                 _cancel_commit_flush()
                 for task in (client_task, gemini_task, expiry_task):
@@ -482,6 +520,41 @@ async def run_gemini_live_relay(
                         task.cancel()
     except WebSocketDisconnect:
         pass
+    except websockets.exceptions.ConnectionClosed as close_exc:
+        rcvd = getattr(close_exc, "rcvd", None)
+        close_code = getattr(rcvd, "code", None) or getattr(close_exc, "code", None) or "unknown"
+        close_reason = sanitize_voice_error(
+            getattr(rcvd, "reason", None) or getattr(close_exc, "reason", None) or str(close_exc),
+            api_key,
+        )
+        logger.warning(
+            f"Gemini Live upstream closed session={session_id} code={close_code} reason={close_reason}"
+        )
+        try:
+            await client_ws.send_json(
+                {
+                    "type": "error",
+                    "code": f"GEMINI_UPSTREAM_CLOSED_{close_code}",
+                    "message": f"Gemini Live upstream closed (code {close_code}): {close_reason}"
+                    if close_reason
+                    else f"Gemini Live upstream closed (code {close_code}).",
+                }
+            )
+        except Exception:
+            pass
+    except TimeoutError as timeout_exc:
+        safe_err = sanitize_voice_error(str(timeout_exc), api_key)
+        logger.warning(f"Gemini Live upstream timed out for session={session_id}: {safe_err}")
+        try:
+            await client_ws.send_json(
+                {
+                    "type": "error",
+                    "code": "GEMINI_UPSTREAM_TIMEOUT",
+                    "message": "Timed out connecting to Gemini Live service. Please retry.",
+                }
+            )
+        except Exception:
+            pass
     except Exception as exc:
         safe_err = sanitize_voice_error(f"{type(exc).__name__}: {exc}", api_key)
         logger.warning(f"Gemini Live relay terminated for session={session_id}: {safe_err}")
@@ -490,7 +563,7 @@ async def run_gemini_live_relay(
                 {
                     "type": "error",
                     "code": "GEMINI_RELAY_UNAVAILABLE",
-                    "message": "Live Gemini audio relay disconnected. Please reconnect or use text/hold-to-talk.",
+                    "message": f"Live Gemini audio relay error ({type(exc).__name__}). Please retry or use text/hold-to-talk.",
                 }
             )
         except Exception:

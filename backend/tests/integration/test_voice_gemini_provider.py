@@ -18,6 +18,8 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 import pytest
+import websockets.exceptions
+from websockets.frames import Close
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -575,3 +577,56 @@ async def test_gemini_live_websocket_auth_security_and_relay(
     await live_ws.send_json({"type": "end"})
     await live_ws.close()
     assert upstream.closed is True
+
+
+@pytest.mark.asyncio
+async def test_gemini_live_upstream_close_surfaces_sanitized_error(
+    client: AsyncClient,
+    monkeypatch,
+):
+    """If Gemini closes during setup, relay sends a sanitized error event instead of timing out."""
+    user = await _register_user(client, email="gem_close@evenbill.app", full_name="Close User", pro=True)
+    gemini_secret = "AIzaSyCloseTestSecret987654321000"
+    monkeypatch.setattr(settings, "VOICE_PROVIDER", "gemini")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", None)
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", gemini_secret)
+
+    sess_resp = await client.post("/api/v1/voice/sessions", headers=user["headers"], json={})
+    assert sess_resp.status_code == 201
+    sess_data = sess_resp.json()["data"]
+
+    class _ClosingGeminiWs:
+        async def send(self, _data: str) -> None:
+            pass
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self) -> str:
+            raise websockets.exceptions.ConnectionClosedError(
+                Close(1007, f"Invalid setup for key {gemini_secret}"),
+                None,
+            )
+
+        async def close(self) -> None:
+            pass
+
+    @asynccontextmanager
+    async def closing_ws_factory(_url: str):
+        yield _ClosingGeminiWs()
+
+    voice_session_service._ws_connect_factory = closing_ws_factory
+
+    ws_client = _AsgiWebSocketClient(
+        sess_data["stream_url"],
+        headers={
+            "Authorization": f"Bearer {user['token']}",
+            "X-Voice-Session-Token": sess_data["client_secret"],
+        },
+    )
+    assert await ws_client.connect() is True
+    err_evt = await ws_client.receive_json()
+    assert err_evt["type"] == "error"
+    assert err_evt["code"] == "GEMINI_UPSTREAM_CLOSED_1007"
+    assert gemini_secret not in err_evt["message"]
+    await ws_client.close()

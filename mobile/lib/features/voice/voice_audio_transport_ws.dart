@@ -4,6 +4,7 @@ import 'dart:io' show WebSocket;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/constants/api_constants.dart';
@@ -256,6 +257,7 @@ class BackendWebSocketVoiceTransport implements VoiceAudioTransport {
     final readyCompleter = Completer<void>();
 
     try {
+      debugPrint('[VoiceWS] connecting uri=$wsUri');
       final socket = await _wsConnector(
         wsUri,
         headers: {
@@ -263,6 +265,7 @@ class BackendWebSocketVoiceTransport implements VoiceAudioTransport {
           'X-Voice-Session-Token': secret,
         },
       );
+      debugPrint('[VoiceWS] socket upgraded; waiting for session_ready');
       if (_isDisposed || nonce != _connectNonce) {
         await socket.close();
         return;
@@ -273,6 +276,7 @@ class BackendWebSocketVoiceTransport implements VoiceAudioTransport {
         (raw) => _handleServerMessage(raw, readyCompleter),
         onError: (Object error) {
           final safeMsg = sanitizeVoiceProviderErrorMessage(error);
+          debugPrint('[VoiceWS] socket error=$safeMsg');
           if (!readyCompleter.isCompleted) {
             readyCompleter.completeError(
               StateError('Unable to open voice stream: $safeMsg'),
@@ -282,6 +286,7 @@ class BackendWebSocketVoiceTransport implements VoiceAudioTransport {
           }
         },
         onDone: () {
+          debugPrint('[VoiceWS] socket done ready=${readyCompleter.isCompleted}');
           if (!readyCompleter.isCompleted) {
             readyCompleter.completeError(
               StateError('Voice relay closed before session initialized.'),
@@ -297,7 +302,7 @@ class BackendWebSocketVoiceTransport implements VoiceAudioTransport {
       );
 
       await readyCompleter.future.timeout(
-        const Duration(seconds: 12),
+        const Duration(seconds: 20),
         onTimeout: () =>
             throw StateError('Timed out waiting for voice relay ready signal.'),
       );
@@ -361,6 +366,7 @@ class BackendWebSocketVoiceTransport implements VoiceAudioTransport {
     }
 
     final type = (msg['type'] ?? '').toString();
+    debugPrint('[VoiceWS] rx type=$type');
     switch (type) {
       case 'session_ready':
         if (!readyCompleter.isCompleted) {
