@@ -33,6 +33,7 @@ from app.schemas.admin import (
 )
 from app.schemas.common import APIResponse
 from app.services.admin_service import AdminService
+from app.services.voice_diagnostics import run_gemini_network_diagnostics
 
 router = APIRouter(
     prefix="/admin",
@@ -343,3 +344,24 @@ async def update_admin_plan_configuration(
         header_idempotency_key=idempotency_key,
     )
     return APIResponse(data=result)
+
+
+@router.get(
+    "/voice/diagnostics",
+    dependencies=[
+        Depends(
+            rate_limit(
+                max_requests=6,
+                window_seconds=60,
+                scope="admin_voice_diagnostics",
+            )
+        )
+    ],
+)
+async def get_admin_voice_diagnostics(
+    admin_user: User = Depends(require_super_admin),
+):
+    """Super-Admin read-only Render network, IPv4/IPv6 geolocation, and Gemini Live/REST probe."""
+    _ = admin_user
+    data = await run_gemini_network_diagnostics()
+    return APIResponse(data=data)

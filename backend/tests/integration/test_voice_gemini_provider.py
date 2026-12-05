@@ -630,3 +630,192 @@ async def test_gemini_live_upstream_close_surfaces_sanitized_error(
     assert err_evt["code"] == "GEMINI_UPSTREAM_CLOSED_1007"
     assert gemini_secret not in err_evt["message"]
     await ws_client.close()
+
+
+@pytest.mark.asyncio
+async def test_voice_diagnostics_access_control_redaction_and_compact_formatting(
+    client: AsyncClient,
+    monkeypatch,
+):
+    """Super-admin voice diagnostics endpoint enforces auth, isolates secrets, and formats <=235 chars."""
+    from app.services import voice_diagnostics
+
+    secret_key = "AIzaSyDiagSecretKey1234567890ABCD"
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", secret_key)
+
+    # 1. Unauthenticated -> 401
+    unauth = await client.get("/api/v1/admin/voice/diagnostics")
+    assert unauth.status_code == 401
+
+    # 2. Standard non-admin user -> 403
+    regular = await _register_user(client, email="diag_regular@evenbill.app", full_name="Regular User")
+    forbidden = await client.get("/api/v1/admin/voice/diagnostics", headers=regular["headers"])
+    assert forbidden.status_code == 403
+
+    # 3. Super admin receives full sanitized probe JSON using mocked HTTP/WS
+    admin = await _register_user(
+        client,
+        email="abhaygupta26nov11@gmail.com",
+        full_name="Super Admin Diag",
+    )
+
+    monkeypatch.setattr(
+        voice_diagnostics,
+        "inspect_gemini_dns",
+        lambda: {
+            "host": "generativelanguage.googleapis.com",
+            "resolution_order_head": ["AF_INET6", "AF_INET"],
+            "ipv4": ["142.250.189.170"],
+            "ipv6": ["2607:f8b0:4005:80b::200a"],
+        },
+    )
+
+    async def fake_fetch_public_ip(urls, *, local_address=None, timeout=4.5):
+        if any("api6" in u or "ipv6" in u for u in urls):
+            return {"ok": True, "ip": "2600:1f14:1234:5678:90ab:cdef:1111:2222", "source": urls[0]}
+        if local_address == "0.0.0.0":
+            return {"ok": True, "ip": "44.229.227.142", "source": urls[0]}
+        return {"ok": True, "ip": "44.229.227.142", "source": urls[0]}
+
+    async def fake_lookup_geo(ip):
+        if not ip:
+            return {"ok": False, "error": "no_ip"}
+        return {
+            "ok": True,
+            "ip": ip,
+            "country": "United States",
+            "country_code": "US",
+            "region": "Oregon",
+            "city": "Boardman",
+            "asn": 16509,
+            "org": "Amazon.com, Inc.",
+            "source": "mock",
+        }
+
+    async def fake_models_api(api_key):
+        return {
+            "ok": True,
+            "status": 200,
+            "total_models": 2,
+            "rest_model": f"models/{settings.GEMINI_VOICE_INTELLIGENCE_MODEL}",
+            "rest_model_present": True,
+            "rest_model_methods": ["generateContent"],
+            "live_model": f"models/{settings.GEMINI_LIVE_MODEL}",
+            "live_model_present": True,
+            "live_model_methods": ["bidiGenerateContent"],
+            "bidi_models": [
+                f"models/{settings.GEMINI_LIVE_MODEL}",
+                "models/gemini-2.0-flash-live-001",
+            ],
+        }
+
+    async def fake_rest_gen(api_key, *, local_address=None):
+        if local_address == "::":
+            return {"ok": False, "status": None, "error": f"OSError unreachable key={api_key}"}
+        return {"ok": True, "status": 200, "reply": "OK"}
+
+    async def fake_ws_probe(api_key, *, model, family, minimal):
+        return {
+            "ok": False,
+            "close_code": 1007,
+            "remote_ip": "142.250.189.170",
+            "reason": f"User location is not supported for the API use. key={api_key}",
+            "model": model,
+        }
+
+    monkeypatch.setattr(voice_diagnostics, "_fetch_public_ip", fake_fetch_public_ip)
+    monkeypatch.setattr(voice_diagnostics, "_lookup_ip_geo", fake_lookup_geo)
+    monkeypatch.setattr(voice_diagnostics, "_probe_models_api", fake_models_api)
+    monkeypatch.setattr(voice_diagnostics, "_probe_generate_content", fake_rest_gen)
+    monkeypatch.setattr(voice_diagnostics, "_probe_live_ws_once", fake_ws_probe)
+
+    ok_resp = await client.get("/api/v1/admin/voice/diagnostics", headers=admin["headers"])
+    assert ok_resp.status_code == 200
+    assert secret_key not in ok_resp.text
+    payload = ok_resp.json()["data"]
+    assert payload["outbound_ip"]["ipv4"]["ip"] == "44.229.227.142"
+    assert payload["gemini"]["rest_generate_content"]["ipv4"]["ok"] is True
+    assert payload["gemini"]["live_ws"]["ipv4_configured"]["close_code"] == 1007
+
+    # Also test compact formatter with sanitized raw dict
+    compact = voice_diagnostics.format_compact_diagnostics(payload)
+    assert len(compact) <= 235
+    assert secret_key not in compact
+    for required_token in ("reg=", "4=44.229.227.142", "6=", "dns=64", "m:200", "r4:200", "w:1007/"):
+        assert required_token in compact
+
+
+@pytest.mark.asyncio
+async def test_voice_diagnostics_direct_probes_and_compact_format(monkeypatch):
+    """Direct REST/models probe helpers sanitize API keys and surface FAILED_PRECONDITION location codes."""
+    from app.services import voice_diagnostics
+
+    secret_key = "AIzaSyDirectProbeKey9876543210XYZ"
+
+    def _mock_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/v1beta/models"):
+            return httpx.Response(
+                200,
+                json={
+                    "models": [
+                        {
+                            "name": f"models/{settings.GEMINI_VOICE_INTELLIGENCE_MODEL}",
+                            "supportedGenerationMethods": ["generateContent"],
+                        },
+                        {
+                            "name": f"models/{settings.GEMINI_LIVE_MODEL}",
+                            "supportedGenerationMethods": ["bidiGenerateContent"],
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(
+            400,
+            json={
+                "error": {
+                    "code": 400,
+                    "message": f"User location is not supported for the API use. key={secret_key}",
+                    "status": "FAILED_PRECONDITION",
+                }
+            },
+        )
+
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        voice_diagnostics.httpx,
+        "AsyncClient",
+        lambda **kw: real_async_client(transport=httpx.MockTransport(_mock_handler)),
+    )
+    direct_models = await voice_diagnostics._probe_models_api(secret_key)
+    assert direct_models["ok"] is True
+    assert direct_models["live_model_present"] is True
+    direct_rest = await voice_diagnostics._probe_generate_content(secret_key, local_address="0.0.0.0")
+    assert direct_rest["ok"] is False
+    assert direct_rest["status"] == 400
+    assert direct_rest["upstream_status"] == "FAILED_PRECONDITION"
+    assert secret_key not in direct_rest["error"]
+
+    sample_diag = {
+        "runtime": {"render_env": {"RENDER_REGION": "oregon"}, "gemini_live_model": settings.GEMINI_LIVE_MODEL},
+        "dns_gemini": {"resolution_order_head": ["AF_INET6", "AF_INET"]},
+        "outbound_ip": {
+            "ipv4": {"ip": "44.229.227.142"},
+            "ipv6": {"ip": "2600:1f14:1234:5678:90ab:cdef:1111:2222"},
+            "default": {"ip": "44.229.227.142"},
+        },
+        "geolocation": {"ipv4": {"country_code": "US", "region": "Oregon", "asn": 16509}},
+        "gemini": {
+            "models_list": direct_models,
+            "rest_generate_content": {"ipv4": direct_rest, "default": direct_rest, "ipv6": {"status": None}},
+            "live_ws": {
+                "ipv4_configured": {"ok": False, "close_code": 1007, "remote_ip": "142.250.189.170"},
+                "ipv4_minimal": {"ok": False, "close_code": 1007},
+                "default_minimal": {"ok": False, "close_code": 1007, "remote_ip": "142.250.189.170"},
+                "ipv6_minimal": {"ok": False, "error": "Network unreachable"},
+                "alt_bidi_model": None,
+            },
+        },
+    }
+    compact_loc = voice_diagnostics.format_compact_diagnostics(sample_diag)
+    assert len(compact_loc) <= 235
+    assert "r4:400(" in compact_loc and "!loc)" in compact_loc and "reg=oregon" in compact_loc
