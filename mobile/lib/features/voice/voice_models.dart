@@ -92,6 +92,8 @@ class VoiceSessionCredentials {
   final int expiresInSeconds;
   final String webrtcUrl;
   final String model;
+  final String? streamUrl;
+  final String? voice;
   final String dataChannelName;
   final List<String> supportedLanguages;
   final String preferredLanguage;
@@ -114,6 +116,8 @@ class VoiceSessionCredentials {
     required this.phase1ReadOnly,
     required this.privacyNotice,
     required this.quota,
+    this.streamUrl,
+    this.voice,
   }) : _clientSecret = clientSecret;
 
   String? get clientSecret => _clientSecret;
@@ -130,18 +134,26 @@ class VoiceSessionCredentials {
         ? json['quota'] as Map<String, dynamic>
         : const <String, dynamic>{};
 
+    final transport = (json['transport'] ?? 'webrtc').toString();
+    final rawWebrtcUrl = json['webrtc_url'];
+    final defaultWebrtcUrl = transport == 'webrtc'
+        ? 'https://api.openai.com/v1/realtime/calls'
+        : '';
+
     return VoiceSessionCredentials(
       sessionId: (json['session_id'] ?? '').toString(),
       provider: (json['provider'] ?? 'openai_realtime').toString(),
-      transport: (json['transport'] ?? 'webrtc').toString(),
+      transport: transport,
       clientSecret: (json['client_secret'] ?? '').toString(),
       expiresAt:
           DateTime.tryParse((json['expires_at'] ?? '').toString()) ??
           DateTime.now().toUtc().add(const Duration(seconds: 180)),
       expiresInSeconds: (json['expires_in_seconds'] as num?)?.toInt() ?? 180,
-      webrtcUrl:
-          (json['webrtc_url'] ?? 'https://api.openai.com/v1/realtime/calls')
-              .toString(),
+      webrtcUrl: rawWebrtcUrl == null
+          ? defaultWebrtcUrl
+          : rawWebrtcUrl.toString(),
+      streamUrl: json['stream_url']?.toString(),
+      voice: json['voice']?.toString(),
       model: (json['model'] ?? 'gpt-realtime').toString(),
       dataChannelName: (json['data_channel_name'] ?? 'oai-events').toString(),
       supportedLanguages:

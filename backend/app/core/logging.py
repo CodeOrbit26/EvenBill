@@ -22,6 +22,11 @@ REDACTION_PATTERNS = [
     # OpenAI permanent and ephemeral keys
     (re.compile(r'\bsk-[A-Za-z0-9_-]{12,}\b'), '[REDACTED_OPENAI_KEY]'),
     (re.compile(r'\bek_[A-Za-z0-9_-]{12,}\b'), '[REDACTED_EPHEMERAL_KEY]'),
+    # Google / Gemini API keys & EvenBill WebSocket voice tickets
+    (re.compile(r'\bAIza[0-9A-Za-z_-]{20,}\b'), '[REDACTED_GEMINI_KEY]'),
+    (re.compile(r'\beb_ws_[A-Za-z0-9_-]{12,}\b'), '[REDACTED_VOICE_WS_TICKET]'),
+    (re.compile(r'([?&]key=)([^&\s"\']+)', re.IGNORECASE), r'\1[REDACTED_API_KEY]'),
+    (re.compile(r'(x-goog-api-key["\']?\s*[:=]\s*["\']?)([^"\'\s,}]+)', re.IGNORECASE), r'\1[REDACTED_GEMINI_KEY]'),
     # Credit Card numbers (13-19 digits, possibly hyphen/space separated)
     (re.compile(r'\b(?:\d[ -]*?){13,19}\b'), '[CARD_REDACTED]'),
     # Authorization header Bearer tokens

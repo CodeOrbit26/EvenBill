@@ -42,7 +42,7 @@ class HoldToTalkVoiceOverlay extends StatefulWidget {
     return VoiceSessionController(
       repository: ApiVoiceSessionRepository(apiClient: Injection.apiClient),
       permissionService: DeviceVoicePermissionService(),
-      transport: FlutterWebRtcVoiceTransport(),
+      transport: AdaptiveVoiceAudioTransport(),
     );
   }
 

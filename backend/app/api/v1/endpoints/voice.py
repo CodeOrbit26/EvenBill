@@ -5,11 +5,11 @@ and explicit session termination. Zero financial mutations or audio storage.
 """
 
 from typing import Any, Dict, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import authenticate_user_from_token, get_current_user
 from app.core.config import settings
 from app.core.rate_limit import rate_limit
 from app.db.session import get_db
@@ -273,3 +273,68 @@ async def delete_voice_expense_draft(
         session_id=normalized_id,
     )
     return APIResponse(data=canceled)
+
+
+@router.websocket("/sessions/{session_id}/stream")
+async def stream_voice_session(
+    websocket: WebSocket,
+    session_id: str,
+):
+    """
+    Authenticated server-side audio relay WebSocket for Gemini Live sessions.
+    Verifies JWT Bearer token, Pro voice entitlement, session ownership, and
+    single-session opaque WebSocket ticket before accepting traffic. Never exposes GEMINI_API_KEY.
+    """
+    try:
+        normalized_id = validate_uuid_str(session_id)
+    except ValueError:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    # Reject query-string credentials so tokens never appear in server/proxy URL logs.
+    if websocket.query_params.get("token") or websocket.query_params.get("api_key") or websocket.query_params.get("key"):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    auth_header = (websocket.headers.get("authorization") or "").strip()
+    if not auth_header.lower().startswith("bearer "):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    bearer_token = auth_header[7:].strip()
+    if not bearer_token:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    ws_ticket = (websocket.headers.get("x-voice-session-token") or "").strip() or None
+
+    db_factory = websocket.app.dependency_overrides.get(get_db, get_db)
+    db_gen = db_factory()
+    db: AsyncSession = await anext(db_gen)
+    try:
+        current_user = await authenticate_user_from_token(bearer_token, db)
+        await EntitlementService.ensure_voice_entitlement(db, current_user)
+    except HTTPException:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    except Exception:
+        await websocket.close(code=status.WS_1011_INTERNAL_ERROR)
+        return
+    finally:
+        await db_gen.aclose()
+
+    try:
+        session_meta, gemini_key, instructions = await voice_session_service.authorize_gemini_stream(
+            session_id=normalized_id,
+            user=current_user,
+            ws_token=ws_ticket,
+        )
+    except HTTPException:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    await voice_session_service.stream_gemini_live_session(
+        websocket=websocket,
+        session_meta=session_meta,
+        gemini_api_key=gemini_key,
+        instructions=instructions,
+    )

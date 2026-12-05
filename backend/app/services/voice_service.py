@@ -6,11 +6,14 @@ and coordinates ephemeral session metadata expiration and provider hangup across
 """
 
 from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
 import re
-from typing import Any, Callable, Dict, Literal, Optional
+import secrets
+from typing import Any, Callable, Dict, Literal, Optional, Tuple
 import uuid
 
-from fastapi import HTTPException, status
+from fastapi import HTTPException, WebSocket, status
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,9 +21,14 @@ from app.core.config import settings
 from app.core.logging import logger
 from app.core.rate_limit import SlidingWindowRateLimiter, limiter as default_limiter
 from app.core.redis_store import RedisSharedStore, SharedStoreUnavailableError, shared_store
-from app.core.secrets_manager import SecretManager
 from app.models.user import User
 from app.services.entitlement_service import EntitlementService, FeatureLockedException, PlanTier
+from app.services.voice_gemini_live import WsConnectFactory, run_gemini_live_relay
+from app.services.voice_provider import (
+    resolve_active_voice_provider,
+    resolve_gemini_api_key,
+    resolve_openai_api_key,
+)
 
 VoiceLanguage = Literal["auto", "en", "hi", "hinglish"]
 _CALL_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{4,128}$")
@@ -66,12 +74,14 @@ class VoiceSessionService:
         http_client_factory: Optional[Callable[[], httpx.AsyncClient]] = None,
         store: Optional[RedisSharedStore] = None,
         rate_limiter: Optional[SlidingWindowRateLimiter] = None,
+        ws_connect_factory: Optional[WsConnectFactory] = None,
     ) -> None:
         self._http_client_factory = http_client_factory
         self._store = store or shared_store
         self._rate_limiter = rate_limiter or (
             SlidingWindowRateLimiter(store=self._store) if store is not None else default_limiter
         )
+        self._ws_connect_factory = ws_connect_factory
 
     def reset(self) -> None:
         """Clears development/test state for unit test isolation."""
@@ -85,14 +95,7 @@ class VoiceSessionService:
 
     @staticmethod
     def _resolve_openai_api_key() -> Optional[str]:
-        if settings.OPENAI_API_KEY and settings.OPENAI_API_KEY.strip():
-            return settings.OPENAI_API_KEY.strip()
-        try:
-            key = SecretManager.get_secret("OPENAI_API_KEY")
-        except KeyError:
-            return None
-        cleaned = (key or "").strip()
-        return cleaned or None
+        return resolve_openai_api_key(settings)
 
     @staticmethod
     def _unavailable_exc() -> HTTPException:
@@ -147,12 +150,7 @@ class VoiceSessionService:
         plan = await EntitlementService.ensure_voice_entitlement(db, user)
         await self.enforce_user_rate_limit(user_key)
 
-        api_key = self._resolve_openai_api_key()
-        if not api_key:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Voice assistant provider is not configured on the server.",
-            )
+        provider, api_key = resolve_active_voice_provider(settings)
 
         daily_limit = (
             settings.VOICE_PRO_DAILY_SESSION_LIMIT
@@ -160,7 +158,7 @@ class VoiceSessionService:
             else settings.VOICE_FREE_DAILY_SESSION_LIMIT
         )
 
-        # Atomically reserve daily quota slot in shared Redis BEFORE upstream OpenAI call
+        # Atomically reserve daily quota slot in shared Redis BEFORE upstream provider setup
         # to eliminate multi-worker TOCTOU race conditions.
         reserved_member = ""
         try:
@@ -188,6 +186,22 @@ class VoiceSessionService:
 
         ttl_seconds = max(30, min(600, int(settings.VOICE_SESSION_TTL_SECONDS)))
         instructions = build_phase1_voice_instructions(preferred_language)
+        quota_payload = {
+            "plan": plan,
+            "daily_limit": daily_limit if daily_limit >= 0 else None,
+            "used_today": used_after,
+            "remaining_today": max(0, daily_limit - used_after) if daily_limit >= 0 else None,
+        }
+
+        if provider == "gemini":
+            return await self._create_gemini_session(
+                now=now,
+                user_key=user_key,
+                preferred_language=preferred_language,
+                ttl_seconds=ttl_seconds,
+                quota_payload=quota_payload,
+                reserved_member=reserved_member,
+            )
 
         upstream_payload = {
             "expires_after": {
@@ -291,6 +305,7 @@ class VoiceSessionService:
             session_metadata = {
                 "session_id": session_id,
                 "user_id": user_key,
+                "provider": "openai_realtime",
                 "created_at": now.isoformat(),
                 "expires_at": expires_at.isoformat(),
                 "expires_at_epoch": expires_at.timestamp(),
@@ -324,13 +339,154 @@ class VoiceSessionService:
                 "Audio streams directly over encrypted WebRTC for temporary real-time processing. "
                 "EvenBill does not store audio files or transcripts."
             ),
-            "quota": {
-                "plan": plan,
-                "daily_limit": daily_limit if daily_limit >= 0 else None,
-                "used_today": used_after,
-                "remaining_today": max(0, daily_limit - used_after) if daily_limit >= 0 else None,
-            },
+            "quota": quota_payload,
         }
+
+    async def _create_gemini_session(
+        self,
+        *,
+        now: datetime,
+        user_key: str,
+        preferred_language: VoiceLanguage,
+        ttl_seconds: int,
+        quota_payload: Dict[str, Any],
+        reserved_member: str,
+    ) -> Dict[str, Any]:
+        session_id = str(uuid.uuid4())
+        expires_at = now + timedelta(seconds=ttl_seconds)
+        expires_in_seconds = max(1, int((expires_at - now).total_seconds()))
+        # Opaque EvenBill session ticket for backend WebSocket relay (never exposes GEMINI_API_KEY).
+        ws_ticket = f"eb_ws_{secrets.token_urlsafe(24)}"
+        ws_ticket_hash = hashlib.sha256(ws_ticket.encode("utf-8")).hexdigest()
+        session_metadata = {
+            "session_id": session_id,
+            "user_id": user_key,
+            "provider": "gemini_live",
+            "ws_token_hash": ws_ticket_hash,
+            "created_at": now.isoformat(),
+            "expires_at": expires_at.isoformat(),
+            "expires_at_epoch": expires_at.timestamp(),
+            "preferred_language": preferred_language,
+            "provider_session_id": None,
+            "status": "ACTIVE",
+            "ended_at": None,
+        }
+        try:
+            try:
+                await self._store.save_voice_session(session_metadata, ttl_seconds=expires_in_seconds)
+            except SharedStoreUnavailableError:
+                raise self._unavailable_exc()
+        except Exception:
+            await self._store.release_daily_quota(user_key, reserved_member)
+            raise
+
+        return {
+            "session_id": session_id,
+            "provider": "gemini_live",
+            "transport": "backend_ws",
+            "client_secret": ws_ticket,
+            "stream_url": f"/api/v1/voice/sessions/{session_id}/stream",
+            "expires_at": expires_at.isoformat(),
+            "expires_in_seconds": expires_in_seconds,
+            "webrtc_url": None,
+            "model": settings.GEMINI_LIVE_MODEL,
+            "voice": settings.GEMINI_VOICE_NAME,
+            "audio_input_format": "pcm16_16khz_mono",
+            "audio_output_format": "pcm16_24khz_mono",
+            "data_channel_name": "gemini_live_ws",
+            "supported_languages": ["en", "hi", "hinglish"],
+            "preferred_language": preferred_language,
+            "phase1_read_only": True,
+            "privacy_notice": (
+                "Audio streams through EvenBill's encrypted backend relay to Google Gemini Live "
+                "for temporary real-time processing. EvenBill does not store audio files or transcripts."
+            ),
+            "quota": quota_payload,
+        }
+
+    async def authorize_gemini_stream(
+        self,
+        *,
+        session_id: str,
+        user: User,
+        ws_token: Optional[str],
+    ) -> Tuple[Dict[str, Any], str, str]:
+        """Verifies session ownership, active status, opaque WS ticket, and server Gemini key."""
+        if not settings.VOICE_ASSISTANT_ENABLED:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Voice assistant is temporarily disabled.",
+            )
+        try:
+            sess = await self._store.get_voice_session(session_id)
+        except SharedStoreUnavailableError:
+            raise self._unavailable_exc()
+
+        if not sess or sess.get("user_id") != str(user.id):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Voice session not found or already purged.",
+            )
+
+        now = datetime.now(timezone.utc)
+        expires_at = datetime.fromisoformat(sess["expires_at"])
+        if sess.get("status") != "ACTIVE" or now >= expires_at:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Voice session has already ended or expired.",
+            )
+
+        if sess.get("provider") != "gemini_live":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This voice session does not use backend WebSocket relay.",
+            )
+
+        expected_hash = str(sess.get("ws_token_hash") or "")
+        presented_hash = hashlib.sha256((ws_token or "").encode("utf-8")).hexdigest() if ws_token else ""
+        if not expected_hash or not presented_hash or not hmac.compare_digest(presented_hash, expected_hash):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or missing voice stream token.",
+            )
+
+        gemini_key = resolve_gemini_api_key(settings)
+        if not gemini_key:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Voice assistant provider (Gemini) is not configured on the server.",
+            )
+
+        instructions = build_phase1_voice_instructions(
+            sess.get("preferred_language", "auto")  # type: ignore[arg-type]
+        )
+        return (sess, gemini_key, instructions)
+
+    async def _is_session_active(self, session_id: str) -> bool:
+        try:
+            sess = await self._store.get_voice_session(session_id)
+        except SharedStoreUnavailableError:
+            return False
+        if not sess or sess.get("status") != "ACTIVE":
+            return False
+        return datetime.now(timezone.utc) < datetime.fromisoformat(sess["expires_at"])
+
+    async def stream_gemini_live_session(
+        self,
+        *,
+        websocket: WebSocket,
+        session_meta: Dict[str, Any],
+        gemini_api_key: str,
+        instructions: str,
+    ) -> None:
+        await run_gemini_live_relay(
+            client_ws=websocket,
+            session_meta=session_meta,
+            api_key=gemini_api_key,
+            instructions=instructions,
+            is_session_still_active=self._is_session_active,
+            ws_connect_factory=self._ws_connect_factory,
+        )
 
     async def get_session_status(self, session_id: str, user_id: str) -> Dict[str, Any]:
         now = datetime.now(timezone.utc)
@@ -398,7 +554,7 @@ class VoiceSessionService:
 
         provider_hangup_attempted = False
         provider_hangup_succeeded = False
-        if cleaned_call_id:
+        if cleaned_call_id and sess.get("provider", "openai_realtime") == "openai_realtime":
             api_key = self._resolve_openai_api_key()
             if api_key:
                 provider_hangup_attempted = True

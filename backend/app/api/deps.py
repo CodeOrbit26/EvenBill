@@ -177,19 +177,14 @@ async def _ensure_notification_preferences_exist(
     return reloaded or user
 
 
-async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security_scheme),
-    db: AsyncSession = Depends(get_db)
+async def authenticate_user_from_token(
+    token: str,
+    db: AsyncSession,
 ) -> User:
     """
-    Extracts, validates, and resolves the authenticated user:
-    1. Receives Bearer token from Authorization header
-    2. Cryptographically verifies signature against Supabase JWKS or symmetric secret
-    3. Validates issuer, audience, and expiration claims
-    4. Resolves authenticated user UUID strictly from token subject (never trusts client user ID)
-    5. Syncs profile and default subscription if missing, and verifies account active status
+    Validates a raw JWT Bearer token and resolves the active authenticated User.
+    Shared across both HTTP REST endpoints and authenticated WebSocket streams.
     """
-    token = credentials.credentials
     payload = await SupabaseJWTVerifier.verify_token_async(token)
 
     # Reject refresh tokens presented as access tokens
@@ -407,6 +402,22 @@ async def get_current_user(
             detail="Authenticated user account does not exist"
         )
     if not user.is_active:
+        if getattr(user, "suspended_at", None) is not None:
+            reason_txt = (getattr(user, "suspension_reason", None) or "").strip()
+            msg = (
+                f"Your EvenBill account has been suspended ({reason_txt}). Contact support@evenbill.app if you believe this is an error."
+                if reason_txt
+                else "Your EvenBill account has been suspended. Contact support@evenbill.app if you believe this is an error."
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "ACCOUNT_SUSPENDED",
+                    "message": msg,
+                    "suspended_at": user.suspended_at.isoformat(),
+                    "reason": reason_txt or None,
+                },
+            )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User account is deactivated"
@@ -518,6 +529,21 @@ async def get_current_user(
     )
     setattr(user, "_is_super_admin", is_user_super_admin(user))
     return user
+
+
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(security_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    """
+    Extracts, validates, and resolves the authenticated user:
+    1. Receives Bearer token from Authorization header
+    2. Cryptographically verifies signature against Supabase JWKS or symmetric secret
+    3. Validates issuer, audience, and expiration claims
+    4. Resolves authenticated user UUID strictly from token subject (never trusts client user ID)
+    5. Syncs profile and default subscription if missing, and verifies account active status
+    """
+    return await authenticate_user_from_token(credentials.credentials, db)
 
 
 def is_user_super_admin(user: Optional[User]) -> bool:

@@ -1,7 +1,7 @@
 """
-Server-only OpenAI Structured Output Intent & Expense Entity Extractor.
+Server-only Structured Output Intent & Expense Entity Extractor (OpenAI + Gemini).
 Understands Hindi (Devanagari), English, Hinglish, Roman Hinglish, and mixed
-code-switching while forbidding arbitrary free-form writes or OpenAI tools.
+code-switching while forbidding arbitrary free-form writes or upstream tools.
 """
 
 from datetime import date
@@ -13,9 +13,13 @@ import httpx
 
 from app.core.config import settings
 from app.core.logging import logger
-from app.core.secrets_manager import SecretManager
 from app.schemas.voice_draft import StructuredExtractionOutput, VoiceSessionDraftContext
 from app.services.voice_intelligence.entity_resolver import UserVoiceCatalog
+from app.services.voice_provider import (
+    resolve_active_voice_provider,
+    resolve_openai_api_key,
+    sanitize_voice_error,
+)
 
 
 _STRICT_JSON_SCHEMA: Dict[str, Any] = {
@@ -132,18 +136,65 @@ _STRICT_JSON_SCHEMA: Dict[str, Any] = {
 
 
 def _resolve_openai_key() -> Optional[str]:
-    if settings.OPENAI_API_KEY and settings.OPENAI_API_KEY.strip():
-        return settings.OPENAI_API_KEY.strip()
-    try:
-        key = SecretManager.get_secret("OPENAI_API_KEY")
-    except KeyError:
-        return None
-    cleaned = (key or "").strip()
-    return cleaned or None
+    return resolve_openai_api_key(settings)
+
+
+def _to_gemini_response_schema(node: Dict[str, Any]) -> Dict[str, Any]:
+    """Converts strict JSON Schema to Gemini OpenAPI 3.0 Schema without duplicating field definitions."""
+    out: Dict[str, Any] = {}
+    raw_type = node.get("type")
+    if isinstance(raw_type, list):
+        non_null = [t for t in raw_type if t != "null"]
+        out["type"] = (non_null[0] if non_null else "string").upper()
+        if "null" in raw_type:
+            out["nullable"] = True
+    elif isinstance(raw_type, str):
+        out["type"] = raw_type.upper()
+
+    if "enum" in node:
+        cleaned_enum = [v for v in node["enum"] if v is not None]
+        if cleaned_enum:
+            out["enum"] = cleaned_enum
+
+    if "properties" in node and isinstance(node["properties"], dict):
+        out["properties"] = {
+            k: _to_gemini_response_schema(v) for k, v in node["properties"].items()
+        }
+    if "items" in node and isinstance(node["items"], dict):
+        out["items"] = _to_gemini_response_schema(node["items"])
+    if "required" in node:
+        out["required"] = list(node["required"])
+    return out
+
+
+_GEMINI_RESPONSE_SCHEMA: Dict[str, Any] = _to_gemini_response_schema(_STRICT_JSON_SCHEMA)
+
+
+def _extract_gemini_json_text(body: Dict[str, Any]) -> str:
+    candidates = body.get("candidates")
+    if not isinstance(candidates, list) or not candidates:
+        raise ValueError("Missing candidates in Gemini generateContent response.")
+    first = candidates[0]
+    if not isinstance(first, dict):
+        raise ValueError("Invalid candidate object in Gemini response.")
+    content = first.get("content") or {}
+    parts = content.get("parts") or []
+    texts = [str(p.get("text")) for p in parts if isinstance(p, dict) and p.get("text") is not None]
+    raw = "".join(texts).strip()
+    if not raw:
+        raise ValueError("Empty text content in Gemini response.")
+    if raw.startswith("```"):
+        lines = raw.splitlines()
+        if lines and lines[0].strip().startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        raw = "\n".join(lines).strip()
+    return raw
 
 
 class VoiceIntentExtractor:
-    """Calls OpenAI Structured Outputs server-side to parse multilingual expense turns."""
+    """Calls OpenAI or Gemini server-side to parse multilingual expense turns into strict JSON drafts."""
 
     def __init__(
         self,
@@ -156,6 +207,46 @@ class VoiceIntentExtractor:
             return self._http_client_factory()
         return httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=5.0))
 
+    async def _post_provider_request(
+        self,
+        *,
+        provider: str,
+        url: str,
+        headers: Dict[str, str],
+        payload: Dict[str, Any],
+        secret_key: str,
+    ) -> httpx.Response:
+        label = "Gemini" if provider == "gemini" else "OpenAI"
+        try:
+            async with self._create_http_client() as client:
+                resp = await client.post(url, headers=headers, json=payload)
+        except httpx.TimeoutException:
+            logger.warning(f"{label} Voice Intelligence extraction request timed out")
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="Voice intelligence timed out while analyzing the expense. Please try again.",
+            )
+        except httpx.RequestError as exc:
+            safe_type = sanitize_voice_error(type(exc).__name__, secret_key)
+            logger.warning(f"{label} Voice Intelligence network error: {safe_type}")
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Unable to reach voice intelligence provider right now. Please retry.",
+            )
+
+        if resp.status_code >= 400:
+            logger.warning(f"{label} Voice Intelligence rejected request status={resp.status_code}")
+            if resp.status_code == 429:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Voice intelligence capacity limit reached. Please retry shortly.",
+                )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Voice intelligence failed with upstream provider.",
+            )
+        return resp
+
     async def extract(
         self,
         *,
@@ -164,12 +255,7 @@ class VoiceIntentExtractor:
         catalog: UserVoiceCatalog,
         local_today: date,
     ) -> StructuredExtractionOutput:
-        api_key = _resolve_openai_key()
-        if not api_key:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Voice intelligence provider is not configured on the server.",
-            )
+        provider, api_key = resolve_active_voice_provider(settings)
 
         known_group_names = [g.name for g in catalog.groups[:25]]
         known_contact_names = [
@@ -222,61 +308,62 @@ class VoiceIntentExtractor:
             ensure_ascii=False,
         )
 
-        payload = {
-            "model": settings.OPENAI_VOICE_INTELLIGENCE_MODEL,
-            "temperature": 0,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "evenbill_voice_expense_extraction",
-                    "strict": True,
-                    "schema": _STRICT_JSON_SCHEMA,
+        if provider == "gemini":
+            model_name = settings.GEMINI_VOICE_INTELLIGENCE_MODEL.strip()
+            url = (
+                f"{settings.GEMINI_API_BASE_URL.rstrip('/')}"
+                f"/v1beta/models/{model_name}:generateContent"
+            )
+            headers = {
+                "x-goog-api-key": api_key,
+                "Content-Type": "application/json",
+            }
+            payload: Dict[str, Any] = {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                "generationConfig": {
+                    "temperature": 0,
+                    "responseMimeType": "application/json",
+                    "responseSchema": _GEMINI_RESPONSE_SCHEMA,
                 },
-            },
-        }
-
-        try:
-            async with self._create_http_client() as client:
-                resp = await client.post(
-                    settings.OPENAI_VOICE_INTELLIGENCE_URL,
-                    headers={
-                        "Authorization": f"Bearer {api_key}",
-                        "Content-Type": "application/json",
+            }
+        else:
+            url = settings.OPENAI_VOICE_INTELLIGENCE_URL
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            }
+            payload = {
+                "model": settings.OPENAI_VOICE_INTELLIGENCE_MODEL,
+                "temperature": 0,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": "evenbill_voice_expense_extraction",
+                        "strict": True,
+                        "schema": _STRICT_JSON_SCHEMA,
                     },
-                    json=payload,
-                )
-        except httpx.TimeoutException:
-            logger.warning("OpenAI Voice Intelligence extraction request timed out")
-            raise HTTPException(
-                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-                detail="Voice intelligence timed out while analyzing the expense. Please try again.",
-            )
-        except httpx.RequestError as exc:
-            logger.warning(f"OpenAI Voice Intelligence network error: {type(exc).__name__}")
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Unable to reach voice intelligence provider right now. Please retry.",
-            )
+                },
+            }
 
-        if resp.status_code >= 400:
-            logger.warning(f"OpenAI Voice Intelligence rejected request status={resp.status_code}")
-            if resp.status_code == 429:
-                raise HTTPException(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail="Voice intelligence capacity limit reached. Please retry shortly.",
-                )
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Voice intelligence failed with upstream provider.",
-            )
+        resp = await self._post_provider_request(
+            provider=provider,
+            url=url,
+            headers=headers,
+            payload=payload,
+            secret_key=api_key,
+        )
 
         try:
             body = resp.json()
-            raw_content = body["choices"][0]["message"]["content"]
+            if provider == "gemini":
+                raw_content = _extract_gemini_json_text(body)
+            else:
+                raw_content = body["choices"][0]["message"]["content"]
             parsed_json = json.loads(raw_content) if isinstance(raw_content, str) else raw_content
             return StructuredExtractionOutput.model_validate(parsed_json)
         except Exception as exc:

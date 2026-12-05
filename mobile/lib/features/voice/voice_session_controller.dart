@@ -527,7 +527,6 @@ class VoiceSessionController extends ChangeNotifier {
   }
 
   Future<void> _cleanupTransportOnly() async {
-    if (!_transport.isConnected) return;
     try {
       await _transport.disconnect();
     } catch (_) {}

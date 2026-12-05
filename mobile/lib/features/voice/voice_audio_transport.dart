@@ -8,6 +8,8 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'voice_models.dart';
 
+export 'voice_audio_transport_ws.dart';
+
 @immutable
 sealed class VoiceTransportEvent {
   const VoiceTransportEvent();
@@ -77,6 +79,23 @@ abstract class VoiceAudioTransport {
   Future<void> dispose();
 }
 
+String sanitizeVoiceProviderErrorMessage(Object? rawMessage) {
+  final text = (rawMessage ?? '').toString().trim();
+  if (text.isEmpty) return 'Realtime audio error occurred.';
+  final redacted = text
+      .replaceAll(RegExp(r'\bsk-[A-Za-z0-9_-]{8,}\b'), '[REDACTED]')
+      .replaceAll(RegExp(r'\bek_[A-Za-z0-9_-]{8,}\b'), '[REDACTED]')
+      .replaceAll(RegExp(r'\bAIza[0-9A-Za-z_-]{16,}\b'), '[REDACTED]')
+      .replaceAll(RegExp(r'\beb_ws_[A-Za-z0-9_-]{8,}\b'), '[REDACTED]')
+      .replaceAll(
+        RegExp(r'Bearer\s+[A-Za-z0-9\-_.~+/]+=*', caseSensitive: false),
+        'Bearer [REDACTED]',
+      );
+  return redacted.length > 240
+      ? '${redacted.substring(0, 240)}...'
+      : redacted;
+}
+
 /// Real-time WebRTC voice transport connecting directly to OpenAI Realtime
 /// using short-lived ephemeral credentials and explicit Android/iOS audio focus handling.
 class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
@@ -100,20 +119,8 @@ class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
   static String buildCallsEndpointUrl(String webrtcUrl) => webrtcUrl.trim();
 
   @visibleForTesting
-  static String sanitizeProviderErrorMessage(Object? rawMessage) {
-    final text = (rawMessage ?? '').toString().trim();
-    if (text.isEmpty) return 'Realtime audio error occurred.';
-    final redacted = text
-        .replaceAll(RegExp(r'\bsk-[A-Za-z0-9_-]{8,}\b'), '[REDACTED]')
-        .replaceAll(RegExp(r'\bek_[A-Za-z0-9_-]{8,}\b'), '[REDACTED]')
-        .replaceAll(
-          RegExp(r'Bearer\s+[A-Za-z0-9\-_.~+/]+=*', caseSensitive: false),
-          'Bearer [REDACTED]',
-        );
-    return redacted.length > 240
-        ? '${redacted.substring(0, 240)}...'
-        : redacted;
-  }
+  static String sanitizeProviderErrorMessage(Object? rawMessage) =>
+      sanitizeVoiceProviderErrorMessage(rawMessage);
 
   @override
   Stream<VoiceTransportEvent> get events => _eventsController.stream;
@@ -180,8 +187,12 @@ class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
 
       pc.onTrack = (RTCTrackEvent event) async {
         if (event.track.kind == 'audio') {
+          event.track.enabled = true;
           if (event.streams.isNotEmpty) {
             _remoteStream = event.streams.first;
+            for (final t in _remoteStream!.getAudioTracks()) {
+              t.enabled = true;
+            }
           }
           await setSpeakerphoneEnabled(speakerOn);
         }
@@ -308,6 +319,19 @@ class FlutterWebRtcVoiceTransport implements VoiceAudioTransport {
         if (code == 401 || code == 403) {
           throw StateError(
             'Voice session credential expired or was rejected. Please retry.',
+          );
+        }
+        if (code == 429) {
+          throw StateError(
+            'Voice service rate limit reached. Please wait a moment and try again.',
+          );
+        }
+        if (code != null && code >= 400) {
+          final sanitized = sanitizeProviderErrorMessage(e.response?.data);
+          throw StateError(
+            sanitized.isNotEmpty
+                ? 'Voice provider error (HTTP $code): $sanitized'
+                : 'Voice service rejected the audio session (HTTP $code). Please retry.',
           );
         }
         throw StateError(

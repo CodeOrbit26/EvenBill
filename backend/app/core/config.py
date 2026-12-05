@@ -146,6 +146,7 @@ class Settings(BaseSettings):
     PRO_PRICE_ANNUAL_USD: Decimal = Decimal("39.99")
 
     # EvenBill Voice (Phase 1 — Temporary Realtime Audio, No Financial Actions)
+    VOICE_PROVIDER: str = Field(default="auto", validation_alias="VOICE_PROVIDER")
     OPENAI_API_KEY: Optional[str] = Field(default=None, validation_alias="OPENAI_API_KEY")
     OPENAI_REALTIME_CLIENT_SECRETS_URL: str = Field(
         default="https://api.openai.com/v1/realtime/client_secrets",
@@ -175,8 +176,46 @@ class Settings(BaseSettings):
         default="gpt-4o-mini",
         validation_alias="OPENAI_VOICE_INTELLIGENCE_MODEL",
     )
+    GEMINI_API_KEY: Optional[str] = Field(default=None, validation_alias="GEMINI_API_KEY")
+    GEMINI_API_BASE_URL: str = Field(
+        default="https://generativelanguage.googleapis.com",
+        validation_alias="GEMINI_API_BASE_URL",
+    )
+    GEMINI_LIVE_WS_URL: str = Field(
+        default="wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+        validation_alias="GEMINI_LIVE_WS_URL",
+    )
+    GEMINI_LIVE_MODEL: str = Field(
+        default="gemini-2.5-flash-native-audio-preview-12-2025",
+        validation_alias="GEMINI_LIVE_MODEL",
+    )
+    GEMINI_VOICE_INTELLIGENCE_MODEL: str = Field(
+        default="gemini-2.5-flash",
+        validation_alias="GEMINI_VOICE_INTELLIGENCE_MODEL",
+    )
+    GEMINI_VOICE_NAME: str = Field(
+        default="Aoede",
+        validation_alias="GEMINI_VOICE_NAME",
+    )
     VOICE_DRAFT_MAX_TURNS: int = Field(default=12, validation_alias="VOICE_DRAFT_MAX_TURNS")
     VOICE_ASSISTANT_ENABLED: bool = Field(default=True, validation_alias="VOICE_ASSISTANT_ENABLED")
+
+    @field_validator("GEMINI_API_KEY", mode="before")
+    @classmethod
+    def _empty_gemini_key_to_none(cls, v: Any) -> Optional[str]:
+        if v is None:
+            return None
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
+
+    @field_validator("VOICE_PROVIDER", mode="before")
+    @classmethod
+    def _normalize_voice_provider(cls, v: Any) -> str:
+        if v is None:
+            return "auto"
+        cleaned = str(v).strip().lower()
+        return cleaned or "auto"
     VOICE_SESSION_TTL_SECONDS: int = Field(default=180, validation_alias="VOICE_SESSION_TTL_SECONDS")
     VOICE_FREE_DAILY_SESSION_LIMIT: int = Field(default=5, validation_alias="VOICE_FREE_DAILY_SESSION_LIMIT")
     VOICE_PRO_DAILY_SESSION_LIMIT: int = Field(default=50, validation_alias="VOICE_PRO_DAILY_SESSION_LIMIT")

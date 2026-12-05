@@ -85,7 +85,7 @@ class _EvenBillVoiceScreenState extends State<EvenBillVoiceScreen>
             ApiVoiceSessionRepository(apiClient: Injection.apiClient),
         permissionService:
             widget.permissionService ?? DeviceVoicePermissionService(),
-        transport: widget.transport ?? FlutterWebRtcVoiceTransport(),
+        transport: widget.transport ?? AdaptiveVoiceAudioTransport(),
         clientPlatform: platformLabel,
       );
       _ownsController = true;
