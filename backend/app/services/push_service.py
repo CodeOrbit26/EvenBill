@@ -481,6 +481,7 @@ class PushService:
                 "client_email": creds["client_email"],
                 "private_key": creds["private_key"],
                 "project_id": creds["project_id"],
+                "cred_project_id": creds["cred_project_id"],
                 "token_uri": creds["token_uri"],
             }
             cls._cached_creds = selected
@@ -489,12 +490,13 @@ class PushService:
             cls._last_load_issue = None
             return selected
 
-        if mismatched_fallback is not None:
+        if mismatched_fallback is not None and not project_override:
             creds, source_label = mismatched_fallback
             selected = {
                 "client_email": creds["client_email"],
                 "private_key": creds["private_key"],
                 "project_id": creds["project_id"],
+                "cred_project_id": creds["cred_project_id"],
                 "token_uri": creds["token_uri"],
             }
             cls._cached_creds = selected
@@ -503,20 +505,130 @@ class PushService:
             cls._last_load_issue = None
             return selected
 
+        cls._cached_creds = None
         cls._last_load_source = None
-        cls._last_project_id = project_override or None
+        cls._last_project_id = (
+            mismatched_fallback[0]["cred_project_id"]
+            if mismatched_fallback is not None
+            else (project_override or None)
+        )
         cls._last_load_issue = "; ".join(failure_reasons) if failure_reasons else "Invalid push credentials."
         return None
 
     @classmethod
+    def _is_project_id_matching(cls, creds: Optional[Dict[str, Any]]) -> bool:
+        """Verifies configured FCM_PROJECT_ID matches loaded credential project_id when set."""
+        if not creds:
+            return False
+        configured_project = (settings.FCM_PROJECT_ID or "").strip()
+        if not configured_project:
+            return True
+        cred_project = (creds.get("cred_project_id") or creds.get("project_id") or "").strip()
+        if not cred_project or cred_project != configured_project:
+            return False
+        return "differs from FCM_PROJECT_ID" not in (cls._last_load_issue or "")
+
+    @classmethod
+    def _evaluate_credential_readability(
+        cls, raw_path: str
+    ) -> tuple[bool, bool, Optional[str]]:
+        """Checks secret-file existence and process read permissions without exposing secrets."""
+        import os
+
+        if (cls._last_load_source or "") == "FIREBASE_SERVICE_ACCOUNT_JSON":
+            return False, True, None
+
+        candidate_paths: list[str] = []
+        if raw_path:
+            candidate_paths.append(raw_path)
+        for well_known in cls._WELL_KNOWN_SECRET_FILES:
+            if well_known not in candidate_paths:
+                candidate_paths.append(well_known)
+
+        for p_str in candidate_paths:
+            path_obj = Path(p_str).expanduser()
+            if path_obj.is_file():
+                readable = bool(os.access(path_obj, os.R_OK))
+                err = None if readable else f"Secret file is not readable by app user ({p_str})."
+                return True, readable, err
+        return False, False, None
+
+    @classmethod
+    def _has_verified_oauth(cls, creds: Optional[Dict[str, Any]]) -> bool:
+        return bool(creds and creds.get("_oauth_verified") and cls._is_project_id_matching(creds))
+
+    @classmethod
+    def _format_credential_source(cls) -> str:
+        src = cls._last_load_source
+        if src:
+            return src
+        if cls._test_configured_override is not None:
+            return "TEST_HOOK"
+        return "NONE"
+
+    @classmethod
     def diagnose_configuration(cls) -> Dict[str, Any]:
-        """Logs safe, zero-secret Firebase FCM configuration diagnostics at startup."""
-        active = cls.is_push_configured()
+        """Logs safe, zero-secret Firebase FCM configuration diagnostics at startup and status queries."""
         raw_path = (settings.FIREBASE_SERVICE_ACCOUNT_PATH or "").strip().strip('"').strip("'")
         path_obj = Path(raw_path).expanduser() if raw_path else None
         path_exists = bool(path_obj and path_obj.is_file())
+        push_enabled = settings.PUSH_NOTIFICATIONS_ENABLED is not False
+
+        if cls._test_configured_override is not None:
+            active = bool(push_enabled and cls._test_configured_override)
+            init_error = (
+                "PUSH_NOTIFICATIONS_ENABLED is false."
+                if not push_enabled
+                else (None if active else "Push disabled by test override.")
+            )
+            info = {
+                "active": active,
+                "push_enabled": push_enabled,
+                "push_notifications_enabled": settings.PUSH_NOTIFICATIONS_ENABLED,
+                "fcm_project_id": (settings.FCM_PROJECT_ID or "").strip() or None,
+                "has_service_account_json_env": bool((settings.FIREBASE_SERVICE_ACCOUNT_JSON or "").strip()),
+                "has_service_account_path_env": bool(raw_path),
+                "path_exists": path_exists,
+                "any_secret_file_exists": False,
+                "credential_file_readable": active,
+                "render_secret_file_present": Path("/etc/secrets/firebase-service-account.json").is_file(),
+                "credential_source": "TEST_HOOK",
+                "loaded_source": cls._last_load_source,
+                "resolved_project_id": cls._last_project_id,
+                "project_id_match": active,
+                "fcm_auth_initialized": active,
+                "initialization_error": init_error,
+                "issue": init_error,
+            }
+            return info
+
+        creds = None if not push_enabled else cls._load_credentials()
+        any_file_exists, file_readable, read_err = cls._evaluate_credential_readability(raw_path)
+        project_match = cls._is_project_id_matching(creds)
+        fcm_auth_initialized = cls._has_verified_oauth(creds)
+        active = bool(push_enabled and creds is not None and project_match and fcm_auth_initialized)
+
+        init_error: Optional[str] = None
+        if not push_enabled:
+            init_error = "PUSH_NOTIFICATIONS_ENABLED is false."
+        elif read_err:
+            init_error = read_err
+        elif not creds:
+            init_error = cls._last_load_issue or "No valid Firebase service-account credentials found."
+        elif not project_match:
+            init_error = (
+                cls._last_load_issue
+                or "Firebase credential project_id does not match FCM_PROJECT_ID."
+            )
+        elif not fcm_auth_initialized:
+            init_error = (
+                creds.get("_oauth_error")
+                or "FCM Google OAuth2 authentication has not been verified yet."
+            )
+
         info = {
             "active": active,
+            "push_enabled": push_enabled,
             "push_notifications_enabled": settings.PUSH_NOTIFICATIONS_ENABLED,
             "fcm_project_id": (settings.FCM_PROJECT_ID or "").strip() or None,
             "has_service_account_json_env": bool(
@@ -524,26 +636,116 @@ class PushService:
             ),
             "has_service_account_path_env": bool(raw_path),
             "path_exists": path_exists,
+            "any_secret_file_exists": any_file_exists,
+            "credential_file_readable": file_readable,
             "render_secret_file_present": Path(
                 "/etc/secrets/firebase-service-account.json"
             ).is_file(),
+            "credential_source": cls._format_credential_source(),
             "loaded_source": cls._last_load_source,
             "resolved_project_id": cls._last_project_id,
-            "issue": cls._last_load_issue,
+            "project_id_match": project_match,
+            "fcm_auth_initialized": fcm_auth_initialized,
+            "initialization_error": init_error,
+            "issue": init_error,
         }
-        logger.info(
-            "[PushService] Config diagnostic: active=%s enabled=%s source=%s project_id=%s json_env=%s path_env=%s path_exists=%s render_secret=%s issue=%s",
+        log_fn = logger.info if active else logger.warning
+        log_fn(
+            "[PushService] Config diagnostic: active=%s push_enabled=%s source=%s readable=%s project_id=%s project_match=%s fcm_auth_initialized=%s json_env=%s path_env=%s path_exists=%s render_secret=%s issue=%s",
             info["active"],
-            info["push_notifications_enabled"],
-            info["loaded_source"] or "none",
-            info["resolved_project_id"] or "unset",
+            info["push_enabled"],
+            info["credential_source"],
+            info["credential_file_readable"],
+            info["resolved_project_id"] or info["fcm_project_id"] or "unset",
+            info["project_id_match"],
+            info["fcm_auth_initialized"],
             info["has_service_account_json_env"],
             info["has_service_account_path_env"],
             info["path_exists"],
             info["render_secret_file_present"],
-            info["issue"] or "none",
+            info["initialization_error"] or "none",
         )
         return info
+
+    @classmethod
+    async def verify_fcm_auth(
+        cls,
+        *,
+        creds: Optional[Dict[str, Any]] = None,
+        client: Optional[httpx.AsyncClient] = None,
+        force: bool = False,
+    ) -> bool:
+        """
+        Actively verifies Google OAuth2 token exchange for Firebase Cloud Messaging.
+        Never marks push as active merely because a credential file exists.
+        """
+        import time
+
+        if settings.PUSH_NOTIFICATIONS_ENABLED is False:
+            return False
+        if cls._test_configured_override is not None:
+            return bool(cls._test_configured_override)
+
+        target_creds = creds or cls._load_credentials()
+        if not target_creds or not cls._is_project_id_matching(target_creds):
+            return False
+
+        now = time.monotonic()
+        if not force and target_creds.get("_oauth_checked"):
+            if target_creds.get("_oauth_verified"):
+                return True
+            last_checked = float(target_creds.get("_oauth_checked_at") or 0.0)
+            if (now - last_checked) < 30.0:
+                return False
+
+        target_creds["_oauth_checked"] = True
+        target_creds["_oauth_checked_at"] = now
+        try:
+            timeout = min(max(float(settings.FCM_REQUEST_TIMEOUT_SECONDS), 2.0), 8.0)
+            if client is not None:
+                token = await cls._get_access_token(client, target_creds)
+            else:
+                async with httpx.AsyncClient(timeout=timeout) as owned_client:
+                    token = await cls._get_access_token(owned_client, target_creds)
+
+            if token:
+                target_creds["_oauth_verified"] = True
+                target_creds["_oauth_error"] = None
+                return True
+
+            target_creds["_oauth_verified"] = False
+            target_creds["_oauth_error"] = (
+                "FCM OAuth2 token exchange failed; verify service account key and FCM IAM permissions."
+            )
+            return False
+        except Exception as exc:
+            target_creds["_oauth_verified"] = False
+            target_creds["_oauth_error"] = f"FCM OAuth2 verification error ({type(exc).__name__})."
+            logger.warning("[PushService] FCM OAuth2 verification error: %s", type(exc).__name__)
+            return False
+
+    @classmethod
+    async def ensure_fcm_auth_verified(cls) -> bool:
+        """Ensures loaded credentials have verified Google OAuth2 authentication."""
+        if settings.PUSH_NOTIFICATIONS_ENABLED is False:
+            return False
+        if cls._test_configured_override is not None:
+            return bool(cls._test_configured_override)
+        creds = cls._load_credentials()
+        if not creds or not cls._is_project_id_matching(creds):
+            return False
+        if creds.get("_oauth_verified"):
+            return True
+        return await cls.verify_fcm_auth(creds=creds)
+
+    @classmethod
+    async def initialize_on_startup(cls, *, client: Optional[httpx.AsyncClient] = None) -> Dict[str, Any]:
+        """Initializes push service at application startup and verifies live FCM OAuth auth."""
+        if settings.PUSH_NOTIFICATIONS_ENABLED is not False:
+            creds = cls._load_credentials()
+            if creds is not None and cls._is_project_id_matching(creds):
+                await cls.verify_fcm_auth(creds=creds, client=client, force=True)
+        return cls.diagnose_configuration()
 
     @classmethod
     def is_push_configured(cls) -> bool:
@@ -551,7 +753,8 @@ class PushService:
             return False
         if cls._test_configured_override is not None:
             return cls._test_configured_override
-        return cls._load_credentials() is not None
+        creds = cls._load_credentials()
+        return cls._has_verified_oauth(creds)
 
     @classmethod
     async def register_device_token(
@@ -650,13 +853,26 @@ class PushService:
         registered_count = int((await db.execute(total_q)).scalar() or 0)
         active_count = int((await db.execute(active_q)).scalar() or 0)
         pref_val = (await db.execute(pref_q)).scalar_one_or_none()
+        user_push_enabled = bool(True if pref_val is None else pref_val)
+
+        await cls.ensure_fcm_auth_verified()
+        diag = cls.diagnose_configuration()
         configured = cls.is_push_configured()
+        device_registered = active_count > 0
         return {
             "push_configured": configured,
             "registered_devices_count": registered_count,
             "active_devices_count": active_count,
-            "push_enabled": bool(True if pref_val is None else pref_val),
+            "push_enabled": user_push_enabled,
             "provider": "fcm_http_v1" if configured else None,
+            "device_token_registered": device_registered,
+            "push_operational": bool(configured and user_push_enabled and device_registered),
+            "push_enabled_on_server": bool(diag["push_enabled"]),
+            "credential_source": diag["credential_source"],
+            "credential_file_readable": bool(diag["credential_file_readable"]),
+            "project_id_match": bool(diag["project_id_match"]),
+            "fcm_auth_initialized": bool(diag["fcm_auth_initialized"]),
+            "initialization_error": diag["initialization_error"],
         }
 
     @classmethod
@@ -797,13 +1013,17 @@ class PushService:
 
     @classmethod
     async def deliver_batch(cls, dispatches: List[PendingPushDispatch]) -> None:
-        if not dispatches or not cls.is_push_configured():
+        if not dispatches or settings.PUSH_NOTIFICATIONS_ENABLED is False:
+            return
+        if cls._test_configured_override is False:
             return
 
         invalidated_tokens: List[Tuple[str, str]] = []
         sender = cls._test_sender
 
         if sender is not None:
+            if not cls.is_push_configured():
+                return
             for item in dispatches:
                 for tok, plat in item.tokens:
                     payload = cls._build_fcm_message(token=tok, platform=plat, dispatch=item)
@@ -815,7 +1035,7 @@ class PushService:
                         logger.warning("[PushService] Test push delivery failed cleanly: %s", exc)
         else:
             creds = cls._load_credentials()
-            if not creds:
+            if not creds or not cls._is_project_id_matching(creds):
                 return
             url = f"https://fcm.googleapis.com/v1/projects/{creds['project_id']}/messages:send"
             timeout = float(settings.FCM_REQUEST_TIMEOUT_SECONDS or 5.0)
@@ -823,7 +1043,12 @@ class PushService:
                 async with httpx.AsyncClient(timeout=timeout) as client:
                     access_token = await cls._get_access_token(client, creds)
                     if not access_token:
+                        creds["_oauth_checked"] = True
+                        creds["_oauth_verified"] = False
                         return
+                    creds["_oauth_checked"] = True
+                    creds["_oauth_verified"] = True
+                    creds["_oauth_error"] = None
                     headers = {
                         "Authorization": f"Bearer {access_token}",
                         "Content-Type": "application/json",

@@ -59,7 +59,8 @@ class ProfileSettingsScreen extends StatefulWidget {
 
 class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
     with WidgetsBindingObserver {
-  String _appVersion = '1.0.0+1';
+  String _appVersion = '1.0.0';
+  String _fullAppVersion = '1.0.0+1';
 
   UserModel? _user;
   EntitlementModel? _entitlement;
@@ -76,6 +77,9 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
   bool _friendRequestNotifications = true;
   bool _emailDigests = true;
   bool _pushConfigured = false;
+  int _pushActiveDevicesCount = 0;
+  bool? _pushFcmAuthInitialized;
+  String? _pushBackendError;
   PushNotificationSnapshot _pushSnapshot =
       PushNotificationService.currentSnapshot;
 
@@ -159,8 +163,12 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
     try {
       final info = await PackageInfo.fromPlatform();
       if (!mounted || info.version.isEmpty) return;
+      final cleanVer = info.version.trim().split('+').first.trim();
       final build = info.buildNumber.isNotEmpty ? info.buildNumber : '1';
-      setState(() => _appVersion = '${info.version}+$build');
+      setState(() {
+        _appVersion = cleanVer.isEmpty ? '1.0.0' : cleanVer;
+        _fullAppVersion = '$_appVersion+$build';
+      });
     } catch (_) {}
   }
 
@@ -173,6 +181,9 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
       pushEnabled: prefs.pushEnabled,
       requestPermissionIfNeeded: requestPermissionIfNeeded,
       currentUserId: _user?.id,
+      backendActiveDevicesCount: _pushActiveDevicesCount,
+      backendFcmAuthInitialized: _pushFcmAuthInitialized,
+      backendInitError: _pushBackendError,
     );
     if (!mounted) return;
     setState(() {
@@ -330,8 +341,14 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
         final activeCount =
             (pushStatus['active_devices_count'] as num?)?.toInt() ?? 0;
         final provider = pushStatus['provider']?.toString() ?? 'none';
+        final fcmAuthInit = pushStatus['fcm_auth_initialized'] as bool?;
+        final initError = pushStatus['initialization_error']?.toString();
+        final operational = pushStatus['push_operational'] as bool?;
+        _pushActiveDevicesCount = activeCount;
+        _pushFcmAuthInitialized = fcmAuthInit;
+        _pushBackendError = initError;
         debugPrint(
-          '[PushStatus] push_configured=$backendConfigured push_enabled=$backendPushEnabled registered=$regCount active=$activeCount provider=$provider',
+          '[PushStatus] push_configured=$backendConfigured fcm_auth=$fcmAuthInit push_enabled=$backendPushEnabled registered=$regCount active=$activeCount operational=$operational provider=$provider issue=${initError ?? "none"}',
         );
         if (prefs == null) {
           prefs = NotificationPreferenceModel(
@@ -990,6 +1007,10 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
                                 ),
                               ),
                             ),
+                          _buildPushReadinessChecklist(
+                            isDark: isDark,
+                            accent: accent,
+                          ),
                           const Divider(height: 1),
                           SwitchListTile(
                             secondary: const Icon(Icons.groups_outlined),
@@ -1343,7 +1364,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
                               subject:
                                   'EvenBill Support Request (v$_appVersion)',
                               body:
-                                  'Account Email: $userEmail\nApp Version: $_appVersion\n\nHow can we help?\n',
+                                  'Account Email: $userEmail\nApp Version: $_fullAppVersion\n\nHow can we help?\n',
                             ),
                           ),
                           const Divider(height: 1),
@@ -1401,40 +1422,42 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
                             ),
                             onTap: () => _showSignOutDialog(context),
                           ),
-                          const Divider(height: 1),
-                          ListTile(
-                            key: const Key('settings_delete_account_tile'),
-                            enabled: !_isDeletingAccount,
-                            leading: Icon(
-                              Icons.delete_forever_outlined,
-                              color: AppColors.negative(isDark),
-                            ),
-                            title: Text(
-                              'Delete account',
-                              style: TextStyle(
+                          if (_user?.isSuperAdmin != true) ...[
+                            const Divider(height: 1),
+                            ListTile(
+                              key: const Key('settings_delete_account_tile'),
+                              enabled: !_isDeletingAccount,
+                              leading: Icon(
+                                Icons.delete_forever_outlined,
                                 color: AppColors.negative(isDark),
-                                fontWeight: FontWeight.w700,
                               ),
+                              title: Text(
+                                'Delete account',
+                                style: TextStyle(
+                                  color: AppColors.negative(isDark),
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              subtitle: const Text(
+                                'Permanently anonymize profile data and deactivate login',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12),
+                              ),
+                              trailing: _isDeletingAccount
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.chevron_right_rounded),
+                              onTap: _isDeletingAccount
+                                  ? null
+                                  : () => _showDeleteAccountDialog(context),
                             ),
-                            subtitle: const Text(
-                              'Permanently anonymize profile data and deactivate login',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 12),
-                            ),
-                            trailing: _isDeletingAccount
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : const Icon(Icons.chevron_right_rounded),
-                            onTap: _isDeletingAccount
-                                ? null
-                                : () => _showDeleteAccountDialog(context),
-                          ),
+                          ],
                         ],
                       ),
                     ),
@@ -1449,7 +1472,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Made with care by Abhay',
+                            'Made in India',
                             style: AppTypography.bodySmall(isDark)
                                 .copyWith(fontSize: 11.5),
                           ),
@@ -1476,6 +1499,106 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
       case PushNotificationStatus.notConfigured:
         return AppColors.textMutedCol(isDark);
     }
+  }
+
+  Widget _buildPushReadinessChecklist({
+    required bool isDark,
+    required Color accent,
+  }) {
+    final posColor = isDark ? AppColors.darkAccent : AppColors.positive(isDark);
+    final warnColor = AppColors.warningCol(isDark);
+    final mutedColor = AppColors.textMutedCol(isDark);
+
+    final fcmReady = _pushSnapshot.fcmRegistrationSuccessful;
+    final fcmLabel = !_pushSnapshot.clientConfigured
+        ? 'No Firebase config'
+        : (fcmReady
+              ? 'Token ready'
+              : (_pushSnapshot.hasPermission
+                    ? 'Pending token'
+                    : 'Needs permission'));
+
+    final backendReady = _pushSnapshot.backendCredentialsConfigured;
+    final backendLabel = backendReady
+        ? 'Verified'
+        : (_pushSnapshot.backendFcmAuthInitialized == false
+              ? 'Auth inactive'
+              : 'Not active');
+
+    final tokenRegistered = _pushSnapshot.deviceTokenRegistered;
+    final tokenLabel = tokenRegistered ? 'Registered' : 'Not registered';
+
+    final operational = _pushSnapshot.pushDeliveryOperational;
+    final deliveryLabel = operational
+        ? 'Operational'
+        : (tokenRegistered && !_pushSnapshot.pushEnabled
+              ? 'Paused'
+              : 'Inactive');
+
+    final osLabel = _pushSnapshot.osPermissionGranted
+        ? 'Allowed'
+        : (_pushSnapshot.osPermanentlyDenied ? 'Blocked' : 'Not requested');
+
+    final rows = <(String title, String status, Color color)>[
+      (
+        'OS permission',
+        osLabel,
+        _pushSnapshot.osPermissionGranted ? posColor : warnColor,
+      ),
+      (
+        'FCM registration',
+        fcmLabel,
+        fcmReady
+            ? posColor
+            : (_pushSnapshot.clientConfigured ? warnColor : mutedColor),
+      ),
+      (
+        'Backend credentials',
+        backendLabel,
+        backendReady ? posColor : warnColor,
+      ),
+      ('Device token', tokenLabel, tokenRegistered ? posColor : mutedColor),
+      (
+        'Push delivery',
+        deliveryLabel,
+        operational
+            ? posColor
+            : (tokenRegistered && !_pushSnapshot.pushEnabled
+                  ? accent
+                  : mutedColor),
+      ),
+    ];
+
+    final initError = (_pushSnapshot.backendInitError ?? '').trim();
+
+    return Padding(
+      key: const Key('push_readiness_checklist'),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final item in rows) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(item.$1, style: AppTypography.bodySmall(isDark)),
+                ),
+                SettingsStatusPill(label: item.$2, color: item.$3),
+              ],
+            ),
+          ],
+          if (!backendReady && initError.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Server diagnostic: $initError',
+              style: AppTypography.bodySmall(isDark)
+                  .copyWith(fontSize: 11.5, color: mutedColor),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   Widget _buildOsPermissionStatusBanner(
@@ -1580,6 +1703,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
     required String userEmail,
     required bool isPro,
   }) {
+    final isSuperAdmin = _user?.isSuperAdmin == true;
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
@@ -1627,7 +1751,40 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
                                 .copyWith(fontWeight: FontWeight.w800),
                           ),
                         ),
-                        if (isPro) ...[
+                        if (isSuperAdmin) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            key: const Key('accounts_admin_badge'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: accent,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.admin_panel_settings_rounded,
+                                  size: 12,
+                                  color: AppColors.onAccent(isDark),
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  'ADMIN',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.4,
+                                    color: AppColors.onAccent(isDark),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ] else if (isPro) ...[
                           const SizedBox(width: 6),
                           Container(
                             key: const Key('accounts_pro_badge'),
@@ -1714,9 +1871,11 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
                             : null,
                       ),
                       child: Text(
-                        isPro
-                            ? 'Pro Member • Unlimited'
-                            : 'Free Plan • ${CurrencyConstants.formatInr(_entitlement?.dailyRemainingInr ?? 1500)} of ${CurrencyConstants.formatInr(_entitlement?.dailyLimitInr ?? 1500)} left today',
+                        isSuperAdmin
+                            ? 'Super Admin • Full Platform Access'
+                            : (isPro
+                                  ? 'Pro Member • Unlimited'
+                                  : 'Free Plan • ${CurrencyConstants.formatInr(_entitlement?.dailyRemainingInr ?? 1500)} of ${CurrencyConstants.formatInr(_entitlement?.dailyLimitInr ?? 1500)} left today'),
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
@@ -1828,6 +1987,8 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
     final deleted = await showDeleteAccountFlowSheet(
       context: openerContext,
       user: activeUser,
+      onCheckEligibility: () =>
+          Injection.authRepository.checkDeletionEligibility(),
       onExportDataRequested: () => showDataExportSheet(openerContext),
       onReauthenticateRequested: () async {
         try {

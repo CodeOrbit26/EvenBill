@@ -26,17 +26,13 @@ class ActionPill extends StatelessWidget {
     final primaryAccent = activeColor ?? AppColors.accent(isDark);
 
     final bg = isSelected
-        ? (isDark
-              ? AppColors.darkElevated
-              : (activeColor ?? AppColors.accent(isDark)).withValues(
-                  alpha: 0.12,
-                ))
+        ? (activeColor != null
+              ? activeColor!.withValues(alpha: isDark ? 0.16 : 0.12)
+              : AppColors.accentSubtle(isDark))
         : (isDark ? AppColors.darkSurface : AppColors.lightCardSubtle);
 
     final border = isSelected
-        ? (isDark
-              ? primaryAccent.withValues(alpha: 0.65)
-              : primaryAccent.withValues(alpha: 0.9))
+        ? primaryAccent.withValues(alpha: isDark ? 0.55 : 0.9)
         : AppColors.borderCol(isDark);
 
     final textCol = isSelected

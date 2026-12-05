@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional, Set
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError, DBAPIError
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +32,7 @@ from app.schemas.group import (
     GroupMemberResolveRequest,
     GroupMemberResolveResponse,
     GroupMemberResponse,
+    GroupOwnershipTransferRequest,
     GroupResponse,
     GroupUpdate,
     NetBalanceItem,
@@ -833,6 +834,80 @@ async def add_group_member(
     )
 
 
+@router.post("/{group_id}/transfer-ownership", response_model=APIResponse[dict])
+async def transfer_group_ownership(
+    group_id: str,
+    data: GroupOwnershipTransferRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Transfers group OWNER role cleanly from an active OWNER to another active member."""
+    grp_res = await db.execute(select(Group).where(Group.id == group_id, Group.is_archived == False))
+    group = grp_res.scalar_one_or_none()
+    if not group:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
+
+    caller_mem = (
+        await db.execute(
+            select(GroupMember).where(
+                GroupMember.group_id == group_id,
+                GroupMember.user_id == current_user.id,
+                GroupMember.is_active == True,
+            )
+        )
+    ).scalar_one_or_none()
+    if not caller_mem or (caller_mem.role or "").upper() != "OWNER":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only an active group OWNER can transfer group ownership.",
+        )
+
+    if data.new_owner_user_id == current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Select another active group member to transfer ownership to.",
+        )
+
+    target_mem = (
+        await db.execute(
+            select(GroupMember).where(
+                GroupMember.group_id == group_id,
+                GroupMember.user_id == data.new_owner_user_id,
+                GroupMember.is_active == True,
+            )
+        )
+    ).scalar_one_or_none()
+    if not target_mem:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Selected new owner must be an active member of this group.",
+        )
+
+    # Promote new OWNER FIRST and flush so active OWNER invariant holds continuously.
+    target_mem.role = "OWNER"
+    await db.flush()
+
+    if group.created_by == current_user.id:
+        bind = db.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            await db.execute(
+                text("SELECT set_config('app.evenbill_system_mutation', 'true', true)")
+            )
+        group.created_by = data.new_owner_user_id
+        await db.flush()
+
+    caller_mem.role = data.demote_current_owner_to
+    await db.commit()
+    return APIResponse(
+        data={
+            "transferred": True,
+            "group_id": group_id,
+            "new_owner_user_id": data.new_owner_user_id,
+            "previous_owner_role": caller_mem.role,
+        }
+    )
+
+
 @router.delete("/{group_id}/members/{member_user_id}", response_model=APIResponse[dict])
 async def remove_group_member(
     group_id: str,
@@ -840,7 +915,7 @@ async def remove_group_member(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Deactivates a group membership (or lets a non-last owner leave) while preserving historical ledger integrity."""
+    """Deactivates a group membership only once settled and not the last active OWNER."""
     grp_res = await db.execute(select(Group).where(Group.id == group_id, Group.is_archived == False))
     group = grp_res.scalar_one_or_none()
     if not group:
@@ -875,6 +950,34 @@ async def remove_group_member(
     if not target_mem:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Active group member not found")
 
+    # Enforce zero unsettled balance in this group before leaving or removal
+    net_balances, _, _, group_curr = await LedgerService.get_group_balances(
+        db, group_id, preloaded_group=group
+    )
+    member_net = net_balances.get(member_user_id, Decimal("0"))
+    if abs(member_net) > Decimal("0.01"):
+        direction = (
+            f"owes {group_curr} {abs(member_net):.2f}"
+            if member_net < Decimal("0")
+            else f"is owed {group_curr} {member_net:.2f}"
+        )
+        action_msg = (
+            f"You cannot leave \"{group.name}\" while your group balance is unsettled ({direction}). Settle all group balances to 0 first."
+            if member_user_id == current_user.id
+            else f"Cannot remove member from \"{group.name}\" while their balance is unsettled ({direction}). Settle balances first."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "UNSETTLED_GROUP_BALANCE",
+                "message": action_msg,
+                "group_id": group_id,
+                "group_name": group.name,
+                "net_balance": float(member_net),
+                "currency": group_curr,
+            },
+        )
+
     if target_mem.role == "OWNER":
         owners_res = await db.execute(
             select(GroupMember).where(
@@ -886,7 +989,7 @@ async def remove_group_member(
         if len(owners_res.scalars().all()) <= 1:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Cannot remove the last active group owner",
+                detail="Cannot remove the last active group owner. Transfer group ownership to another member first.",
             )
 
     target_mem.is_active = False

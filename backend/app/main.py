@@ -24,7 +24,7 @@ async def lifespan(app: FastAPI):
     from app.core.db_diagnostic import diagnose_database_url
     from app.services.push_service import PushService
     diagnose_database_url(settings.DATABASE_URL)
-    PushService.diagnose_configuration()
+    await PushService.initialize_on_startup()
     # Auto-create tables on startup only for development and local testing;
     # production and staging schemas are governed strictly by Alembic migrations.
     if settings.ENVIRONMENT.lower() not in ("production", "staging"):

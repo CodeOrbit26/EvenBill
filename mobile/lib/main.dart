@@ -71,7 +71,7 @@ class EvenBillApp extends StatefulWidget {
     super.key,
     this.useRouter = false,
     this.initialLocation,
-    this.initialThemeMode = ThemeMode.light,
+    this.initialThemeMode = ThemeMode.system,
   });
 
   @override

@@ -24,7 +24,7 @@ class PrivacySecurityScreen extends StatefulWidget {
     super.key,
     this.user,
     this.entitlement,
-    this.appVersion = '1.0.0+1',
+    this.appVersion = '1.0.0',
     this.onUserUpdated,
     required this.onSignOutRequested,
     this.onRevokeAllSessionsRequested,
@@ -170,7 +170,7 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
                   subtitle: Text(
-                    'Version ${widget.appVersion} • ${AppConfig.environmentName.toUpperCase()}',
+                    'Version ${widget.appVersion.split('+').first} • ${AppConfig.environmentName.toUpperCase()}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 12),

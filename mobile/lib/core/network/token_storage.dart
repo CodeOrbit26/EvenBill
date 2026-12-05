@@ -17,6 +17,7 @@ class TokenStorage {
   static const _keyThemeMode = 'evenbill_theme_mode';
   static const _keyOverviewSnapshotPrefix = 'evenbill_overview_snapshot_';
   static const _keyPushPermissionPrompted = 'evenbill_push_permission_prompted';
+  static const _keyShownProNoticePrefix = 'evenbill_shown_pro_notice_';
 
   final FlutterSecureStorage _storage;
   final Map<String, String> _fallback = {};
@@ -69,7 +70,10 @@ class TokenStorage {
     return _warmUpFuture ??= _performWarmUp();
   }
 
-  Future<void> _readKeyIntoFallback(String key, {Duration timeout = const Duration(milliseconds: 2500)}) async {
+  Future<void> _readKeyIntoFallback(
+    String key, {
+    Duration timeout = const Duration(milliseconds: 2500),
+  }) async {
     try {
       final val = await _storage.read(key: key).timeout(timeout);
       if (val != null) {
@@ -342,6 +346,27 @@ class TokenStorage {
       await _storage.write(key: _keyPushPermissionPrompted, value: 'true');
     } catch (_) {}
   }
+
+  static String _proNoticeKeyForUser(String? userId) {
+    final clean = (userId ?? '').trim();
+    return clean.isEmpty
+        ? '${_keyShownProNoticePrefix}default'
+        : '$_keyShownProNoticePrefix$clean';
+  }
+
+  Future<String?> getShownProNoticeId({String? userId}) =>
+      _readCachedOrStore(_proNoticeKeyForUser(userId));
+
+  Future<void> markProNoticeShown(String notificationId, {String? userId}) async {
+    await ensureFreshInstallCheck();
+    final key = _proNoticeKeyForUser(userId);
+    final clean = notificationId.trim();
+    _fallback[key] = clean;
+    if (_isTest) return;
+    try {
+      await _storage.write(key: key, value: clean);
+    } catch (_) {}
+  }
 }
 
 class InMemoryTokenStorage extends TokenStorage {
@@ -492,5 +517,15 @@ class InMemoryTokenStorage extends TokenStorage {
   @override
   Future<void> markPushPermissionPrompted() async {
     _memory['push_permission_prompted'] = 'true';
+  }
+
+  @override
+  Future<String?> getShownProNoticeId({String? userId}) async =>
+      _memory[TokenStorage._proNoticeKeyForUser(userId)];
+
+  @override
+  Future<void> markProNoticeShown(String notificationId, {String? userId}) async {
+    _memory[TokenStorage._proNoticeKeyForUser(userId)] =
+        notificationId.trim();
   }
 }

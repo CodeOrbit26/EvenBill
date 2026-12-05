@@ -617,7 +617,50 @@ void main() {
           findsOneWidget,
         );
 
-        // Leave Group executes removal with confirmation
+        // Unsettled balance blocks leaving group with clear guidance
+        await tester.tap(find.text('Leave Group'));
+        await tester.pumpAndSettle();
+        expect(find.text('Cannot Leave Group Yet'), findsOneWidget);
+        expect(find.textContaining('40.00'), findsOneWidget);
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Got it'));
+        await tester.pumpAndSettle();
+        expect(wentBack, isFalse);
+
+        // Once settled (0.00 balance), Leave Group executes removal with confirmation
+        final unsettledDetail = await mockGroup.getGroupDetails(group.id);
+        mockGroup.customDetail = GroupDetailModel(
+          group: unsettledDetail.group,
+          members: unsettledDetail.members,
+          netBalances: unsettledDetail.members
+              .map(
+                (m) => NetBalanceModel(
+                  userId: m.userId,
+                  fullName: m.fullName,
+                  netBalance: 0.0,
+                  currency: group.currency,
+                ),
+              )
+              .toList(),
+          simplifiedDebts: const [],
+          bilateralDebts: const [],
+        );
+        Injection.dataCache.onGroupDeleted(group.id);
+        await tester.pumpWidget(
+          MaterialApp(
+            key: const ValueKey('settled_leave_group'),
+            theme: AppTheme.lightTheme,
+            home: GroupDetailsScreen(
+              group: group,
+              onAddExpense: () {},
+              onExpenseTap: (_) {},
+              onBack: () => wentBack = true,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Group Settings'));
+        await tester.pumpAndSettle();
+
         await tester.tap(find.text('Leave Group'));
         await tester.pumpAndSettle();
         expect(find.text('Leave Group?'), findsOneWidget);

@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:google_sign_in_platform_interface/google_sign_in_platform_interface.dart';
 
@@ -28,18 +29,27 @@ class GoogleAuthResult {
 /// configuration or Play Services reasons, allowing browser OAuth fallback.
 class GoogleNativeSignInUnavailableException implements Exception {
   final String message;
+  final bool isConfigurationError;
 
-  const GoogleNativeSignInUnavailableException(this.message);
+  const GoogleNativeSignInUnavailableException(
+    this.message, {
+    this.isConfigurationError = false,
+  });
 
   @override
   String toString() => message;
 }
 
 class GoogleAuthService {
-  static const String serverClientId =
-      '34497581041-m4kcf9orlm764lq0bh60l46rgjjamo1f.apps.googleusercontent.com';
+  static const String serverClientId = AppConfig.defaultGoogleWebClientId;
+
+  static const MethodChannel _configChannel = MethodChannel(
+    'com.evenbill.evenbill/app_config',
+  );
 
   static bool _initialized = false;
+  static String? _cachedAndroidDefaultWebClientId;
+  static bool _lookedUpAndroidDefaultWebClientId = false;
 
   static String? get _platformClientId {
     if (!kIsWeb &&
@@ -48,6 +58,51 @@ class GoogleAuthService {
       return AppConfig.googleIosClientId;
     }
     return null;
+  }
+
+  /// Resolves the Web OAuth client ID used as `serverClientId` in priority order:
+  /// 1. `--dart-define=GOOGLE_WEB_CLIENT_ID=...`
+  /// 2. Android `default_web_client_id` generated from `google-services.json`
+  /// 3. Fallback `AppConfig.defaultGoogleWebClientId`
+  static Future<String> resolveServerClientId({
+    String? androidResourceClientIdOverride,
+  }) async {
+    final defined = AppConfig.googleWebClientId.trim();
+    if (defined.isNotEmpty) {
+      return defined;
+    }
+    if (androidResourceClientIdOverride != null &&
+        androidResourceClientIdOverride.trim().isNotEmpty) {
+      return androidResourceClientIdOverride.trim();
+    }
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      if (!_lookedUpAndroidDefaultWebClientId) {
+        _lookedUpAndroidDefaultWebClientId = true;
+        try {
+          final raw = await _configChannel.invokeMethod<String>(
+            'getDefaultWebClientId',
+          );
+          if (raw != null && raw.trim().isNotEmpty) {
+            _cachedAndroidDefaultWebClientId = raw.trim();
+          }
+        } catch (_) {
+          // Safe in unit tests or older embedders without the helper channel.
+        }
+      }
+      if (_cachedAndroidDefaultWebClientId != null &&
+          _cachedAndroidDefaultWebClientId!.isNotEmpty) {
+        return _cachedAndroidDefaultWebClientId!;
+      }
+    }
+    return serverClientId;
+  }
+
+  static bool _looksLikeDeveloperConfigError(String detail) {
+    final lower = detail.toLowerCase();
+    return lower.contains('28444') ||
+        lower.contains('developer console is not set up correctly') ||
+        lower.contains('providerconfiguration') ||
+        lower.contains('10:');
   }
 
   /// Generates a fresh 256-bit cryptographically secure random URL-safe raw nonce.
@@ -79,16 +134,17 @@ class GoogleAuthService {
         str.contains('activity was cancelled');
   }
 
-  static Future<void> _configureAttemptNonce(String hashedNonce) async {
+  static Future<String> _configureAttemptNonce(String hashedNonce) async {
     final iosClientId = _platformClientId;
+    final resolvedServerClientId = await resolveServerClientId();
     if (!_initialized) {
       await GoogleSignIn.instance.initialize(
         clientId: iosClientId,
-        serverClientId: serverClientId,
+        serverClientId: resolvedServerClientId,
         nonce: hashedNonce,
       );
       _initialized = true;
-      return;
+      return resolvedServerClientId;
     }
 
     // google_sign_in ^7.2.0 only accepts `nonce` via initialization parameters
@@ -97,11 +153,12 @@ class GoogleAuthService {
       await GoogleSignInPlatform.instance.init(
         InitParameters(
           clientId: iosClientId,
-          serverClientId: serverClientId,
+          serverClientId: resolvedServerClientId,
           nonce: hashedNonce,
         ),
       );
     }
+    return resolvedServerClientId;
   }
 
   /// Initiates native Google Sign-In via Google Play Services / Credential Manager
@@ -113,9 +170,10 @@ class GoogleAuthService {
   static Future<GoogleAuthResult?> signIn() async {
     final rawNonce = generateRawNonce();
     final hashedNonce = hashNonce(rawNonce);
+    String activeServerClientId = serverClientId;
 
     try {
-      await _configureAttemptNonce(hashedNonce);
+      activeServerClientId = await _configureAttemptNonce(hashedNonce);
       final GoogleSignInAccount account = await GoogleSignIn.instance
           .authenticate(scopeHint: const ['email', 'profile']);
 
@@ -141,13 +199,19 @@ class GoogleAuthService {
         debugPrint('Google Sign-In notice: flow ${e.code.name} by user.');
         return null;
       }
+      final detail = '${e.description ?? e}';
+      final isConfigErr =
+          e.code == GoogleSignInExceptionCode.providerConfigurationError ||
+          _looksLikeDeveloperConfigError(detail);
+      final clientPrefix = activeServerClientId.split('-').first;
       debugPrint(
-        'Google Sign-In native error (${e.code.name}): ${e.description ?? e}',
+        'Google Sign-In native error (${e.code.name}, configMismatch=$isConfigErr, webClientProject=$clientPrefix): $detail',
       );
       throw GoogleNativeSignInUnavailableException(
         e.description?.trim().isNotEmpty == true
             ? e.description!
             : 'Native Google Sign-In unavailable (${e.code.name}).',
+        isConfigurationError: isConfigErr,
       );
     } catch (e) {
       if (isCancellationError(e)) {
@@ -156,8 +220,15 @@ class GoogleAuthService {
         );
         return null;
       }
-      debugPrint('Google Sign In Notice: $e');
-      throw GoogleNativeSignInUnavailableException(e.toString());
+      final detail = e.toString();
+      final isConfigErr = _looksLikeDeveloperConfigError(detail);
+      debugPrint(
+        'Google Sign In Notice (configMismatch=$isConfigErr): $detail',
+      );
+      throw GoogleNativeSignInUnavailableException(
+        detail,
+        isConfigurationError: isConfigErr,
+      );
     }
   }
 
@@ -172,5 +243,7 @@ class GoogleAuthService {
   @visibleForTesting
   static void resetForTesting() {
     _initialized = false;
+    _cachedAndroidDefaultWebClientId = null;
+    _lookedUpAndroidDefaultWebClientId = false;
   }
 }

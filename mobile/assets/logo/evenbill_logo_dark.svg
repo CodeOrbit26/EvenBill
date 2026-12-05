@@ -1,27 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" fill="none">
   <!-- EvenBill Dark Theme Logo -->
   <defs>
-    <linearGradient id="eb_dark_top" x1="20" y1="28" x2="90" y2="48" gradientUnits="userSpaceOnUse">
+    <linearGradient id="eb_dark_top" x1="20" y1="22" x2="86" y2="38" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#9BE5C3" />
       <stop offset="100%" stop-color="#4E9B80" />
     </linearGradient>
-    <linearGradient id="eb_dark_bottom" x1="30" y1="74" x2="100" y2="92" gradientUnits="userSpaceOnUse">
+    <linearGradient id="eb_dark_bottom" x1="34" y1="82" x2="100" y2="98" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#4E9B80" />
       <stop offset="100%" stop-color="#9BE5C3" />
     </linearGradient>
   </defs>
 
-  <!-- Top Balance Pill -->
-  <rect x="22" y="28" width="66" height="20" rx="10" fill="url(#eb_dark_top)" />
+  <rect x="20" y="22" width="66" height="16" rx="8" fill="url(#eb_dark_top)" />
+  <rect x="34" y="82" width="66" height="16" rx="8" fill="url(#eb_dark_bottom)" />
+  <circle cx="96" cy="30" r="5.5" fill="#F7F6EF" />
+  <circle cx="24" cy="90" r="5.5" fill="#F7F6EF" />
 
-  <!-- Bottom Balance Pill -->
-  <rect x="32" y="72" width="66" height="20" rx="10" fill="url(#eb_dark_bottom)" />
-
-  <!-- Central Balancing Fulcrum -->
-  <circle cx="60" cy="60" r="14" fill="#F7F6EF" />
-  <circle cx="60" cy="60" r="6" fill="#0C1814" />
-
-  <!-- Harmonic Offset Counterweights -->
-  <circle cx="98" cy="38" r="6" fill="#F7F6EF" />
-  <circle cx="22" cy="82" r="6" fill="#F7F6EF" />
+  <g stroke="#F7F6EF" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <line x1="50" y1="44" x2="70" y2="44" />
+    <line x1="50" y1="51.4" x2="70" y2="51.4" />
+    <path d="M55 44 C63 44 65.5 47.4 65.5 51.8 C65.5 56.6 61.5 60.2 52.2 60.2 L67.2 75" />
+  </g>
 </svg>

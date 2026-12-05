@@ -63,3 +63,10 @@ backups/
 *.apk
 *.aab
 **/xcshareddata/swiftpm/
+
+# Android Release Signing Credentials (never commit)
+**/key.properties
+*.jks
+*.keystore
+*.p12
+*.pfx

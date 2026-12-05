@@ -251,6 +251,11 @@ void main() {
         );
         expect(sActive.status, PushNotificationStatus.pushDeliveryActive);
         expect(sActive.status.label, 'Push delivery active');
+        expect(sActive.osPermissionGranted, isTrue);
+        expect(sActive.fcmRegistrationSuccessful, isTrue);
+        expect(sActive.backendCredentialsConfigured, isTrue);
+        expect(sActive.deviceTokenRegistered, isTrue);
+        expect(sActive.pushDeliveryOperational, isTrue);
 
         // 6. Temporarily unavailable
         final sUnavail = await PushNotificationService.resolveFromProbe(
@@ -338,13 +343,22 @@ void main() {
           clientConfigured: true,
           backendPushConfigured: false,
           pushEnabled: true,
+          backendFcmAuthInitialized: false,
+          backendInitError: 'FIREBASE_SERVICE_ACCOUNT_PATH: file was not found.',
           checkPermission: () async => (true, false),
           requestPermission: () async => (true, false),
           fetchToken: () async => 'tok_should_not_upload',
-          registerToken: (_) async => true,
+          registerToken: (_) async {
+            fail('Must not upload FCM token when backend credentials are inactive');
+          },
         );
         expect(snap.status, PushNotificationStatus.notConfigured);
         expect(snap.hasPermission, isTrue);
+        expect(snap.osPermissionGranted, isTrue);
+        expect(snap.fcmRegistrationSuccessful, isTrue);
+        expect(snap.backendCredentialsConfigured, isFalse);
+        expect(snap.deviceTokenRegistered, isFalse);
+        expect(snap.pushDeliveryOperational, isFalse);
         expect(snap.backendConfigured, isFalse);
         PushNotificationService.setSnapshotForTesting(snap);
 
@@ -361,7 +375,7 @@ void main() {
         await tester.pumpAndSettle();
 
         await tester.scrollUntilVisible(
-          find.text('Push Notifications'),
+          find.byKey(const Key('push_readiness_checklist')),
           200,
           scrollable: find.byType(Scrollable).first,
         );
@@ -373,6 +387,20 @@ void main() {
           find.textContaining(
             'backend push delivery credentials are not active',
           ),
+          findsOneWidget,
+        );
+        expect(find.text('OS permission'), findsOneWidget);
+        expect(find.text('Allowed'), findsOneWidget);
+        expect(find.text('FCM registration'), findsOneWidget);
+        expect(find.text('Token ready'), findsOneWidget);
+        expect(find.text('Backend credentials'), findsOneWidget);
+        expect(find.text('Auth inactive'), findsOneWidget);
+        expect(find.text('Device token'), findsOneWidget);
+        expect(find.text('Not registered'), findsOneWidget);
+        expect(find.text('Push delivery'), findsOneWidget);
+        expect(find.text('Inactive'), findsOneWidget);
+        expect(
+          find.textContaining('FIREBASE_SERVICE_ACCOUNT_PATH: file was not found'),
           findsOneWidget,
         );
 
@@ -665,7 +693,10 @@ void main() {
         await tester.tap(find.text('About EvenBill'));
         await tester.pumpAndSettle();
         expect(find.byType(AboutEvenBillScreen), findsOneWidget);
-        expect(find.text('Made with care by Abhay'), findsOneWidget);
+        expect(find.text('EvenBill v1.0.0'), findsOneWidget);
+        expect(find.text('Made in India'), findsOneWidget);
+        expect(find.textContaining('+1'), findsNothing);
+        expect(find.text('Made with care by Abhay'), findsNothing);
         await tester.pageBack();
         await tester.pumpAndSettle();
 

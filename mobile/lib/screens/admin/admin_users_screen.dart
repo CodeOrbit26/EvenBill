@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/di/injection.dart';
 import '../../core/models/admin_models.dart';
 import '../../core/network/api_client.dart';
+import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/avatars/user_avatar.dart';
@@ -34,6 +35,7 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
     {'key': 'ALL', 'label': 'All'},
     {'key': 'PRO', 'label': 'Pro'},
     {'key': 'FREE', 'label': 'Free'},
+    {'key': 'SUSPENDED', 'label': 'Suspended'},
     {'key': 'ADMIN_GRANT', 'label': 'Manual Grant'},
     {'key': 'PAID', 'label': 'Paid Billing'},
     {'key': 'REVOKED', 'label': 'Revoked'},
@@ -290,10 +292,23 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                                     ),
                                   ),
                                   const SizedBox(width: 6),
-                                  AdminPlanPill(
-                                    isPro: u.isPro,
-                                    status: u.subscriptionStatus,
-                                  ),
+                                  if (u.isSuperAdmin) ...[
+                                    AdminStatusPill(
+                                      label: 'ADMIN',
+                                      color: AppColors.accent(isDark),
+                                    ),
+                                    const SizedBox(width: 6),
+                                  ],
+                                  if (u.isSuspended)
+                                    AdminStatusPill(
+                                      label: 'SUSPENDED',
+                                      color: AppColors.negative(isDark),
+                                    )
+                                  else
+                                    AdminPlanPill(
+                                      isPro: u.isPro,
+                                      status: u.subscriptionStatus,
+                                    ),
                                 ],
                               ),
                               subtitle: Padding(

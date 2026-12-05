@@ -169,6 +169,7 @@ class MockAuthRepository extends AuthRepository {
       avatarUrl: avatarUrl == null
           ? currentUser.avatarUrl
           : (avatarUrl.trim().isEmpty ? null : avatarUrl.trim()),
+      clearAvatarUrl: avatarUrl != null && avatarUrl.trim().isEmpty,
     );
     return currentUser;
   }
@@ -182,6 +183,11 @@ class MockAuthRepository extends AuthRepository {
   bool accountDeleted = false;
   bool revokeAllCalled = false;
   ApiException? deleteError;
+  Map<String, dynamic> deletionEligibilityResponse = const {
+    'eligible': true,
+    'blockers': <Map<String, dynamic>>[],
+    'summary_message': null,
+  };
   String? lastDeleteConfirmation;
   String? lastDeletePassword;
   String? lastDeleteReason;
@@ -233,6 +239,10 @@ class MockAuthRepository extends AuthRepository {
     authenticated = false;
     await tokenStorage.clearAll();
   }
+
+  @override
+  Future<Map<String, dynamic>> checkDeletionEligibility() async =>
+      deletionEligibilityResponse;
 
   @override
   Future<void> deleteAccount({
@@ -365,6 +375,10 @@ class MockGroupRepository extends GroupRepository {
   ];
 
   final List<GroupMemberModel> extraMembers = [];
+  String ownerUserId = 'user_1';
+  bool failLeaveOnUnsettled = false;
+  int transferOwnershipCalls = 0;
+  String? lastTransferredToUserId;
 
   MockGroupRepository() : super(apiClient: ApiClient());
 
@@ -381,26 +395,26 @@ class MockGroupRepository extends GroupRepository {
     return GroupDetailModel(
       group: grp,
       members: [
-        const GroupMemberModel(
+        GroupMemberModel(
           id: 'm1',
           userId: 'user_1',
           fullName: 'Abhay Gupta',
           email: 'abhay@evenbill.app',
-          role: 'OWNER',
+          role: ownerUserId == 'user_1' ? 'OWNER' : 'ADMIN',
         ),
-        const GroupMemberModel(
+        GroupMemberModel(
           id: 'm2',
           userId: 'user_2',
           fullName: 'Elena Rostova',
           email: 'elena@example.com',
-          role: 'ADMIN',
+          role: ownerUserId == 'user_2' ? 'OWNER' : 'ADMIN',
         ),
-        const GroupMemberModel(
+        GroupMemberModel(
           id: 'm3',
           userId: 'user_3',
           fullName: 'Marco Rossi',
           email: 'marco@example.com',
-          role: 'MEMBER',
+          role: ownerUserId == 'user_3' ? 'OWNER' : 'MEMBER',
         ),
         ...extraMembers,
       ],
@@ -623,7 +637,25 @@ class MockGroupRepository extends GroupRepository {
     required String groupId,
     required String userId,
   }) async {
+    if (failLeaveOnUnsettled) {
+      throw ApiException(
+        'You cannot leave this group while your group balance is unsettled.',
+        statusCode: 409,
+      );
+    }
     extraMembers.removeWhere((m) => m.userId == userId);
+    return true;
+  }
+
+  @override
+  Future<bool> transferGroupOwnership({
+    required String groupId,
+    required String newOwnerUserId,
+    String demoteCurrentOwnerTo = 'ADMIN',
+  }) async {
+    transferOwnershipCalls++;
+    lastTransferredToUserId = newOwnerUserId;
+    ownerUserId = newOwnerUserId;
     return true;
   }
 
@@ -1717,12 +1749,23 @@ class MockNotificationRepository extends NotificationRepository {
     final activeCount = registeredDevices
         .where((d) => d['is_active'] == true)
         .length;
+    final tokenReg = activeCount > 0;
     return {
       'push_configured': prefs.pushConfigured,
       'registered_devices_count': registeredDevices.length,
       'active_devices_count': activeCount,
       'push_enabled': prefs.pushEnabled,
       'provider': prefs.pushConfigured ? 'fcm_http_v1' : null,
+      'device_token_registered': tokenReg,
+      'push_operational': prefs.pushConfigured && prefs.pushEnabled && tokenReg,
+      'push_enabled_on_server': true,
+      'credential_source': prefs.pushConfigured ? 'FIREBASE_SERVICE_ACCOUNT_PATH' : 'NONE',
+      'credential_file_readable': prefs.pushConfigured,
+      'project_id_match': prefs.pushConfigured,
+      'fcm_auth_initialized': prefs.pushConfigured,
+      'initialization_error': prefs.pushConfigured
+          ? null
+          : 'No valid Firebase service-account credentials found.',
     };
   }
 }
@@ -1734,6 +1777,7 @@ class MockAdminRepository extends AdminRepository {
   final Map<String, AdminSubscriptionDetailModel> userSubscriptions = {};
   final List<AdminUserSummaryModel> users = [];
   final List<AdminAuditLogModel> auditLogs = [];
+  final Map<String, AdminForceRemovePreviewModel> removalPreviews = {};
   PlanConfigurationModel planConfig = const PlanConfigurationModel(
     freeDailyExpenseLimitInr: 1500.0,
     proDailyExpenseLimitInr: null,
@@ -1957,6 +2001,7 @@ class MockAdminRepository extends AdminRepository {
       }
       if (plan == 'PRO') return u.isPro;
       if (plan == 'FREE') return !u.isPro;
+      if (plan == 'SUSPENDED') return u.isSuspended;
       if (plan == 'ADMIN_GRANT') return u.entitlementSource == 'ADMIN_MANUAL';
       if (plan == 'REVOKED') return u.subscriptionStatus == 'REVOKED';
       return true;
@@ -2316,6 +2361,248 @@ class MockAdminRepository extends AdminRepository {
     return PlanConfigurationActionResultModel(
       message: 'Plan configuration updated server-side.',
       configuration: planConfig,
+      auditLog: log,
+    );
+  }
+
+  @override
+  Future<AdminUserAccountActionResultModel> suspendUser({
+    required String userId,
+    required String reason,
+    String? idempotencyKey,
+  }) async {
+    final now = DateTime.now().toUtc();
+    final existing = userDetails[userId]!;
+    if (existing.isSuperAdmin) {
+      throw ApiException(
+        'Protected Super Admin accounts cannot be suspended.',
+        statusCode: 403,
+      );
+    }
+    final updatedDetail = AdminUserDetailModel(
+      id: existing.id,
+      email: existing.email,
+      fullName: existing.fullName,
+      phoneNumber: existing.phoneNumber,
+      avatarUrl: existing.avatarUrl,
+      defaultCurrency: existing.defaultCurrency,
+      timezone: existing.timezone,
+      isActive: false,
+      isVerified: existing.isVerified,
+      isSuperAdmin: existing.isSuperAdmin,
+      isSuspended: true,
+      suspendedAt: now,
+      suspendedBy: 'admin_1',
+      suspendedByEmail: 'abhaygupta26nov11@gmail.com',
+      suspensionReason: reason,
+      plan: existing.plan,
+      isPro: existing.isPro,
+      subscriptionStatus: existing.subscriptionStatus,
+      entitlementSource: existing.entitlementSource,
+      isLifetime: existing.isLifetime,
+      effectiveStartsAt: existing.effectiveStartsAt,
+      effectiveExpiresAt: existing.effectiveExpiresAt,
+      dailyLimitInr: existing.dailyLimitInr,
+      dailyUsedInr: existing.dailyUsedInr,
+      dailyRemainingInr: existing.dailyRemainingInr,
+      dailyResetsAt: existing.dailyResetsAt,
+      activeAdminGrant: existing.activeAdminGrant,
+      latestAdminGrant: existing.latestAdminGrant,
+      activePaidSubscription: existing.activePaidSubscription,
+      grantHistory: existing.grantHistory,
+      groupMemberships: existing.groupMemberships,
+      recentAuditLogs: existing.recentAuditLogs,
+      createdAt: existing.createdAt,
+      lastModifiedAt: now,
+    );
+    userDetails[userId] = updatedDetail;
+    final idx = users.indexWhere((u) => u.id == userId);
+    if (idx >= 0) {
+      final old = users[idx];
+      users[idx] = AdminUserSummaryModel(
+        id: old.id,
+        email: old.email,
+        fullName: old.fullName,
+        defaultCurrency: old.defaultCurrency,
+        timezone: old.timezone,
+        isActive: false,
+        isVerified: old.isVerified,
+        isSuperAdmin: old.isSuperAdmin,
+        isSuspended: true,
+        suspendedAt: now,
+        suspensionReason: reason,
+        plan: old.plan,
+        isPro: old.isPro,
+        subscriptionStatus: old.subscriptionStatus,
+        entitlementSource: old.entitlementSource,
+        isLifetime: old.isLifetime,
+        expiresAt: old.expiresAt,
+        grantedByEmail: old.grantedByEmail,
+        lastGrantReason: old.lastGrantReason,
+        createdAt: old.createdAt,
+        lastModifiedAt: now,
+      );
+    }
+    final log = AdminAuditLogModel(
+      id: 'audit_${auditLogs.length + 1}',
+      actingAdminEmail: 'abhaygupta26nov11@gmail.com',
+      targetUserId: userId,
+      targetEmailSnapshot: existing.email,
+      actionType: 'USER_SUSPENDED',
+      reason: reason,
+      idempotencyKey: idempotencyKey,
+      createdAt: now,
+    );
+    auditLogs.insert(0, log);
+    return AdminUserAccountActionResultModel(
+      message: 'User account suspended and active sessions invalidated.',
+      user: updatedDetail,
+      auditLog: log,
+    );
+  }
+
+  @override
+  Future<AdminUserAccountActionResultModel> reactivateUser({
+    required String userId,
+    required String reason,
+    String? idempotencyKey,
+  }) async {
+    final now = DateTime.now().toUtc();
+    final existing = userDetails[userId]!;
+    final updatedDetail = AdminUserDetailModel(
+      id: existing.id,
+      email: existing.email,
+      fullName: existing.fullName,
+      phoneNumber: existing.phoneNumber,
+      avatarUrl: existing.avatarUrl,
+      defaultCurrency: existing.defaultCurrency,
+      timezone: existing.timezone,
+      isActive: true,
+      isVerified: existing.isVerified,
+      isSuperAdmin: existing.isSuperAdmin,
+      isSuspended: false,
+      suspendedAt: null,
+      suspendedBy: null,
+      suspendedByEmail: null,
+      suspensionReason: null,
+      plan: existing.plan,
+      isPro: existing.isPro,
+      subscriptionStatus: existing.subscriptionStatus,
+      entitlementSource: existing.entitlementSource,
+      isLifetime: existing.isLifetime,
+      effectiveStartsAt: existing.effectiveStartsAt,
+      effectiveExpiresAt: existing.effectiveExpiresAt,
+      dailyLimitInr: existing.dailyLimitInr,
+      dailyUsedInr: existing.dailyUsedInr,
+      dailyRemainingInr: existing.dailyRemainingInr,
+      dailyResetsAt: existing.dailyResetsAt,
+      activeAdminGrant: existing.activeAdminGrant,
+      latestAdminGrant: existing.latestAdminGrant,
+      activePaidSubscription: existing.activePaidSubscription,
+      grantHistory: existing.grantHistory,
+      groupMemberships: existing.groupMemberships,
+      recentAuditLogs: existing.recentAuditLogs,
+      createdAt: existing.createdAt,
+      lastModifiedAt: now,
+    );
+    userDetails[userId] = updatedDetail;
+    final idx = users.indexWhere((u) => u.id == userId);
+    if (idx >= 0) {
+      final old = users[idx];
+      users[idx] = AdminUserSummaryModel(
+        id: old.id,
+        email: old.email,
+        fullName: old.fullName,
+        defaultCurrency: old.defaultCurrency,
+        timezone: old.timezone,
+        isActive: true,
+        isVerified: old.isVerified,
+        isSuperAdmin: old.isSuperAdmin,
+        isSuspended: false,
+        plan: old.plan,
+        isPro: old.isPro,
+        subscriptionStatus: old.subscriptionStatus,
+        entitlementSource: old.entitlementSource,
+        isLifetime: old.isLifetime,
+        expiresAt: old.expiresAt,
+        grantedByEmail: old.grantedByEmail,
+        lastGrantReason: old.lastGrantReason,
+        createdAt: old.createdAt,
+        lastModifiedAt: now,
+      );
+    }
+    final log = AdminAuditLogModel(
+      id: 'audit_${auditLogs.length + 1}',
+      actingAdminEmail: 'abhaygupta26nov11@gmail.com',
+      targetUserId: userId,
+      targetEmailSnapshot: existing.email,
+      actionType: 'USER_REACTIVATED',
+      reason: reason,
+      idempotencyKey: idempotencyKey,
+      createdAt: now,
+    );
+    auditLogs.insert(0, log);
+    return AdminUserAccountActionResultModel(
+      message: 'User account reactivated.',
+      user: updatedDetail,
+      auditLog: log,
+    );
+  }
+
+  @override
+  Future<AdminForceRemovePreviewModel> getForceRemovePreview(
+    String userId,
+  ) async {
+    final seeded = removalPreviews[userId];
+    if (seeded != null) return seeded;
+    final existing = userDetails[userId]!;
+    return AdminForceRemovePreviewModel(
+      userId: existing.id,
+      email: existing.email,
+      fullName: existing.fullName,
+      canForceRemove: !existing.isSuperAdmin,
+      blockReason: existing.isSuperAdmin
+          ? 'Protected Super Admin accounts cannot be forcibly removed.'
+          : null,
+      groupMembershipsCount: existing.groupMemberships.length,
+    );
+  }
+
+  @override
+  Future<AdminForceRemoveResultModel> forceRemoveUser({
+    required String userId,
+    String confirmationText = 'REMOVE',
+    required String reason,
+    String? idempotencyKey,
+  }) async {
+    final now = DateTime.now().toUtc();
+    final existing = userDetails[userId]!;
+    if (existing.isSuperAdmin) {
+      throw ApiException(
+        'Protected Super Admin accounts cannot be forcibly removed.',
+        statusCode: 403,
+      );
+    }
+    if (confirmationText.trim() != 'REMOVE') {
+      throw ApiException('Confirmation must be REMOVE.', statusCode: 422);
+    }
+    users.removeWhere((u) => u.id == userId);
+    final log = AdminAuditLogModel(
+      id: 'audit_${auditLogs.length + 1}',
+      actingAdminEmail: 'abhaygupta26nov11@gmail.com',
+      targetUserId: userId,
+      targetEmailSnapshot: existing.email,
+      actionType: 'ADMIN_FORCED_USER_REMOVAL',
+      reason: reason,
+      idempotencyKey: idempotencyKey,
+      createdAt: now,
+    );
+    auditLogs.insert(0, log);
+    return AdminForceRemoveResultModel(
+      message:
+          'User account forcibly removed, ownership transferred cleanly, and historical ledger preserved.',
+      userId: userId,
+      status: 'anonymized_and_deleted',
       auditLog: log,
     );
   }

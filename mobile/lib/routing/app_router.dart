@@ -282,6 +282,6 @@ Widget _buildShellRoute(
       builder: (context, ref, _) => buildShell(ref.watch(themeModeProvider)),
     );
   }
-  final themeMode = getThemeMode != null ? getThemeMode() : ThemeMode.light;
+  final themeMode = getThemeMode != null ? getThemeMode() : ThemeMode.system;
   return buildShell(themeMode);
 }

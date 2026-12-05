@@ -61,12 +61,16 @@ async def test_push_service_loads_valid_secret_file_and_exchanges_token(tmp_path
         patch("app.services.push_service.settings.FCM_PROJECT_ID", "evenbill-5728f"),
         patch.object(PushService, "_WELL_KNOWN_SECRET_FILES", ()),
     ):
-        diag = PushService.diagnose_configuration()
-        assert diag["active"] is True
-        assert diag["path_exists"] is True
-        assert diag["loaded_source"] == "FIREBASE_SERVICE_ACCOUNT_PATH"
-        assert diag["resolved_project_id"] == "evenbill-5728f"
-        assert diag["issue"] is None
+        # File existence & syntax validation alone MUST NOT report push active before OAuth check.
+        pre_diag = PushService.diagnose_configuration()
+        assert pre_diag["active"] is False
+        assert pre_diag["path_exists"] is True
+        assert pre_diag["credential_file_readable"] is True
+        assert pre_diag["loaded_source"] == "FIREBASE_SERVICE_ACCOUNT_PATH"
+        assert pre_diag["resolved_project_id"] == "evenbill-5728f"
+        assert pre_diag["project_id_match"] is True
+        assert pre_diag["fcm_auth_initialized"] is False
+        assert PushService.is_push_configured() is False
 
         creds = PushService._load_credentials()
         assert creds is not None
@@ -82,14 +86,73 @@ async def test_push_service_loads_valid_secret_file_and_exchanges_token(tmp_path
             )
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(_handler)) as client:
-            token = await PushService._get_access_token(client, creds)
-        assert token == "mock_fcm_oauth_access_token"
+            diag = await PushService.initialize_on_startup(client=client)
+        assert diag["active"] is True
+        assert diag["push_enabled"] is True
+        assert diag["credential_source"] == "FIREBASE_SERVICE_ACCOUNT_PATH"
+        assert diag["credential_file_readable"] is True
+        assert diag["project_id_match"] is True
+        assert diag["fcm_auth_initialized"] is True
+        assert diag["initialization_error"] is None
+        assert diag["issue"] is None
+        assert PushService.is_push_configured() is True
         assert "urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer" in captured_grant["body"]
 
     _assert_no_secrets_leaked(caplog.text + json.dumps(diag), sa)
 
 
-def test_push_service_handles_bom_quoted_path_indented_pem_and_nested_wrappers(tmp_path):
+@pytest.mark.asyncio
+async def test_push_service_does_not_report_active_when_oauth_fails_or_project_mismatches(tmp_path, caplog):
+    sa_match = _ephemeral_sa("evenbill-5728f")
+    secret_file = tmp_path / "valid_file_bad_oauth.json"
+    secret_file.write_text(json.dumps(sa_match), encoding="utf-8")
+
+    # 1. File exists and parses cleanly, but Google OAuth2 rejects the assertion -> MUST remain inactive
+    PushService.reset_for_testing()
+    with (
+        caplog.at_level(logging.WARNING),
+        patch("app.services.push_service.settings.PUSH_NOTIFICATIONS_ENABLED", True),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_PATH", str(secret_file)),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_JSON", ""),
+        patch("app.services.push_service.settings.FCM_PROJECT_ID", "evenbill-5728f"),
+        patch.object(PushService, "_WELL_KNOWN_SECRET_FILES", ()),
+    ):
+        def _reject_oauth(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(400, json={"error": "invalid_grant"})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_reject_oauth)) as client:
+            diag = await PushService.initialize_on_startup(client=client)
+
+        assert diag["credential_file_readable"] is True
+        assert diag["project_id_match"] is True
+        assert diag["fcm_auth_initialized"] is False
+        assert diag["active"] is False
+        assert PushService.is_push_configured() is False
+        assert "OAuth2" in (diag["initialization_error"] or "")
+
+    # 2. Project ID mismatch between secret JSON and FCM_PROJECT_ID -> MUST remain inactive
+    sa_other = _ephemeral_sa("wrong-firebase-project")
+    mismatch_file = tmp_path / "mismatch.json"
+    mismatch_file.write_text(json.dumps(sa_other), encoding="utf-8")
+    PushService.reset_for_testing()
+    with (
+        patch("app.services.push_service.settings.PUSH_NOTIFICATIONS_ENABLED", True),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_PATH", str(mismatch_file)),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_JSON", ""),
+        patch("app.services.push_service.settings.FCM_PROJECT_ID", "evenbill-5728f"),
+        patch.object(PushService, "_WELL_KNOWN_SECRET_FILES", ()),
+    ):
+        diag_mismatch = await PushService.initialize_on_startup()
+        assert diag_mismatch["project_id_match"] is False
+        assert diag_mismatch["fcm_auth_initialized"] is False
+        assert diag_mismatch["active"] is False
+        assert PushService.is_push_configured() is False
+
+    _assert_no_secrets_leaked(caplog.text + json.dumps(diag), sa_match)
+
+
+@pytest.mark.asyncio
+async def test_push_service_handles_bom_quoted_path_indented_pem_and_nested_wrappers(tmp_path):
     sa = _ephemeral_sa("evenbill-5728f")
 
     # 1. Quoted FIREBASE_SERVICE_ACCOUNT_PATH in Settings strips matching quotes cleanly
@@ -134,6 +197,13 @@ def test_push_service_handles_bom_quoted_path_indented_pem_and_nested_wrappers(t
         patch("app.services.push_service.settings.FCM_PROJECT_ID", "evenbill-5728f"),
         patch.object(PushService, "_WELL_KNOWN_SECRET_FILES", ()),
     ):
+        assert PushService._load_credentials() is not None
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(200, json={"access_token": "ok_b64", "expires_in": 3600})
+            )
+        ) as client:
+            assert await PushService.verify_fcm_auth(client=client, force=True) is True
         assert PushService.is_push_configured() is True
 
 
@@ -232,7 +302,8 @@ def test_push_service_rejects_missing_malformed_missing_fields_and_bad_pem_safel
     _assert_no_secrets_leaked(caplog.text, sa)
 
 
-def test_push_service_deduplicates_secret_file_aliases_and_reloads_on_replace(tmp_path, caplog):
+@pytest.mark.asyncio
+async def test_push_service_deduplicates_secret_file_aliases_and_reloads_on_replace(tmp_path, caplog):
     sa = _ephemeral_sa("evenbill-5728f")
     etc_dir = tmp_path / "etc_secrets"
     app_dir = tmp_path / "app"
@@ -265,7 +336,15 @@ def test_push_service_deduplicates_secret_file_aliases_and_reloads_on_replace(tm
         # Replace Secret File in place cleanly -> stat fingerprint updates and loads immediately
         time.sleep(0.01)
         real_secret.write_text(json.dumps(sa), encoding="utf-8")
+        assert PushService._load_credentials() is not None
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(200, json={"access_token": "ok_reload", "expires_in": 3600})
+            )
+        ) as client:
+            assert await PushService.verify_fcm_auth(client=client, force=True) is True
         assert PushService.is_push_configured() is True
         diag = PushService.diagnose_configuration()
         assert diag["loaded_source"] == "FIREBASE_SERVICE_ACCOUNT_PATH"
         assert diag["resolved_project_id"] == "evenbill-5728f"
+        assert diag["fcm_auth_initialized"] is True

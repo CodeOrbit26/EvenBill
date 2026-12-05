@@ -142,6 +142,99 @@ class AppTheme {
         thickness: 1,
         space: 1,
       ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: AppColors.lightSurface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 2,
+        shape: RoundedRectangleBorder(
+          borderRadius: AppRadius.roundedLg,
+          side: const BorderSide(color: AppColors.lightBorder, width: 1.0),
+        ),
+        titleTextStyle: AppTypography.titleLarge(false),
+        contentTextStyle: AppTypography.bodyMedium(false),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: AppColors.lightSurface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 2,
+        shape: RoundedRectangleBorder(borderRadius: AppRadius.roundedTopSheet),
+        dragHandleColor: AppColors.lightBorder,
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: AppColors.lightSurface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 3,
+        shape: RoundedRectangleBorder(
+          borderRadius: AppRadius.roundedMd,
+          side: const BorderSide(color: AppColors.lightBorder, width: 1.0),
+        ),
+        textStyle: AppTypography.bodyMedium(false),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: AppColors.primaryText,
+        contentTextStyle: AppTypography.bodyMedium(true).copyWith(
+          color: Colors.white,
+          fontWeight: FontWeight.w600,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: AppRadius.roundedMd),
+        behavior: SnackBarBehavior.floating,
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return Colors.white;
+          }
+          return AppColors.lightTextSecondary;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return AppColors.forestGreen;
+          }
+          return AppColors.lightCardSubtle;
+        }),
+        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return Colors.transparent;
+          }
+          return AppColors.lightBorder;
+        }),
+      ),
+      checkboxTheme: CheckboxThemeData(
+        fillColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return AppColors.forestGreen;
+          }
+          return Colors.transparent;
+        }),
+        checkColor: const WidgetStatePropertyAll(Colors.white),
+        side: const BorderSide(color: AppColors.lightBorder, width: 1.5),
+      ),
+      listTileTheme: const ListTileThemeData(
+        iconColor: AppColors.lightTextSecondary,
+        textColor: AppColors.primaryText,
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return AppColors.forestGreen.withValues(alpha: 0.12);
+            }
+            return AppColors.lightSurface;
+          }),
+          foregroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return AppColors.forestGreen;
+            }
+            return AppColors.lightTextSecondary;
+          }),
+          side: const WidgetStatePropertyAll(
+            BorderSide(color: AppColors.lightBorder, width: 1.0),
+          ),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: AppRadius.roundedMd),
+          ),
+        ),
+      ),
     );
   }
 

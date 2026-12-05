@@ -1,3 +1,30 @@
+class PendingProGrantNotice {
+  final String notificationId;
+  final String title;
+  final String body;
+  final DateTime? createdAt;
+
+  const PendingProGrantNotice({
+    required this.notificationId,
+    required this.title,
+    required this.body,
+    this.createdAt,
+  });
+
+  factory PendingProGrantNotice.fromJson(Map<String, dynamic> json) {
+    return PendingProGrantNotice(
+      notificationId: json['notification_id']?.toString() ?? '',
+      title: json['title']?.toString() ?? "You're now a Pro member!",
+      body:
+          json['body']?.toString() ??
+          'Your EvenBill Pro membership is now active.',
+      createdAt: json['created_at'] != null
+          ? DateTime.tryParse(json['created_at'].toString())
+          : null,
+    );
+  }
+}
+
 class EntitlementModel {
   static const double defaultFreeDailyLimitInr = 1500.0;
 
@@ -21,6 +48,7 @@ class EntitlementModel {
   final bool scanAndPayEnabled;
   final String monthlyPrice;
   final String annualPrice;
+  final PendingProGrantNotice? pendingProGrantNotice;
 
   const EntitlementModel({
     required this.plan,
@@ -43,6 +71,7 @@ class EntitlementModel {
     this.scanAndPayEnabled = false,
     this.monthlyPrice = '4.99',
     this.annualPrice = '39.99',
+    this.pendingProGrantNotice,
   });
 
   factory EntitlementModel.fromJson(Map<String, dynamic> json) {
@@ -113,6 +142,13 @@ class EntitlementModel {
       crossGroupSimplificationEnabled: crossGroupSimplificationEnabled,
       voiceEnabled: voiceEnabled,
       scanAndPayEnabled: scanAndPayEnabled,
+      pendingProGrantNotice: json['pending_pro_grant_notice'] is Map
+          ? PendingProGrantNotice.fromJson(
+              Map<String, dynamic>.from(
+                json['pending_pro_grant_notice'] as Map,
+              ),
+            )
+          : null,
     );
   }
 
@@ -137,6 +173,8 @@ class EntitlementModel {
     bool? scanAndPayEnabled,
     String? monthlyPrice,
     String? annualPrice,
+    PendingProGrantNotice? pendingProGrantNotice,
+    bool clearPendingProGrantNotice = false,
   }) {
     return EntitlementModel(
       plan: plan ?? this.plan,
@@ -161,6 +199,9 @@ class EntitlementModel {
       scanAndPayEnabled: scanAndPayEnabled ?? this.scanAndPayEnabled,
       monthlyPrice: monthlyPrice ?? this.monthlyPrice,
       annualPrice: annualPrice ?? this.annualPrice,
+      pendingProGrantNotice: clearPendingProGrantNotice
+          ? null
+          : (pendingProGrantNotice ?? this.pendingProGrantNotice),
     );
   }
 }

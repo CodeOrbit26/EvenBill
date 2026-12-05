@@ -134,7 +134,7 @@ class _CompleteSetupSheetState extends ConsumerState<_CompleteSetupSheet> {
         bottom: 24 + bottomInset,
       ),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.darkBackground : Colors.white,
+        color: AppColors.surfaceBg(isDark),
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         boxShadow: [
           BoxShadow(
@@ -156,7 +156,7 @@ class _CompleteSetupSheetState extends ConsumerState<_CompleteSetupSheet> {
                 height: 4,
                 margin: const EdgeInsets.only(bottom: 16),
                 decoration: BoxDecoration(
-                  color: isDark ? Colors.white24 : Colors.black12,
+                  color: AppColors.borderCol(isDark),
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),

@@ -782,6 +782,13 @@ class AuthRepository {
     await signOut();
   }
 
+  Future<Map<String, dynamic>> checkDeletionEligibility() async {
+    final res = await apiClient.get(ApiConstants.userDeletionEligibility);
+    return res is Map<String, dynamic>
+        ? res
+        : <String, dynamic>{'eligible': true, 'blockers': const []};
+  }
+
   Future<void> deleteAccount({
     String confirmationText = 'DELETE',
     String? password,

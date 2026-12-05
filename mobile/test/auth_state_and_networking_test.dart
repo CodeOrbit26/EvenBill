@@ -1008,6 +1008,45 @@ void main() {
       }
     });
 
+    test('Test 25b: GoogleAuthService prefers Android default_web_client_id override and classifies [28444] developer config errors cleanly', () async {
+      final originalPlatform = GoogleSignInPlatform.instance;
+      final fakePlatform = _FakeGoogleSignInPlatform();
+      GoogleSignInPlatform.instance = fakePlatform;
+      GoogleAuthService.resetForTesting();
+
+      try {
+        expect(
+          await GoogleAuthService.resolveServerClientId(
+            androidResourceClientIdOverride:
+                '78421099331-customweb.apps.googleusercontent.com',
+          ),
+          '78421099331-customweb.apps.googleusercontent.com',
+        );
+        expect(
+          await GoogleAuthService.resolveServerClientId(),
+          GoogleAuthService.serverClientId,
+        );
+
+        fakePlatform.nextError = const GoogleSignInException(
+          code: GoogleSignInExceptionCode.unknownError,
+          description: '[28444] Developer console is not set up correctly.',
+        );
+        await expectLater(
+          GoogleAuthService.signIn,
+          throwsA(
+            predicate(
+              (e) =>
+                  e is GoogleNativeSignInUnavailableException &&
+                  e.isConfigurationError == true,
+            ),
+          ),
+        );
+      } finally {
+        GoogleAuthService.resetForTesting();
+        GoogleSignInPlatform.instance = originalPlatform;
+      }
+    });
+
     test('Test 26: ExpenseRepository & SettlementRepository reject placeholder and malformed UUIDs client-side', () async {
       int networkCalls = 0;
       final dio = Dio(BaseOptions(baseUrl: 'http://test.local'));

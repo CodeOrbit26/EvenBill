@@ -1183,9 +1183,9 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                           const SizedBox(height: 6),
                           Text(
                             inviteLink,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12,
-                              color: Colors.grey,
+                              color: AppColors.textMutedCol(isDark),
                               fontFamily: 'monospace',
                             ),
                           ),
@@ -1313,12 +1313,12 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                                   }
                                 },
                           child: isInviting
-                              ? const SizedBox(
+                              ? SizedBox(
                                   width: 16,
                                   height: 16,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
-                                    color: Colors.white,
+                                    color: AppColors.onAccent(isDark),
                                   ),
                                 )
                               : const Text('Send'),
@@ -1347,11 +1347,14 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                   const SizedBox(height: AppSpacing.xs),
 
                   if (!loadingInvites && invitations.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 12.0),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12.0),
                       child: Text(
                         'No invitations pending.',
-                        style: TextStyle(color: Colors.grey, fontSize: 12),
+                        style: TextStyle(
+                          color: AppColors.textMutedCol(isDark),
+                          fontSize: 12,
+                        ),
                       ),
                     )
                   else
@@ -1387,9 +1390,9 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                         ),
                         subtitle: Text(
                           'Status: ${inv.status} • Expires: ${inv.expiresAt.toIso8601String().substring(0, 10)}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11,
-                            color: Colors.grey,
+                            color: AppColors.textMutedCol(isDarkDialog),
                           ),
                         ),
                         trailing: inv.isPending
@@ -1502,14 +1505,20 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     final uid = _currentUserId;
     if (uid == null || uid.isEmpty) return;
 
-    final members = _groupDetail?.members ?? const <GroupMemberModel>[];
-    final activeOwners = members.where((m) => m.role == 'OWNER').toList();
-    final isSoleOwnerWithOthers =
-        _callerRole == 'OWNER' &&
-        activeOwners.length <= 1 &&
-        members.length > 1;
-
-    if (isSoleOwnerWithOthers) {
+    final balances = _groupDetail?.netBalances ?? const <NetBalanceModel>[];
+    NetBalanceModel? callerBal;
+    for (final b in balances) {
+      if (b.userId == uid) {
+        callerBal = b;
+        break;
+      }
+    }
+    final netAmt = callerBal?.netBalance ?? 0.0;
+    if (netAmt.abs() > 0.01) {
+      final curr = callerBal?.currency ?? activeGroup.currency;
+      final balanceText = netAmt < 0
+          ? 'You currently owe $curr ${netAmt.abs().toStringAsFixed(2)}'
+          : 'You are currently owed $curr ${netAmt.toStringAsFixed(2)}';
       await showEvenBillBottomSheet<void>(
         context: context,
         builder: (ctx) => Column(
@@ -1517,12 +1526,12 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const EvenBillBottomSheetHeader(
-              icon: Icons.admin_panel_settings_outlined,
+              icon: Icons.account_balance_wallet_outlined,
               title: 'Cannot Leave Group Yet',
             ),
             const SizedBox(height: 10),
             Text(
-              'You are the only active owner of "${activeGroup.name}". Archive or delete the group from Group Settings instead of leaving while other members remain.',
+              '$balanceText in "${activeGroup.name}". Settle all balances in this group to 0 before leaving.',
               style: const TextStyle(fontSize: 14, height: 1.45),
             ),
             const SizedBox(height: 18),
@@ -1539,12 +1548,68 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
       return;
     }
 
+    final members = _groupDetail?.members ?? const <GroupMemberModel>[];
+    final activeOwners = members.where((m) => m.role == 'OWNER').toList();
+    final isSoleOwnerWithOthers =
+        _callerRole == 'OWNER' &&
+        activeOwners.length <= 1 &&
+        members.length > 1;
+
+    if (isSoleOwnerWithOthers) {
+      await showEvenBillBottomSheet<void>(
+        context: context,
+        builder: (ctx) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const EvenBillBottomSheetHeader(
+              icon: Icons.admin_panel_settings_outlined,
+              title: 'Transfer Ownership First',
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'You are the only active owner of "${activeGroup.name}". Transfer ownership to another member from Members, or archive/delete the group from Group Settings.',
+              style: const TextStyle(fontSize: 14, height: 1.45),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 46,
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('Close'),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: SizedBox(
+                    height: 46,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _openMembersScreen(context);
+                      },
+                      child: const Text('Open Members'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
     final confirmed = await showEvenBillConfirmationSheet(
       context: context,
       icon: Icons.exit_to_app_rounded,
       title: 'Leave Group?',
       message:
-          'Are you sure you want to leave "${activeGroup.name}"? Any unsettled balances in this group will remain recorded on the ledger.',
+          'Are you sure you want to leave "${activeGroup.name}"? Your past expenses remain recorded accurately on the group ledger.',
       confirmLabel: 'Leave',
       isDestructive: true,
     );
@@ -1561,7 +1626,8 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
       }
     } catch (e) {
       if (context.mounted) {
-        AppSnackbar.showError(context, 'Failed to leave group: $e');
+        final msg = e is ApiException ? e.message : 'Failed to leave group: $e';
+        AppSnackbar.showError(context, msg);
       }
     }
   }

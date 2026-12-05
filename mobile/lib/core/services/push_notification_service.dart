@@ -18,6 +18,58 @@ Future<void> evenbillFirebaseBackgroundHandler(RemoteMessage message) async {
     if (Firebase.apps.isEmpty) {
       await Firebase.initializeApp();
     }
+    // Data-only FCM pushes do not auto-render via OS system tray when backgrounded;
+    // render a local notification cleanly so users still receive real-time alerts.
+    if (message.notification == null) {
+      final rawTitle = message.data['title']?.toString() ?? '';
+      final rawBody = message.data['body']?.toString() ?? '';
+      if (rawTitle.trim().isNotEmpty || rawBody.trim().isNotEmpty) {
+        final plugin = FlutterLocalNotificationsPlugin();
+        const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+        const iosInit = DarwinInitializationSettings(
+          requestAlertPermission: false,
+          requestBadgePermission: false,
+          requestSoundPermission: false,
+        );
+        await plugin.initialize(
+          const InitializationSettings(android: androidInit, iOS: iosInit),
+        );
+        final androidImpl = plugin
+            .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin
+            >();
+        await androidImpl?.createNotificationChannel(
+          const AndroidNotificationChannel(
+            PushNotificationService.androidChannelId,
+            PushNotificationService.androidChannelName,
+            description: PushNotificationService.androidChannelDescription,
+            importance: Importance.high,
+          ),
+        );
+        final payloadMap = Map<String, dynamic>.from(message.data);
+        final encoded = payloadMap.isEmpty ? null : jsonEncode(payloadMap);
+        await plugin.show(
+          message.hashCode,
+          rawTitle.trim().isNotEmpty ? rawTitle : 'EvenBill',
+          rawBody,
+          const NotificationDetails(
+            android: AndroidNotificationDetails(
+              PushNotificationService.androidChannelId,
+              PushNotificationService.androidChannelName,
+              channelDescription: PushNotificationService.androidChannelDescription,
+              importance: Importance.high,
+              priority: Priority.high,
+            ),
+            iOS: DarwinNotificationDetails(
+              presentAlert: true,
+              presentBadge: true,
+              presentSound: true,
+            ),
+          ),
+          payload: encoded,
+        );
+      }
+    }
   } catch (_) {}
 }
 
@@ -67,6 +119,10 @@ class PushNotificationSnapshot {
   final bool pushEnabled;
   final bool canRequestPermission;
   final bool canOpenAppSettings;
+  final bool fcmTokenObtained;
+  final int backendActiveDevicesCount;
+  final bool? backendFcmAuthInitialized;
+  final String? backendInitError;
 
   const PushNotificationSnapshot({
     required this.status,
@@ -79,7 +135,27 @@ class PushNotificationSnapshot {
     this.pushEnabled = false,
     this.canRequestPermission = false,
     this.canOpenAppSettings = false,
+    this.fcmTokenObtained = false,
+    this.backendActiveDevicesCount = 0,
+    this.backendFcmAuthInitialized,
+    this.backendInitError,
   });
+
+  bool get osPermissionGranted => hasPermission;
+
+  bool get fcmRegistrationSuccessful =>
+      clientConfigured &&
+      (fcmTokenObtained ||
+          deviceRegistered ||
+          status == PushNotificationStatus.pushDeliveryActive);
+
+  bool get backendCredentialsConfigured => backendConfigured;
+
+  bool get deviceTokenRegistered =>
+      deviceRegistered || (backendConfigured && backendActiveDevicesCount > 0);
+
+  bool get pushDeliveryOperational =>
+      status == PushNotificationStatus.pushDeliveryActive;
 
   static const PushNotificationSnapshot initial = PushNotificationSnapshot(
     status: PushNotificationStatus.notConfigured,
@@ -282,6 +358,17 @@ class PushNotificationService {
         ),
       );
       _localPluginReady = true;
+      try {
+        final launchDetails = await _localNotifications
+            .getNotificationAppLaunchDetails();
+        final payload = launchDetails?.notificationResponse?.payload;
+        if (launchDetails?.didNotificationLaunchApp == true &&
+            payload != null &&
+            payload.isNotEmpty) {
+          final decoded = decodeLocalNotificationPayload(payload);
+          dispatchNotificationTap(decoded.$1, decoded.$2);
+        }
+      } catch (_) {}
     } catch (e) {
       debugPrint(
         '[PushNotificationService] Local notification init skipped: $e',
@@ -462,6 +549,9 @@ class PushNotificationService {
     required Future<bool> Function(String token) registerToken,
     bool requestPermissionIfNeeded = false,
     String? currentUserId,
+    int backendActiveDevicesCount = 0,
+    bool? backendFcmAuthInitialized,
+    String? backendInitError,
   }) async {
     var (granted, permanentlyDenied) = await checkPermission();
     if (!granted && !permanentlyDenied && requestPermissionIfNeeded) {
@@ -471,6 +561,18 @@ class PushNotificationService {
     }
 
     if (!clientConfigured || !backendPushConfigured) {
+      // Probe local FCM registration token when client & OS permission are active,
+      // but never upload/register a token while backend credentials are inactive.
+      var hasLocalFcmToken = false;
+      if (clientConfigured && granted) {
+        try {
+          final localToken = await fetchToken();
+          hasLocalFcmToken =
+              localToken != null && localToken.trim().isNotEmpty;
+        } catch (_) {
+          hasLocalFcmToken = false;
+        }
+      }
       final reason = !clientConfigured && !backendPushConfigured
           ? 'Not configured: Firebase push configuration and server credentials are not provisioned yet. In-app alerts remain active.'
           : (!backendPushConfigured
@@ -486,6 +588,10 @@ class PushNotificationService {
         canRequestPermission: !granted && !permanentlyDenied,
         canOpenAppSettings: !granted && permanentlyDenied,
         pushEnabled: false,
+        fcmTokenObtained: hasLocalFcmToken,
+        backendActiveDevicesCount: backendActiveDevicesCount,
+        backendFcmAuthInitialized: backendFcmAuthInitialized,
+        backendInitError: backendInitError,
       );
       statusNotifier.value = snap;
       return snap;
@@ -493,7 +599,7 @@ class PushNotificationService {
 
     if (!granted) {
       final snap = permanentlyDenied
-          ? const PushNotificationSnapshot(
+          ? PushNotificationSnapshot(
               status: PushNotificationStatus.permissionDenied,
               detailMessage: 'Permission denied. Enable EvenBill notifications in device settings.',
               clientConfigured: true,
@@ -501,14 +607,20 @@ class PushNotificationService {
               hasPermission: false,
               osPermanentlyDenied: true,
               canOpenAppSettings: true,
+              backendActiveDevicesCount: backendActiveDevicesCount,
+              backendFcmAuthInitialized: backendFcmAuthInitialized,
+              backendInitError: backendInitError,
             )
-          : const PushNotificationSnapshot(
+          : PushNotificationSnapshot(
               status: PushNotificationStatus.permissionRequired,
               detailMessage: 'Permission required to register this device for push alerts.',
               clientConfigured: true,
               backendConfigured: true,
               hasPermission: false,
               canRequestPermission: true,
+              backendActiveDevicesCount: backendActiveDevicesCount,
+              backendFcmAuthInitialized: backendFcmAuthInitialized,
+              backendInitError: backendInitError,
             );
       statusNotifier.value = snap;
       return snap;
@@ -524,6 +636,10 @@ class PushNotificationService {
           backendConfigured: true,
           hasPermission: true,
           pushEnabled: pushEnabled,
+          fcmTokenObtained: false,
+          backendActiveDevicesCount: backendActiveDevicesCount,
+          backendFcmAuthInitialized: backendFcmAuthInitialized,
+          backendInitError: backendInitError,
         );
         statusNotifier.value = snap;
         return snap;
@@ -545,6 +661,10 @@ class PushNotificationService {
             hasPermission: true,
             deviceRegistered: false,
             pushEnabled: pushEnabled,
+            fcmTokenObtained: true,
+            backendActiveDevicesCount: backendActiveDevicesCount,
+            backendFcmAuthInitialized: backendFcmAuthInitialized,
+            backendInitError: backendInitError,
           );
           statusNotifier.value = snap;
           return snap;
@@ -555,8 +675,10 @@ class PushNotificationService {
         }
       }
 
+      final effectiveActiveCount =
+          backendActiveDevicesCount > 0 ? backendActiveDevicesCount : 1;
       final snap = pushEnabled
-          ? const PushNotificationSnapshot(
+          ? PushNotificationSnapshot(
               status: PushNotificationStatus.pushDeliveryActive,
               detailMessage: 'Push delivery active on this device.',
               clientConfigured: true,
@@ -564,8 +686,12 @@ class PushNotificationService {
               hasPermission: true,
               deviceRegistered: true,
               pushEnabled: true,
+              fcmTokenObtained: true,
+              backendActiveDevicesCount: effectiveActiveCount,
+              backendFcmAuthInitialized: backendFcmAuthInitialized,
+              backendInitError: backendInitError,
             )
-          : const PushNotificationSnapshot(
+          : PushNotificationSnapshot(
               status: PushNotificationStatus.deviceRegistered,
               detailMessage:
                   'Device registered, push alerts paused by your preference.',
@@ -574,6 +700,10 @@ class PushNotificationService {
               hasPermission: true,
               deviceRegistered: true,
               pushEnabled: false,
+              fcmTokenObtained: true,
+              backendActiveDevicesCount: effectiveActiveCount,
+              backendFcmAuthInitialized: backendFcmAuthInitialized,
+              backendInitError: backendInitError,
             );
       statusNotifier.value = snap;
       return snap;
@@ -589,6 +719,10 @@ class PushNotificationService {
         hasPermission: true,
         deviceRegistered: hasMatchedBinding,
         pushEnabled: pushEnabled,
+        fcmTokenObtained: hasMatchedBinding,
+        backendActiveDevicesCount: backendActiveDevicesCount,
+        backendFcmAuthInitialized: backendFcmAuthInitialized,
+        backendInitError: backendInitError,
       );
       statusNotifier.value = snap;
       return snap;
@@ -602,6 +736,9 @@ class PushNotificationService {
     required bool pushEnabled,
     bool requestPermissionIfNeeded = false,
     String? currentUserId,
+    int backendActiveDevicesCount = 0,
+    bool? backendFcmAuthInitialized,
+    String? backendInitError,
   }) async {
     if (_testOverride != null) {
       return _testOverride!;
@@ -616,6 +753,9 @@ class PushNotificationService {
       pushEnabled: pushEnabled,
       requestPermissionIfNeeded: requestPermissionIfNeeded,
       currentUserId: effectiveUserId,
+      backendActiveDevicesCount: backendActiveDevicesCount,
+      backendFcmAuthInitialized: backendFcmAuthInitialized,
+      backendInitError: backendInitError,
       checkPermission: _checkPermissionState,
       requestPermission: _requestPermissionState,
       fetchToken: () async {

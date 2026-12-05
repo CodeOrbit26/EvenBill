@@ -370,11 +370,16 @@ async def test_push_device_lifecycle_delivery_preferences_and_token_cleanup(
         )
     ).status_code == 200
 
-    # Without credentials, backend reports push_configured=False honestly
+    # Without credentials, backend reports push_configured=False + non-secret diagnostics honestly
     status_off = await client.get("/api/v1/notifications/push-status", headers=_headers(tok_a))
     assert status_off.status_code == 200
-    assert status_off.json()["data"]["push_configured"] is False
-    assert status_off.json()["data"]["provider"] is None
+    off_data = status_off.json()["data"]
+    assert off_data["push_configured"] is False
+    assert off_data["provider"] is None
+    assert off_data["device_token_registered"] is False
+    assert off_data["push_operational"] is False
+    assert off_data["fcm_auth_initialized"] is False
+    assert off_data["initialization_error"] is not None
 
     # Register & reassign same physical token across accounts + unregister on logout
     fcm_tok = "fcm_token_" + ("x" * 24)
@@ -397,7 +402,10 @@ async def test_push_device_lifecycle_delivery_preferences_and_token_cleanup(
     b_status = await client.get("/api/v1/notifications/push-status", headers=_headers(tok_b))
     a_status = await client.get("/api/v1/notifications/push-status", headers=_headers(tok_a))
     assert b_status.json()["data"]["active_devices_count"] == 1
+    assert b_status.json()["data"]["device_token_registered"] is True
+    assert b_status.json()["data"]["push_operational"] is False  # Backend credentials still off
     assert a_status.json()["data"]["active_devices_count"] == 0
+    assert a_status.json()["data"]["device_token_registered"] is False
 
     # Mock active FCM sender & verify post-commit delivery, preference gating, and stale-token cleanup
     delivered: list[tuple[str, str, dict]] = []
@@ -456,6 +464,13 @@ async def test_push_device_lifecycle_delivery_preferences_and_token_cleanup(
         assert delivered[0][0] == fcm_tok
         assert delivered[0][2]["message"]["data"]["group_id"] == gid
 
+        # Active credentials + registered token + push_enabled=True -> push_operational=True
+        b_active_status = (await client.get("/api/v1/notifications/push-status", headers=_headers(tok_b))).json()["data"]
+        assert b_active_status["push_configured"] is True
+        assert b_active_status["device_token_registered"] is True
+        assert b_active_status["fcm_auth_initialized"] is True
+        assert b_active_status["push_operational"] is True
+
         # Disable push_enabled for User B -> remote FCM suppressed, in-app notification still saved
         pref_upd = await client.put(
             "/api/v1/notifications/preferences",
@@ -464,6 +479,11 @@ async def test_push_device_lifecycle_delivery_preferences_and_token_cleanup(
         )
         assert pref_upd.status_code == 200
         assert pref_upd.json()["data"]["push_configured"] is True
+        b_paused_status = (await client.get("/api/v1/notifications/push-status", headers=_headers(tok_b))).json()["data"]
+        assert b_paused_status["push_configured"] is True
+        assert b_paused_status["device_token_registered"] is True
+        assert b_paused_status["push_enabled"] is False
+        assert b_paused_status["push_operational"] is False
 
         delivered.clear()
         stl1 = await client.post(

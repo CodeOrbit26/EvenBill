@@ -9,16 +9,16 @@ ThemeMode parseThemeModeName(String? raw) {
   switch ((raw ?? '').trim().toLowerCase()) {
     case 'dark':
       return ThemeMode.dark;
-    case 'system':
-      return ThemeMode.system;
     case 'light':
-    default:
       return ThemeMode.light;
+    case 'system':
+    default:
+      return ThemeMode.system;
   }
 }
 
-/// Overridable initial theme resolved before runApp so dark/system theme renders immediately.
-final initialThemeModeProvider = Provider<ThemeMode>((ref) => ThemeMode.light);
+/// Overridable initial theme resolved before runApp so system/light/dark theme renders immediately.
+final initialThemeModeProvider = Provider<ThemeMode>((ref) => ThemeMode.system);
 
 /// Riverpod Notifier for managing and persisting app ThemeMode (Light, Dark, System)
 class ThemeModeNotifier extends Notifier<ThemeMode> {
@@ -31,7 +31,7 @@ class ThemeModeNotifier extends Notifier<ThemeMode> {
   }
 
   Future<void> toggleTheme() async {
-    final next = state == ThemeMode.light ? ThemeMode.dark : ThemeMode.light;
+    final next = state == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
     await setThemeMode(next);
   }
 

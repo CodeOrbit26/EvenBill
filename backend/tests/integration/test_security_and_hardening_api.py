@@ -295,7 +295,31 @@ async def test_privacy_data_export_and_ledger_preserving_deletion(client: AsyncC
     assert len(export_data["groups"]) >= 1
     assert len(export_data["expenses"]) >= 1
 
-    # 2. User A deletes their account
+    # 2. User A cannot self-delete while balances are unsettled ($60 owed) or sole owner
+    blocked_del_resp = await client.delete("/api/v1/users/me", headers=user_a["headers"])
+    assert blocked_del_resp.status_code == 409
+
+    # Settle Bob's $60 share to User A and transfer group ownership before self-deletion
+    settle_resp = await client.post(
+        "/api/v1/settlements/",
+        json={
+            "group_id": group_id,
+            "payer_id": user_b["id"],
+            "recipient_id": user_a["id"],
+            "amount": 60.00,
+            "currency": "USD",
+        },
+        headers=user_b["headers"],
+    )
+    assert settle_resp.status_code == 201
+    transfer_resp = await client.post(
+        f"/api/v1/groups/{group_id}/transfer-ownership",
+        json={"new_owner_user_id": user_b["id"], "demote_current_owner_to": "ADMIN"},
+        headers=user_a["headers"],
+    )
+    assert transfer_resp.status_code == 200
+
+    # User A deletes their account cleanly once settled and transferred
     del_resp = await client.delete("/api/v1/users/me", headers=user_a["headers"])
     assert del_resp.status_code == 200
     assert del_resp.json()["data"]["status"] == "anonymized_and_deleted"
@@ -307,14 +331,14 @@ async def test_privacy_data_export_and_ledger_preserving_deletion(client: AsyncC
     })
     assert failed_login.status_code == 401
 
-    # 3. CRITICAL INVARIANT: User B can still inspect the group and balances
+    # 3. CRITICAL INVARIANT: User B can still inspect the group and preserved ledger
     # The ledger calculation does NOT crash or corrupt math!
     grp_detail = await client.get(f"/api/v1/groups/{group_id}", headers=user_b["headers"])
     assert grp_detail.status_code == 200
     net_balances = grp_detail.json()["data"]["net_balances"]
-    # Net balance for remaining member Bob should still reflect -$60 (he owes $60 to the former member)
+    # Settled Bob balance is 0.0 and ledger invariant sum equals zero
     bob_balance = next(item for item in net_balances if item["user_id"] == user_b["id"])
-    assert float(bob_balance["net_balance"]) == -60.0
+    assert abs(float(bob_balance["net_balance"])) < 0.001
     # Ledger invariant sum equals zero
     total_ledger_sum = sum(float(item["net_balance"]) for item in net_balances)
     assert abs(total_ledger_sum) < 0.001

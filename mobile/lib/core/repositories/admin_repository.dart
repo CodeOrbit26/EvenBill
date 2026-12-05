@@ -205,4 +205,68 @@ class AdminRepository {
       Map<String, dynamic>.from(res as Map),
     );
   }
+
+  Future<AdminUserAccountActionResultModel> suspendUser({
+    required String userId,
+    required String reason,
+    String? idempotencyKey,
+  }) async {
+    final key = idempotencyKey ?? _generateIdempotencyKey('suspend', userId);
+    final res = await apiClient.post(
+      ApiConstants.adminSuspendUser(userId),
+      data: {'reason': reason.trim(), 'idempotency_key': key},
+      headers: {'Idempotency-Key': key},
+    );
+    return AdminUserAccountActionResultModel.fromJson(
+      Map<String, dynamic>.from(res as Map),
+    );
+  }
+
+  Future<AdminUserAccountActionResultModel> reactivateUser({
+    required String userId,
+    required String reason,
+    String? idempotencyKey,
+  }) async {
+    final key = idempotencyKey ?? _generateIdempotencyKey('reactivate', userId);
+    final res = await apiClient.post(
+      ApiConstants.adminReactivateUser(userId),
+      data: {'reason': reason.trim(), 'idempotency_key': key},
+      headers: {'Idempotency-Key': key},
+    );
+    return AdminUserAccountActionResultModel.fromJson(
+      Map<String, dynamic>.from(res as Map),
+    );
+  }
+
+  Future<AdminForceRemovePreviewModel> getForceRemovePreview(
+    String userId,
+  ) async {
+    final res = await apiClient.get(
+      ApiConstants.adminForceRemovePreview(userId),
+    );
+    return AdminForceRemovePreviewModel.fromJson(
+      Map<String, dynamic>.from(res as Map),
+    );
+  }
+
+  Future<AdminForceRemoveResultModel> forceRemoveUser({
+    required String userId,
+    String confirmationText = 'REMOVE',
+    required String reason,
+    String? idempotencyKey,
+  }) async {
+    final key = idempotencyKey ?? _generateIdempotencyKey('fremove', userId);
+    final res = await apiClient.post(
+      ApiConstants.adminForceRemoveUser(userId),
+      data: {
+        'confirmation_text': confirmationText.trim(),
+        'reason': reason.trim(),
+        'idempotency_key': key,
+      },
+      headers: {'Idempotency-Key': key},
+    );
+    return AdminForceRemoveResultModel.fromJson(
+      Map<String, dynamic>.from(res as Map),
+    );
+  }
 }

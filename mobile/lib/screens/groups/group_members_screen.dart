@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import '../../core/di/injection.dart';
 import '../../core/models/group_invitation_model.dart';
 import '../../core/models/group_model.dart';
+import '../../core/network/api_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/avatars/user_avatar.dart';
+import '../../core/widgets/dialogs/evenbill_bottom_sheet.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/widgets/feedback/empty_state_view.dart';
 import '../../core/widgets/feedback/error_state_view.dart';
@@ -122,7 +124,43 @@ class _GroupMembersScreenState extends State<GroupMembersScreen> {
       await _refresh();
     } catch (e) {
       if (mounted) {
-        AppSnackbar.showError(context, 'Failed to remove member: $e');
+        final msg = e is ApiException
+            ? e.message
+            : 'Failed to remove member: $e';
+        AppSnackbar.showError(context, msg);
+      }
+    }
+  }
+
+  Future<void> _confirmTransferOwnership(GroupMemberModel member) async {
+    final confirmed = await showEvenBillConfirmationSheet(
+      context: context,
+      icon: Icons.admin_panel_settings_outlined,
+      title: 'Transfer Group Ownership?',
+      message:
+          'Make ${member.fullName} the Owner of "${_group.name}"? You will become an Admin and will then be able to leave the group once balances are settled.',
+      confirmLabel: 'Transfer',
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      await Injection.groupRepository.transferGroupOwnership(
+        groupId: _group.id,
+        newOwnerUserId: member.userId,
+        demoteCurrentOwnerTo: 'ADMIN',
+      );
+      Injection.dataCache.invalidateAfterMutation();
+      if (!mounted) return;
+      AppSnackbar.showSuccess(
+        context,
+        'Ownership transferred to ${member.fullName}.',
+      );
+      await _refresh();
+    } catch (e) {
+      if (mounted) {
+        final msg = e is ApiException
+            ? e.message
+            : 'Failed to transfer ownership: $e';
+        AppSnackbar.showError(context, msg);
       }
     }
   }
@@ -239,6 +277,13 @@ class _GroupMembersScreenState extends State<GroupMembersScreen> {
                       child: LinearProgressIndicator(minHeight: 2),
                     ),
                   ..._members.map((m) {
+                    final callerIsOwner =
+                        widget.currentUserId != null &&
+                        _members.any(
+                          (item) =>
+                              item.userId == widget.currentUserId &&
+                              item.role.toUpperCase() == 'OWNER',
+                        );
                     final isMe =
                         widget.currentUserId != null &&
                         m.userId == widget.currentUserId;
@@ -410,6 +455,16 @@ class _GroupMembersScreenState extends State<GroupMembersScreen> {
                               DebtIndicatorBadge(
                                 netAmount: netBal.netBalance,
                                 currency: netBal.currency,
+                              ),
+                            if (callerIsOwner && !isMe)
+                              IconButton(
+                                key: Key('transfer_owner_${m.userId}'),
+                                icon: const Icon(
+                                  Icons.admin_panel_settings_outlined,
+                                  size: 18,
+                                ),
+                                tooltip: 'Make Owner',
+                                onPressed: () => _confirmTransferOwnership(m),
                               ),
                             if (canRemove)
                               IconButton(

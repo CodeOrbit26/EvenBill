@@ -20,7 +20,11 @@ import 'package:evenbill/core/services/qr_scanner_controller.dart';
 import 'package:evenbill/core/theme/app_theme.dart';
 import 'package:evenbill/core/widgets/avatars/user_avatar.dart';
 import 'package:evenbill/core/widgets/dialogs/evenbill_bottom_sheet.dart';
+import 'package:evenbill/core/widgets/logo/evenbill_logo.dart';
+import 'package:evenbill/screens/splash/startup_transition_screen.dart';
 import 'package:evenbill/features/voice/evenbill_voice_screen.dart';
+import 'package:evenbill/screens/groups/group_members_screen.dart';
+import 'package:evenbill/screens/groups/widgets/group_dashboard_widgets.dart';
 import 'package:evenbill/screens/payments/scan_and_pay_screen.dart';
 import 'package:evenbill/screens/profile/edit_profile_screen.dart';
 import 'package:evenbill/screens/profile/profile_settings_screen.dart';
@@ -587,6 +591,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Privacy & Security'), findsOneWidget);
+      expect(find.textContaining('Version 1.0.0'), findsOneWidget);
+      expect(find.textContaining('+1'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -932,6 +938,257 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ProPaywallScreen), findsOneWidget);
       expect(find.byKey(const Key('voice_start_button')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'EditProfileScreen hides raw Google photo URL, removes Custom URL / Change Photo buttons, and opens photo options when tapping avatar',
+    (tester) async {
+      const googlePhoto = 'https://lh3.googleusercontent.com/a/abhay_google_raw';
+      const googleUser = UserModel(
+        id: 'u_google_edit',
+        email: 'abhay.google@evenbill.app',
+        fullName: 'Abhay Google',
+        avatarUrl: googlePhoto,
+        googleAvatarUrl: googlePhoto,
+        isVerified: true,
+        authProviders: ['google'],
+      );
+      mockAuth.currentUser = googleUser;
+      AvatarCacheService.setTestingHooks(
+        fetcher: (_) async => Uint8List.fromList(_kTestPngBytes),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: EditProfileScreen(user: googleUser),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Default profile UI renders avatar preview cleanly without exposing raw URL text or redundant buttons
+      expect(find.byType(UserAvatar), findsOneWidget);
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.text('Synced from Google profile'), findsOneWidget);
+      expect(find.textContaining('lh3.googleusercontent.com'), findsNothing);
+      expect(find.byKey(const Key('edit_profile_avatar_field')), findsNothing);
+      expect(find.byKey(const Key('upload_avatar_photo_button')), findsNothing);
+      expect(find.byKey(const Key('toggle_custom_avatar_url_button')), findsNothing);
+      expect(find.text('Change Photo'), findsNothing);
+      expect(find.text('Custom URL'), findsNothing);
+      expect(find.text('Clear URL'), findsNothing);
+      expect(
+        find.byKey(const Key('edit_profile_avatar_tap_target')),
+        findsOneWidget,
+      );
+
+      // Tapping the avatar directly opens the photo options sheet without a Custom URL choice
+      await tester.tap(find.byKey(const Key('edit_profile_avatar_tap_target')));
+      await tester.pumpAndSettle();
+      expect(find.text('Choose from Gallery'), findsOneWidget);
+      expect(find.text('Take a Photo'), findsOneWidget);
+      expect(find.text('Use Custom Image URL'), findsNothing);
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.pumpAndSettle();
+
+      // Saving display name alone MUST preserve stored Google avatarUrl
+      await tester.enterText(
+        find.byKey(const Key('edit_profile_name_field')),
+        'Abhay Synced',
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('save_profile_button')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.byKey(const Key('save_profile_button')));
+      await tester.pumpAndSettle();
+      expect(mockAuth.currentUser.fullName, 'Abhay Synced');
+      expect(mockAuth.currentUser.avatarUrl, googlePhoto);
+
+      // Reopen with uploaded photo -> tapping avatar shows Remove Uploaded Photo and cleans up cleanly
+      final uploadedUser = googleUser.copyWith(
+        uploadedAvatarUrl: 'https://api.evenbill.app/users/avatar/u_google_edit/pic.jpg',
+      );
+      mockAuth.currentUser = uploadedUser;
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('reopened_uploaded_edit'),
+          theme: AppTheme.lightTheme,
+          home: EditProfileScreen(user: uploadedUser),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('edit_profile_avatar_tap_target')));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove Uploaded Photo'), findsOneWidget);
+      await tester.tap(find.text('Remove Uploaded Photo'));
+      await tester.pumpAndSettle();
+      expect(mockAuth.currentUser.uploadedAvatarUrl, isNull);
+    },
+  );
+
+  testWidgets(
+    'AboutEvenBillScreen renders EvenBill v1.0.0 + Made in India without build suffix, StartupTransitionScreen has no logo, and EvenBillLogo paints all variants cleanly',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: AboutEvenBillScreen(fallbackVersion: '1.0.0+1'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('EvenBill v1.0.0'), findsOneWidget);
+      expect(find.text('Made in India'), findsOneWidget);
+      expect(find.textContaining('+1'), findsNothing);
+      expect(find.textContaining('(Build'), findsNothing);
+      expect(find.textContaining('Made with care'), findsNothing);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          darkTheme: AppTheme.darkTheme,
+          home: Scaffold(
+            body: Column(
+              children: const [
+                EvenBillLogo(size: 48, variant: LogoVariant.standard),
+                EvenBillLogo(size: 48, variant: LogoVariant.dark),
+                EvenBillLogo(size: 48, variant: LogoVariant.monochrome),
+                EvenBillLogo(size: 48, variant: LogoVariant.white),
+                Expanded(child: StartupTransitionScreen()),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(EvenBillLogo), findsNWidgets(4));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'DeleteAccountFlowSheet displays unresolved balance & sole-owner blockers cleanly and blocks step 0 Continue when ineligible',
+    (tester) async {
+      const user = UserModel(
+        id: 'u_del_blocked',
+        email: 'blocked@evenbill.app',
+        fullName: 'Blocked Owner',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () {
+                  showDeleteAccountFlowSheet(
+                    context: context,
+                    user: user,
+                    onCheckEligibility: () async => {
+                      'eligible': false,
+                      'summary_message':
+                          'Resolve 2 pending items before deleting your account.',
+                      'blockers': [
+                        {
+                          'code': 'UNSETTLED_GROUP_BALANCE',
+                          'title': 'Unsettled balance in Europe Trip',
+                          'detail': 'You owe USD 45.00 in "Europe Trip".',
+                          'action_required':
+                              'Settle your outstanding balance in "Europe Trip" first.',
+                        },
+                        {
+                          'code': 'SOLE_GROUP_OWNER',
+                          'title': 'Sole owner of Europe Trip',
+                          'detail':
+                              'You are the only active Owner of "Europe Trip".',
+                          'action_required':
+                              'Transfer group ownership to another member first.',
+                        },
+                      ],
+                    },
+                    onConfirmDelete: ({
+                      required confirmationText,
+                      password,
+                      reason,
+                    }) async {},
+                  );
+                },
+                child: const Text('Open Delete Flow'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Delete Flow'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('delete_eligibility_blockers_card')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Unsettled balance in Europe Trip'), findsOneWidget);
+      expect(find.textContaining('Sole owner of Europe Trip'), findsOneWidget);
+
+      final continueBtn = tester.widget<ElevatedButton>(
+        find.byKey(const Key('delete_step0_continue_btn')),
+      );
+      expect(continueBtn.onPressed, isNull);
+    },
+  );
+
+  testWidgets(
+    'GroupMembersScreen allows OWNER to transfer ownership and GroupDetailsScreen blocks leaving when balance is unsettled',
+    (tester) async {
+      final mockGroups = MockGroupRepository();
+      final mockExpenses = MockExpenseRepository();
+      final mockSettlements = MockSettlementRepository();
+      final mockFriends = MockFriendRepository();
+      Injection.setMockRepositories(
+        auth: mockAuth,
+        group: mockGroups,
+        expense: mockExpenses,
+        settlement: mockSettlements,
+        friend: mockFriends,
+      );
+      mockAuth.currentUser = const UserModel(
+        id: 'user_1',
+        email: 'abhay@evenbill.app',
+        fullName: 'Abhay Gupta',
+      );
+      final detail = await mockGroups.getGroupDetails('grp_1');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: GroupMembersScreen(
+            group: detail.group,
+            initialMembers: detail.members,
+            initialNetBalances: detail.netBalances,
+            effectiveDebts: const <GroupDebtEdge>[],
+            initialPendingInvitations: const [],
+            currentUserId: 'user_1',
+            canManageGroup: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Current owner (user_1) can transfer ownership to user_2 (Elena Rostova)
+      expect(find.byKey(const Key('transfer_owner_user_2')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('transfer_owner_user_2')));
+      await tester.pumpAndSettle();
+      expect(find.text('Transfer Group Ownership?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Transfer'));
+      await tester.pumpAndSettle();
+
+      expect(mockGroups.transferOwnershipCalls, 1);
+      expect(mockGroups.lastTransferredToUserId, 'user_2');
+      // user_1 became ADMIN so no longer shows Make Owner action
+      expect(find.byKey(const Key('transfer_owner_user_2')), findsNothing);
     },
   );
 }

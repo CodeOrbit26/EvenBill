@@ -8,7 +8,7 @@ import json
 from decimal import Decimal
 from typing import List, Dict, Tuple, Optional, Any, Set
 from datetime import datetime, timezone
-from sqlalchemy import select, and_, or_, func
+from sqlalchemy import select, and_, or_, func, inspect as sa_inspect
 from sqlalchemy.orm import selectinload, aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException, status
@@ -89,13 +89,24 @@ class LedgerService:
         if not user_ids:
             return
         uid_list = list(user_ids)
-        u_res = await db.execute(select(User.id).where(User.id.in_(uid_list)))
-        existing_uids = {row[0] for row in u_res.fetchall()}
+        u_res = await db.execute(
+            select(User.id, User.is_active, User.suspended_at).where(User.id.in_(uid_list))
+        )
+        rows = u_res.fetchall()
+        existing_uids = {row[0] for row in rows}
         missing = sorted(user_ids - existing_uids)
         if missing:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Referenced user(s) not found: {', '.join(missing)}"
+            )
+        suspended = sorted(
+            row[0] for row in rows if row[2] is not None or not bool(row[1])
+        )
+        if suspended:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Financial operations cannot include suspended or inactive accounts.",
             )
 
         if group_id:
@@ -937,6 +948,28 @@ class LedgerService:
         )
 
     @staticmethod
+    async def validate_user_not_suspended_for_mutation(
+        db: AsyncSession,
+        user_id: str,
+    ) -> None:
+        res = await db.execute(
+            select(User.is_active, User.suspended_at).where(User.id == user_id)
+        )
+        row = res.first()
+        if row and (row[1] is not None or not bool(row[0])):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Suspended or inactive accounts cannot perform financial mutations.",
+            )
+        """Rejects deactivated, GDPR-anonymized, or synthetic offline placeholder accounts."""
+        email = (user.email or "").strip().lower()
+        return (
+            not bool(user.is_active)
+            or email.endswith("@member.evenbill.local")
+            or email.endswith("@anonymized.evenbill.app")
+        )
+
+    @staticmethod
     async def has_settlement_relationship(
         db: AsyncSession,
         user_id_1: str,
@@ -1154,6 +1187,7 @@ class LedgerService:
         expenses: List[Expense],
         settlements: List[Settlement],
         include_debts: bool = True,
+        preloaded_members: Optional[List[GroupMember]] = None,
     ) -> Tuple[Dict[str, Decimal], List[SimplifiedDebt], List[BilateralDebt], str]:
         """Computes group net balances (and optional debts) from preloaded ORM records."""
         currency = group.base_currency.upper().strip()
@@ -1206,8 +1240,11 @@ class LedgerService:
         )
 
         # Pad active members with 0.0000 when settled (preserve inactive former members who still have ledger entries)
-        if group.members:
-            for m in group.members:
+        members_to_pad = preloaded_members
+        if members_to_pad is None and "members" not in sa_inspect(group).unloaded:
+            members_to_pad = list(group.members or [])
+        if members_to_pad:
+            for m in members_to_pad:
                 if m.is_active and m.user_id not in net_balances:
                     net_balances[m.user_id] = quantize_currency(Decimal("0"), currency)
 
@@ -1235,15 +1272,21 @@ class LedgerService:
         group_id: str,
         *,
         preloaded_group: Optional[Group] = None,
-    ) -> Tuple[Group, List[Expense], List[Settlement]]:
+    ) -> Tuple[Group, List[Expense], List[Settlement], Optional[List[GroupMember]]]:
         """Fetches the group, non-deleted expenses, and non-deleted settlements."""
         group = preloaded_group
+        preloaded_members: Optional[List[GroupMember]] = None
         if group is None:
             group_stmt = select(Group).where(Group.id == group_id).options(selectinload(Group.members))
             group_res = await db.execute(group_stmt)
             group = group_res.scalar_one_or_none()
             if not group:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
+        elif "members" in sa_inspect(group).unloaded:
+            gm_res = await db.execute(
+                select(GroupMember).where(GroupMember.group_id == group_id)
+            )
+            preloaded_members = list(gm_res.scalars().all())
 
         exp_stmt = (
             select(Expense)
@@ -1260,7 +1303,7 @@ class LedgerService:
         )
         settle_res = await db.execute(settle_stmt)
         settlements = list(settle_res.scalars().all())
-        return group, expenses, settlements
+        return group, expenses, settlements, preloaded_members
 
     @staticmethod
     async def get_group_balances(
@@ -1269,7 +1312,7 @@ class LedgerService:
         *,
         preloaded_group: Optional[Group] = None,
     ) -> Tuple[Dict[str, Decimal], List[SimplifiedDebt], List[BilateralDebt], str]:
-        group, expenses, settlements = await LedgerService._load_group_ledger_records(
+        group, expenses, settlements, preloaded_members = await LedgerService._load_group_ledger_records(
             db,
             group_id,
             preloaded_group=preloaded_group,
@@ -1279,6 +1322,7 @@ class LedgerService:
             expenses=expenses,
             settlements=settlements,
             include_debts=True,
+            preloaded_members=preloaded_members,
         )
 
     @staticmethod
@@ -1286,12 +1330,14 @@ class LedgerService:
         group: Group,
         expenses: List[Expense],
         settlements: List[Settlement],
+        preloaded_members: Optional[List[GroupMember]] = None,
     ) -> Tuple[Dict[str, Decimal], List[SimplifiedDebt], List[BilateralDebt], str, Decimal, int]:
         net_balances, simplified_debts, bilateral_debts, currency = LedgerService._compute_group_ledger_from_records(
             group=group,
             expenses=expenses,
             settlements=settlements,
             include_debts=True,
+            preloaded_members=preloaded_members,
         )
 
         total_expenses_amount = Decimal("0")
@@ -1324,7 +1370,7 @@ class LedgerService:
         Computes authoritative group balances plus base-currency total expense volume
         and non-deleted expense count in a single ledger load.
         """
-        group, expenses, settlements = await LedgerService._load_group_ledger_records(
+        group, expenses, settlements, preloaded_members = await LedgerService._load_group_ledger_records(
             db,
             group_id,
             preloaded_group=preloaded_group,
@@ -1333,6 +1379,7 @@ class LedgerService:
             group=group,
             expenses=expenses,
             settlements=settlements,
+            preloaded_members=preloaded_members,
         )
 
     @staticmethod
@@ -1356,7 +1403,7 @@ class LedgerService:
         Loads authoritative group summary AND the newest [expense_limit] expenses in one pass,
         eliminating duplicate queries on Group Details initialization.
         """
-        group, expenses, settlements = await LedgerService._load_group_ledger_records(
+        group, expenses, settlements, preloaded_members = await LedgerService._load_group_ledger_records(
             db,
             group_id,
             preloaded_group=preloaded_group,
@@ -1372,6 +1419,7 @@ class LedgerService:
             group=group,
             expenses=expenses,
             settlements=settlements,
+            preloaded_members=preloaded_members,
         )
         page_expenses = expenses[:expense_limit]
         has_more_expenses = len(expenses) > expense_limit
@@ -1420,13 +1468,31 @@ class LedgerService:
             if s.group_id in settlements_by_group:
                 settlements_by_group[s.group_id].append(s)
 
+        missing_member_gids = [
+            g.id for g in groups if "members" in sa_inspect(g).unloaded
+        ]
+        members_by_group: Dict[str, List[GroupMember]] = {}
+        if missing_member_gids:
+            gm_res = await db.execute(
+                select(GroupMember).where(
+                    GroupMember.group_id.in_(missing_member_gids),
+                    GroupMember.is_active == True,
+                )
+            )
+            for gm in gm_res.scalars().all():
+                members_by_group.setdefault(gm.group_id, []).append(gm)
+
         results: Dict[str, Tuple[Dict[str, Decimal], str]] = {}
         for g in groups:
+            preloaded_members = (
+                None if "members" not in sa_inspect(g).unloaded else members_by_group.get(g.id, [])
+            )
             net_balances, _, _, currency = LedgerService._compute_group_ledger_from_records(
                 group=g,
                 expenses=exps_by_group.get(g.id, []),
                 settlements=settlements_by_group.get(g.id, []),
                 include_debts=False,
+                preloaded_members=preloaded_members,
             )
             results[g.id] = (net_balances, currency)
         return results

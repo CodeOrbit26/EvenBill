@@ -173,6 +173,15 @@ class AdminPaidSubscriptionSummary(BaseModel):
     created_at: datetime
 
 
+class AdminUserGroupMembershipItem(BaseModel):
+    group_id: str
+    group_name: str
+    role: str
+    is_active: bool
+    is_archived: bool
+    joined_at: datetime
+
+
 class AdminUserListItem(BaseModel):
     id: str
     email: str
@@ -182,6 +191,9 @@ class AdminUserListItem(BaseModel):
     is_active: bool
     is_verified: bool
     is_super_admin: bool
+    is_suspended: bool = False
+    suspended_at: Optional[datetime] = None
+    suspension_reason: Optional[str] = None
     plan: str
     is_pro: bool
     subscription_status: str
@@ -219,6 +231,11 @@ class AdminUserDetail(BaseModel):
     is_active: bool
     is_verified: bool
     is_super_admin: bool
+    is_suspended: bool = False
+    suspended_at: Optional[datetime] = None
+    suspended_by: Optional[str] = None
+    suspended_by_email: Optional[str] = None
+    suspension_reason: Optional[str] = None
     plan: str
     is_pro: bool
     subscription_status: str
@@ -234,9 +251,96 @@ class AdminUserDetail(BaseModel):
     latest_admin_grant: Optional[AdminSubscriptionGrantItem] = None
     active_paid_subscription: Optional[AdminPaidSubscriptionSummary] = None
     grant_history: List[AdminSubscriptionGrantItem] = []
+    group_memberships: List[AdminUserGroupMembershipItem] = []
     recent_audit_logs: List[AdminAuditLogItem] = []
     created_at: datetime
     last_modified_at: Optional[datetime] = None
+
+
+class AdminSuspendUserRequest(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=500)
+    idempotency_key: Optional[str] = Field(default=None, max_length=128)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_suspend_reason(cls, v: str) -> str:
+        return _clean_reason(v)
+
+
+class AdminReactivateUserRequest(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=500)
+    idempotency_key: Optional[str] = Field(default=None, max_length=128)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reactivate_reason(cls, v: str) -> str:
+        return _clean_reason(v)
+
+
+class AdminUserAccountActionResponse(BaseModel):
+    message: str
+    idempotent_replay: bool = False
+    user: AdminUserDetail
+    audit_log: Optional[AdminAuditLogItem] = None
+
+
+class AdminForceRemoveUnresolvedBalanceItem(BaseModel):
+    scope: str  # GROUP or DIRECT
+    group_id: Optional[str] = None
+    group_name: Optional[str] = None
+    counterparty_name: Optional[str] = None
+    net_balance: float
+    currency: str
+
+
+class AdminForceRemoveOwnedGroupPreview(BaseModel):
+    group_id: str
+    group_name: str
+    active_member_count: int
+    successor_name: Optional[str] = None
+    successor_email: Optional[str] = None
+    resolution_action: str  # TRANSFER_OWNERSHIP, ARCHIVE_SOLO_LEDGER, DELETE_EMPTY_SOLO
+
+
+class AdminForceRemovePreviewResponse(BaseModel):
+    user_id: str
+    email: str
+    full_name: str
+    can_force_remove: bool
+    block_reason: Optional[str] = None
+    has_active_paid_subscription: bool = False
+    unresolved_balances: List[AdminForceRemoveUnresolvedBalanceItem] = []
+    owned_groups: List[AdminForceRemoveOwnedGroupPreview] = []
+    group_memberships_count: int = 0
+
+
+class AdminForceRemoveUserRequest(BaseModel):
+    confirmation_text: str = Field(..., min_length=1, max_length=16)
+    reason: str = Field(..., min_length=3, max_length=500)
+    idempotency_key: Optional[str] = Field(default=None, max_length=128)
+
+    @field_validator("confirmation_text")
+    @classmethod
+    def validate_remove_confirmation(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if cleaned != "REMOVE":
+            raise ValueError("Please type REMOVE in uppercase to confirm forced account removal.")
+        return cleaned
+
+    @field_validator("reason")
+    @classmethod
+    def validate_force_remove_reason(cls, v: str) -> str:
+        return _clean_reason(v)
+
+
+class AdminForceRemoveUserResponse(BaseModel):
+    message: str
+    idempotent_replay: bool = False
+    user_id: str
+    status: str
+    storage_deleted_count: int = 0
+    auth_user_deleted: bool = False
+    audit_log: Optional[AdminAuditLogItem] = None
 
 
 class AdminSubscriptionDetail(BaseModel):

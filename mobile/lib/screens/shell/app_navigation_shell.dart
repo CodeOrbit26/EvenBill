@@ -83,6 +83,8 @@ class _AppNavigationShellState extends State<AppNavigationShell>
   Timer? _unreadInitTimer;
   bool _backgroundStartupSynced = false;
   bool _isScanningAndPaying = false;
+  bool _checkingProGrantPopup = false;
+  String? _handledProNoticeId;
   late String _activeCurrency;
   late GroupLoadStatus _groupLoadStatus;
   int _unreadNotifications = 0;
@@ -156,7 +158,11 @@ class _AppNavigationShellState extends State<AppNavigationShell>
 
   void _onEntitlementChanged() {
     final next = Injection.dataCache.cachedEntitlement;
-    if (!mounted || next == _entitlement) return;
+    if (!mounted) return;
+    if (next != null) {
+      unawaited(_maybeShowProGrantNotice(next));
+    }
+    if (next == _entitlement) return;
     setState(() {
       _entitlement = next;
       if (!_canUseVoice && (_isVoiceOverlayOpen || _isHoldingVoiceFab)) {
@@ -181,7 +187,74 @@ class _AppNavigationShellState extends State<AppNavigationShell>
       if (mounted && _entitlement != ent) {
         setState(() => _entitlement = ent);
       }
+      if (mounted) {
+        unawaited(_maybeShowProGrantNotice(ent));
+      }
     } catch (_) {}
+  }
+
+  Future<void> _maybeShowProGrantNotice(EntitlementModel ent) async {
+    final notice = ent.pendingProGrantNotice;
+    if (notice == null || notice.notificationId.trim().isEmpty) return;
+    final nid = notice.notificationId.trim();
+    if (_checkingProGrantPopup || _handledProNoticeId == nid) return;
+    _checkingProGrantPopup = true;
+    try {
+      final uid =
+          _currentUser?.id ?? Injection.tokenStorage.getCachedUserSync()?.id;
+      final alreadyShown = await Injection.tokenStorage.getShownProNoticeId(
+        userId: uid,
+      );
+      if (alreadyShown == nid) {
+        _handledProNoticeId = nid;
+        return;
+      }
+      _handledProNoticeId = nid;
+      await Injection.tokenStorage.markProNoticeShown(nid, userId: uid);
+      try {
+        await Injection.notificationRepository.markAsRead(nid);
+      } catch (_) {}
+      if (!mounted) return;
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      final accent = AppColors.accent(isDark);
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          icon: Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.14),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(Icons.workspace_premium_rounded, color: accent, size: 28),
+          ),
+          title: Text(
+            notice.title.isNotEmpty ? notice.title : "You're now a Pro member!",
+            textAlign: TextAlign.center,
+          ),
+          content: Text(
+            notice.body.isNotEmpty
+                ? notice.body
+                : 'Your EvenBill Pro membership is now active with Voice Assistant, Scan & Pay, Receipt OCR, and unlimited tracking.',
+            textAlign: TextAlign.center,
+          ),
+          actionsAlignment: MainAxisAlignment.center,
+          actions: [
+            FilledButton(
+              key: const Key('pro_grant_welcome_ok_button'),
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Awesome!'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      _checkingProGrantPopup = false;
+    }
   }
 
   void _requestScanAndPay() {
@@ -378,10 +451,30 @@ class _AppNavigationShellState extends State<AppNavigationShell>
     if (!mounted) return;
 
     try {
-      final backendConfigured = prefs?.pushConfigured ?? false;
-      final pushEnabled = prefs?.pushEnabled ?? false;
+      Map<String, dynamic>? pushStatus;
+      try {
+        pushStatus = await Injection.dataCache.deduplicate(
+          'profile:push_status',
+          () => Injection.notificationRepository.getPushStatus().timeout(
+            const Duration(seconds: 12),
+          ),
+        );
+      } catch (_) {}
+
+      final backendConfigured =
+          pushStatus?['push_configured'] as bool? ??
+          prefs?.pushConfigured ??
+          false;
+      final backendPushEnabled =
+          pushStatus?['push_enabled'] as bool? ?? prefs?.pushEnabled ?? false;
+      final activeDevicesCount =
+          (pushStatus?['active_devices_count'] as num?)?.toInt() ?? 0;
+      final fcmAuthInitialized =
+          pushStatus?['fcm_auth_initialized'] as bool?;
+      final initError = pushStatus?['initialization_error']?.toString();
+
       var shouldRequestPermission = false;
-      if (backendConfigured && pushEnabled) {
+      if (backendConfigured && backendPushEnabled) {
         final alreadyPrompted = await Injection.tokenStorage
             .hasPromptedPushPermission();
         if (!alreadyPrompted) {
@@ -393,10 +486,13 @@ class _AppNavigationShellState extends State<AppNavigationShell>
       if (!mounted) return;
       await PushNotificationService.evaluateAndSync(
         backendPushConfigured: backendConfigured,
-        pushEnabled: pushEnabled,
+        pushEnabled: backendPushEnabled,
         requestPermissionIfNeeded: shouldRequestPermission,
         currentUserId:
             _currentUser?.id ?? Injection.dataCache.cachedProfile?.id,
+        backendActiveDevicesCount: activeDevicesCount,
+        backendFcmAuthInitialized: fcmAuthInitialized,
+        backendInitError: initError,
       );
     } catch (_) {}
   }
@@ -419,6 +515,17 @@ class _AppNavigationShellState extends State<AppNavigationShell>
         return;
       }
     }
+    if (ntype == 'GROUP_INVITATION_SENT' ||
+        link.startsWith('/invitations') ||
+        link == '/activity') {
+      setState(() {
+        _isOpenNotifications = true;
+        _selectedGroup = null;
+        _selectedExpense = null;
+        _selectedFriend = null;
+      });
+      return;
+    }
     if (groupId != null && groupId.isNotEmpty) {
       unawaited(_openGroupFromDeepLink(groupId));
       return;
@@ -437,15 +544,6 @@ class _AppNavigationShellState extends State<AppNavigationShell>
         _selectedExpense = null;
         _selectedFriend = null;
         _currentIndex = 1;
-      });
-      return;
-    }
-    if (link == '/activity') {
-      setState(() {
-        _isOpenNotifications = true;
-        _selectedGroup = null;
-        _selectedExpense = null;
-        _selectedFriend = null;
       });
       return;
     }

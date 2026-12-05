@@ -114,14 +114,66 @@ class AvatarCacheService {
               status != null && status >= 200 && status < 300,
         ),
       );
+      final contentType =
+          res.headers.value(Headers.contentTypeHeader)?.toLowerCase() ?? '';
+      if (contentType.isNotEmpty &&
+          (contentType.startsWith('text/') ||
+              contentType.contains('html') ||
+              contentType.contains('json'))) {
+        return null;
+      }
       final data = res.data;
       if (data == null || data.isEmpty || data.length > _maxAvatarBytes) {
         return null;
       }
-      return Uint8List.fromList(data);
+      final bytes = Uint8List.fromList(data);
+      if (!_looksLikeImageBytes(bytes)) {
+        return null;
+      }
+      return bytes;
     } catch (_) {
       return null;
     }
+  }
+
+  static bool _looksLikeImageBytes(Uint8List bytes) {
+    if (bytes.length < 4) return false;
+    // PNG
+    if (bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return true;
+    }
+    // JPEG
+    if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
+      return true;
+    }
+    // GIF
+    if (bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46) {
+      return true;
+    }
+    // WEBP (RIFF....WEBP)
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return true;
+    }
+    // AVIF / HEIC ftyp container
+    if (bytes.length >= 12 &&
+        bytes[4] == 0x66 &&
+        bytes[5] == 0x74 &&
+        bytes[6] == 0x79 &&
+        bytes[7] == 0x70) {
+      return true;
+    }
+    return false;
   }
 
   static Future<void> _pruneOldDiskFilesForUser({

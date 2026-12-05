@@ -9,14 +9,16 @@ from datetime import datetime, timezone, date
 import csv
 import hashlib
 import io
+from decimal import Decimal
 import json
 import logging
 import httpx
-from sqlalchemy import select, update, delete, func, or_
+from sqlalchemy import select, update, delete, func, or_, text
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.money import quantize_currency
 from app.models.user import User, Subscription, RevokedToken
 from app.models.admin import AdminSubscriptionGrant
 from app.models.group import Group, GroupMember, GroupInvitation, GroupSplitTemplate
@@ -448,14 +450,188 @@ class PrivacyService:
             return False, f"Supabase Auth deletion error: {type(exc).__name__}"
 
     @staticmethod
+    async def _enable_system_group_mutation(db: AsyncSession) -> None:
+        """Sets transaction-local GUC permitting trusted backend group lifecycle transitions on PostgreSQL."""
+        bind = db.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            await db.execute(
+                text("SELECT set_config('app.evenbill_system_mutation', 'true', true)")
+            )
+
+    @classmethod
+    async def check_account_deletion_eligibility(
+        cls,
+        db: AsyncSession,
+        user: User,
+    ) -> Dict[str, Any]:
+        """
+        Inspects Super Admin status, active group balances/sole-ownership obligations,
+        and direct 1-on-1 balances to block user self-deletion until settled/transferred.
+        """
+        from app.api.deps import is_user_super_admin
+        from app.services.ledger_service import LedgerService
+
+        clean_email = (user.email or "").strip().lower()
+        is_admin = is_user_super_admin(user) or (
+            clean_email in settings.super_admin_emails and bool(user.is_active)
+        )
+        blockers: List[Dict[str, Any]] = []
+        if is_admin:
+            blockers.append({
+                "code": "SUPER_ADMIN_SELF_DELETE_FORBIDDEN",
+                "title": "Super Admin protection active",
+                "detail": "Super Admin accounts cannot be self-deleted.",
+                "action_required": "Super Admin access cannot be removed from this screen.",
+                "group_id": None,
+                "group_name": None,
+                "net_balance": None,
+                "currency": None,
+            })
+            return {
+                "eligible": False,
+                "blockers": blockers,
+                "summary_message": "Super Admin accounts cannot be self-deleted.",
+            }
+
+        mem_stmt = (
+            select(GroupMember, Group)
+            .join(Group, Group.id == GroupMember.group_id)
+            .where(
+                GroupMember.user_id == user.id,
+                GroupMember.is_active == True,
+                Group.is_archived == False,
+            )
+        )
+        group_rows = (await db.execute(mem_stmt)).all()
+        active_groups = [grp for _, grp in group_rows]
+
+        if active_groups:
+            group_ids = [grp.id for grp in active_groups]
+            all_gm_rows = (
+                await db.execute(
+                    select(GroupMember).where(
+                        GroupMember.group_id.in_(group_ids),
+                        GroupMember.is_active == True,
+                    )
+                )
+            ).scalars().all()
+            members_by_group: Dict[str, List[GroupMember]] = {}
+            for gm in all_gm_rows:
+                members_by_group.setdefault(gm.group_id, []).append(gm)
+
+            batch_balances = await LedgerService.get_groups_net_balances_batch(
+                db, active_groups
+            )
+            for grp in active_groups:
+                net_map, currency = batch_balances.get(
+                    grp.id, ({}, grp.base_currency or "USD")
+                )
+                net_val = quantize_currency(net_map.get(user.id, Decimal("0")), currency)
+                if abs(net_val) > Decimal("0.01"):
+                    if net_val < Decimal("0"):
+                        detail = (
+                            f"You owe {currency} {abs(net_val):.2f} in \"{grp.name}\"."
+                        )
+                        action = f"Settle your outstanding balance in \"{grp.name}\" first."
+                    else:
+                        detail = (
+                            f"You are owed {currency} {net_val:.2f} in \"{grp.name}\"."
+                        )
+                        action = f"Record or settle remaining dues in \"{grp.name}\" first."
+                    blockers.append({
+                        "code": "UNSETTLED_GROUP_BALANCE",
+                        "title": f"Unsettled balance in {grp.name}",
+                        "detail": detail,
+                        "action_required": action,
+                        "group_id": grp.id,
+                        "group_name": grp.name,
+                        "net_balance": float(net_val),
+                        "currency": currency,
+                    })
+
+                grp_members = members_by_group.get(grp.id, [])
+                active_owners = [
+                    m for m in grp_members if (m.role or "").upper() == "OWNER"
+                ]
+                other_members = [m for m in grp_members if m.user_id != user.id]
+                is_sole_owner = (
+                    other_members
+                    and len(active_owners) == 1
+                    and active_owners[0].user_id == user.id
+                )
+                if is_sole_owner:
+                    blockers.append({
+                        "code": "SOLE_GROUP_OWNER",
+                        "title": f"Group ownership in {grp.name}",
+                        "detail": (
+                            f"You are the only active owner of \"{grp.name}\" "
+                            f"({len(other_members)} other member(s))."
+                        ),
+                        "action_required": (
+                            f"Transfer ownership of \"{grp.name}\" to another member "
+                            "or archive the group before deleting your account."
+                        ),
+                        "group_id": grp.id,
+                        "group_name": grp.name,
+                        "net_balance": float(net_val),
+                        "currency": currency,
+                    })
+
+        target_curr = (user.default_currency or "USD").upper().strip()
+        bilateral, _, _, _ = await LedgerService.get_direct_bilateral_overview(
+            db, user.id, target_currency=target_curr
+        )
+        unsettled_cids = [
+            cid
+            for cid, amt in bilateral.items()
+            if abs(quantize_currency(amt, target_curr)) > Decimal("0.01")
+        ]
+        if unsettled_cids:
+            cp_rows = (
+                await db.execute(select(User.id, User.full_name).where(User.id.in_(unsettled_cids)))
+            ).all()
+            cp_names = {r[0]: r[1] for r in cp_rows}
+            for cid in unsettled_cids:
+                amt = quantize_currency(bilateral[cid], target_curr)
+                name = cp_names.get(cid, "a friend")
+                detail = (
+                    f"You owe {name} {target_curr} {abs(amt):.2f} on direct expenses."
+                    if amt < Decimal("0")
+                    else f"{name} owes you {target_curr} {amt:.2f} on direct expenses."
+                )
+                blockers.append({
+                    "code": "UNSETTLED_DIRECT_BALANCE",
+                    "title": f"Unsettled direct balance with {name}",
+                    "detail": detail,
+                    "action_required": f"Settle direct 1-on-1 balance with {name} first.",
+                    "group_id": None,
+                    "group_name": None,
+                    "net_balance": float(amt),
+                    "currency": target_curr,
+                })
+
+        if blockers:
+            return {
+                "eligible": False,
+                "blockers": blockers,
+                "summary_message": blockers[0]["detail"] + " " + blockers[0]["action_required"],
+            }
+        return {
+            "eligible": True,
+            "blockers": [],
+            "summary_message": None,
+        }
+
+    @staticmethod
     async def _collect_and_transfer_groups(
         db: AsyncSession,
         user_id: str,
     ) -> int:
         """
         Transfers ownership/admin roles on shared groups and deletes empty solo groups
-        without ledger records before anonymizing the user. Returns deleted empty groups count.
+        or archives solo ledger groups cleanly while honoring PostgreSQL triggers.
         """
+        await PrivacyService._enable_system_group_mutation(db)
         created_group_ids = set(
             (await db.execute(select(Group.id).where(Group.created_by == user_id))).scalars().all()
         )
@@ -490,10 +666,13 @@ class PrivacyService:
                     key=lambda m: (role_rank.get((m.role or "").upper(), 9), m.joined_at),
                 )
                 successor = sorted_candidates[0]
-                if group.created_by == user_id:
-                    group.created_by = successor.user_id
+                # Promote successor to OWNER and flush FIRST so remaining_owners >= 1 holds unconditionally
                 if not any((m.role or "").upper() == "OWNER" for m in other_active_members):
                     successor.role = "OWNER"
+                    await db.flush()
+                if group.created_by == user_id:
+                    group.created_by = successor.user_id
+                    await db.flush()
                 await db.execute(
                     update(GroupSplitTemplate)
                     .where(
@@ -507,6 +686,7 @@ class PrivacyService:
                     .where(GroupMember.group_id == group_id, GroupMember.user_id == user_id)
                     .values(is_active=False)
                 )
+                await db.flush()
             else:
                 has_expense = (
                     await db.execute(select(Expense.id).where(Expense.group_id == group_id).limit(1))
@@ -523,14 +703,17 @@ class PrivacyService:
                     await db.execute(delete(ActivityEvent).where(ActivityEvent.group_id == group_id))
                     await db.execute(delete(GroupMember).where(GroupMember.group_id == group_id))
                     await db.execute(delete(Group).where(Group.id == group_id))
+                    await db.flush()
                     deleted_groups += 1
                 else:
                     group.is_archived = True
+                    await db.flush()
                     await db.execute(
                         update(GroupMember)
                         .where(GroupMember.group_id == group_id, GroupMember.user_id == user_id)
                         .values(is_active=False)
                     )
+                    await db.flush()
 
         return deleted_groups
 
@@ -542,21 +725,20 @@ class PrivacyService:
         *,
         revocation_jti: Optional[str] = None,
         token_exp: Optional[float] = None,
+        force_admin_removal: bool = False,
         http_client_factory: Optional[Callable[[], httpx.AsyncClient]] = None,
     ) -> Dict[str, Any]:
         """
-        Implements complete user-triggered account deletion (GDPR Article 17) while
-        enforcing the critical shared financial ledger invariant:
+        Implements complete account deletion while enforcing the shared ledger invariant:
+        - Rejects user self-deletion if Super Admin or unsettled balances/sole ownership exist
+        - Supports Super Admin forced removal (`force_admin_removal=True`) preserving shared debt
         - Deletes all user-owned storage media (avatars, receipts, support attachments)
         - Transfers ownership on active shared groups & cleans empty solo groups
-        - Deletes personal/social rows (notifications, push tokens, preferences, friends,
-          invitations, activity events, comments, support reports)
-        - Cancels subscriptions & revokes grants/tokens/sessions
-        - Scrubs all PII from the profile ("Former Member") so co-member shared ledger
-          balances & immutable audit records remain mathematically intact
-        - Removes Supabase Auth identity (`auth.users`) via Admin API & tracks durable
-          `AccountDeletionJob` for idempotent retry if any external call temporarily fails.
+        - Deletes personal/social rows and scrubs profile PII ("Former Member")
+        - Removes Supabase Auth identity (`auth.users`) via Admin API with durable retry queue
         """
+        from fastapi import HTTPException, status
+
         user_id = user.id
         orig_email = (user.email or "").lower().strip()
         now = datetime.now(timezone.utc)
@@ -569,6 +751,30 @@ class PrivacyService:
                 "already_deleted": True,
                 "message": "Account has already been deleted and anonymized.",
             }
+
+        if not force_admin_removal:
+            eligibility = await cls.check_account_deletion_eligibility(db, user)
+            if not eligibility["eligible"]:
+                blockers = eligibility["blockers"]
+                first = blockers[0]
+                if first["code"] == "SUPER_ADMIN_SELF_DELETE_FORBIDDEN":
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail={
+                            "code": first["code"],
+                            "message": first["detail"],
+                            "blockers": blockers,
+                        },
+                    )
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "code": first["code"],
+                        "message": eligibility["summary_message"]
+                        or "Resolve unsettled balances and group ownership before deleting your account.",
+                        "blockers": blockers,
+                    },
+                )
 
         # 1. Collect all storage keys owned by the user prior to DB cleanup
         storage_targets: List[Dict[str, str]] = []

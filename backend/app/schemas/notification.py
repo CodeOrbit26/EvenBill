@@ -93,3 +93,11 @@ class PushStatusResponse(BaseModel):
     active_devices_count: int = 0
     push_enabled: bool = True
     provider: Optional[str] = None
+    device_token_registered: bool = False
+    push_operational: bool = False
+    push_enabled_on_server: bool = False
+    credential_source: Optional[str] = None
+    credential_file_readable: bool = False
+    project_id_match: bool = False
+    fcm_auth_initialized: bool = False
+    initialization_error: Optional[str] = None

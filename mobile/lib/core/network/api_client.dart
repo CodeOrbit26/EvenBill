@@ -285,6 +285,24 @@ class ApiClient {
               }
             } catch (_) {}
           }
+
+          // Account suspension (403 ACCOUNT_SUSPENDED): invalidate local session immediately
+          if (error.response?.statusCode == 403 && !isAuthEndpoint) {
+            final resData = error.response?.data;
+            if (resData is Map) {
+              final detail = resData['detail'];
+              final code = detail is Map
+                  ? detail['code']?.toString()
+                  : resData['code']?.toString();
+              if (code == 'ACCOUNT_SUSPENDED') {
+                final msg =
+                    (detail is Map ? detail['message']?.toString() : null) ??
+                    'Your account has been suspended by an administrator.';
+                await tokenStorage.clearAll();
+                onSessionExpired?.call(msg);
+              }
+            }
+          }
           return handler.next(error);
         },
       ),
@@ -334,15 +352,20 @@ class ApiClient {
         String? message;
         if (data.containsKey('detail') && data['detail'] != null) {
           final rawDetail = data['detail'];
-          if (rawDetail is Map && rawDetail['detail'] != null) {
-            message = rawDetail['detail'].toString();
+          if (rawDetail is Map) {
+            message =
+                (rawDetail['message'] ?? rawDetail['detail'] ?? rawDetail['error'])
+                    ?.toString() ??
+                rawDetail.toString();
           } else {
             message = rawDetail.toString();
           }
         } else if (data.containsKey('error') && data['error'] != null) {
           final rawError = data['error'];
-          if (rawError is Map && rawError['detail'] != null) {
-            message = rawError['detail'].toString();
+          if (rawError is Map) {
+            message =
+                (rawError['message'] ?? rawError['detail'])?.toString() ??
+                rawError.toString();
           } else {
             message = rawError.toString();
           }

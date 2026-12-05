@@ -24,6 +24,8 @@ class ApiConstants {
       '/groups/invitations/$invitationId/decline';
   static String removeGroupMember(String groupId, String userId) =>
       '/groups/$groupId/members/$userId';
+  static String transferGroupOwnership(String groupId) =>
+      '/groups/$groupId/transfer-ownership';
   static const String expenses = '/expenses/';
   static const String settlements = '/settlements/';
   static const String notifications = '/notifications/';
@@ -40,6 +42,7 @@ class ApiConstants {
   static const String userAvatar = '/users/me/avatar';
   static const String userSessions = '/users/me/sessions';
   static const String userSessionsRevokeAll = '/users/me/sessions/revoke-all';
+  static const String userDeletionEligibility = '/users/me/deletion-eligibility';
   static const String userDeleteConfirm = '/users/me/delete';
   static const String userExport = '/users/me/export';
   static const String supportReports = '/support/reports';
@@ -98,6 +101,14 @@ class ApiConstants {
       '/admin/users/$userId/subscription/extend';
   static String adminRevokePro(String userId) =>
       '/admin/users/$userId/subscription/revoke';
+  static String adminSuspendUser(String userId) =>
+      '/admin/users/$userId/suspend';
+  static String adminReactivateUser(String userId) =>
+      '/admin/users/$userId/reactivate';
+  static String adminForceRemovePreview(String userId) =>
+      '/admin/users/$userId/removal-preview';
+  static String adminForceRemoveUser(String userId) =>
+      '/admin/users/$userId/force-remove';
   static const String adminAuditLogs = '/admin/audit-logs';
   static const String adminConfig = '/admin/config';
 }

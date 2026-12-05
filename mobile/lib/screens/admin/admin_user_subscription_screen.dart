@@ -7,6 +7,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/avatars/user_avatar.dart';
+import '../../core/widgets/feedback/app_snackbar.dart';
 import '../../core/widgets/feedback/error_state_view.dart';
 import 'admin_ui_helpers.dart';
 
@@ -89,6 +90,37 @@ class _AdminUserSubscriptionScreenState
     widget.onEntitlementsMutated?.call();
     showAdminActionOutcome(context, res);
     await _loadData();
+  }
+
+  Future<void> _onSuspendOrReactivate({required bool isSuspendMode}) async {
+    final user = _userDetail;
+    if (user == null) return;
+    final res = await showSuspendOrReactivateDialog(
+      context: context,
+      userId: widget.userId,
+      userEmail: user.email,
+      isSuspendMode: isSuspendMode,
+    );
+    if (res == null || !mounted) return;
+    _didMutate = true;
+    widget.onEntitlementsMutated?.call();
+    AppSnackbar.showSuccess(context, res.message);
+    await _loadData();
+  }
+
+  Future<void> _onForceRemoveUser() async {
+    final user = _userDetail;
+    if (user == null) return;
+    final res = await showForceRemoveUserDialog(
+      context: context,
+      userId: widget.userId,
+      userEmail: user.email,
+    );
+    if (res == null || !mounted) return;
+    _didMutate = true;
+    widget.onEntitlementsMutated?.call();
+    AppSnackbar.showSuccess(context, res.message);
+    Navigator.of(context).pop(true);
   }
 
   Future<void> _onExtendPro() async {
@@ -214,10 +246,12 @@ class _AdminUserSubscriptionScreenState
                               runSpacing: 6,
                               children: [
                                 AdminStatusPill(
-                                  label: user.isActive ? 'Active' : 'Inactive',
-                                  color: user.isActive
-                                      ? AppColors.positive(isDark)
-                                      : AppColors.negative(isDark),
+                                  label: user.isSuspended
+                                      ? 'Suspended'
+                                      : (user.isActive ? 'Active' : 'Inactive'),
+                                  color: user.isSuspended || !user.isActive
+                                      ? AppColors.negative(isDark)
+                                      : AppColors.positive(isDark),
                                 ),
                                 AdminStatusPill(
                                   label: user.isVerified
@@ -229,7 +263,7 @@ class _AdminUserSubscriptionScreenState
                                 ),
                                 if (user.isSuperAdmin)
                                   AdminStatusPill(
-                                    label: 'Super Admin',
+                                    label: 'ADMIN',
                                     color: AppColors.accent(isDark),
                                   ),
                               ],
@@ -254,10 +288,148 @@ class _AdminUserSubscriptionScreenState
                                   ? AppColors.positive(isDark)
                                   : null,
                             ),
+                            if (user.isSuspended) ...[
+                              const Divider(height: 18),
+                              AdminInfoRow(
+                                label: 'Suspended At',
+                                value: formatAdminDateTime(user.suspendedAt),
+                                valueColor: AppColors.negative(isDark),
+                              ),
+                              if (user.suspendedByEmail != null)
+                                AdminInfoRow(
+                                  label: 'Suspended By',
+                                  value: user.suspendedByEmail!,
+                                ),
+                              if (user.suspensionReason != null &&
+                                  user.suspensionReason!.isNotEmpty)
+                                AdminInfoRow(
+                                  label: 'Suspension Reason',
+                                  value: user.suspensionReason!,
+                                  valueColor: AppColors.negative(isDark),
+                                ),
+                            ],
                           ],
                         ),
                       ),
                     ),
+                    const SizedBox(height: AppSpacing.md),
+
+                    // 1b. Account Lifecycle Controls
+                    Text(
+                      'Account Lifecycle & Safety Controls',
+                      style: AppTypography.labelLarge(isDark),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    Card(
+                      child: Padding(
+                        padding: AppSpacing.cardPadding,
+                        child: user.isSuperAdmin
+                            ? Text(
+                                'Protected Super Admin accounts cannot be suspended or forcibly removed via user management.',
+                                style: AppTypography.bodySmall(isDark),
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: OutlinedButton.icon(
+                                          key: Key(
+                                            user.isSuspended
+                                                ? 'admin_reactivate_user_button'
+                                                : 'admin_suspend_user_button',
+                                          ),
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: user.isSuspended
+                                                ? AppColors.positive(isDark)
+                                                : AppColors.warningCol(isDark),
+                                          ),
+                                          onPressed: () =>
+                                              _onSuspendOrReactivate(
+                                                isSuspendMode:
+                                                    !user.isSuspended,
+                                              ),
+                                          icon: Icon(
+                                            user.isSuspended
+                                                ? Icons.verified_user_outlined
+                                                : Icons.block_rounded,
+                                            size: 18,
+                                          ),
+                                          label: Text(
+                                            user.isSuspended
+                                                ? 'Reactivate Account'
+                                                : 'Suspend Account',
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  OutlinedButton.icon(
+                                    key: const Key('admin_force_remove_button'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: AppColors.negative(
+                                        isDark,
+                                      ),
+                                    ),
+                                    onPressed: _onForceRemoveUser,
+                                    icon: const Icon(
+                                      Icons.delete_forever_outlined,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Force Remove Account'),
+                                  ),
+                                ],
+                              ),
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+
+                    // 1c. Group Memberships
+                    Text(
+                      'Group Memberships (${user.groupMemberships.length})',
+                      style: AppTypography.labelLarge(isDark),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    if (user.groupMemberships.isEmpty)
+                      Card(
+                        child: Padding(
+                          padding: AppSpacing.cardPadding,
+                          child: Text(
+                            'User is not a member of any groups.',
+                            style: AppTypography.bodyMedium(isDark),
+                          ),
+                        ),
+                      )
+                    else
+                      Card(
+                        child: Column(
+                          children: [
+                            for (
+                              int i = 0;
+                              i < user.groupMemberships.length;
+                              i++
+                            ) ...[
+                              if (i > 0) const Divider(height: 1),
+                              ListTile(
+                                dense: true,
+                                leading: const Icon(Icons.group_outlined),
+                                title: Text(
+                                  user.groupMemberships[i].groupName,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  'Role: ${user.groupMemberships[i].role} • ${user.groupMemberships[i].isArchived ? 'Archived' : (user.groupMemberships[i].isActive ? 'Active' : 'Left')} • Joined ${formatAdminDateTime(user.groupMemberships[i].joinedAt, includeTime: false)}',
+                                  style: AppTypography.bodySmall(isDark),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                     const SizedBox(height: AppSpacing.md),
 
                     // 2. Effective Entitlement Summary & Actions

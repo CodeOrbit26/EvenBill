@@ -285,14 +285,20 @@ void main() {
         ),
       );
 
-      expect(observedMode, ThemeMode.light);
-      expect(find.text('Toggle: light'), findsOneWidget);
+      expect(observedMode, ThemeMode.system);
+      expect(find.text('Toggle: system'), findsOneWidget);
 
-      await tester.tap(find.text('Toggle: light'));
+      await tester.tap(find.text('Toggle: system'));
       await tester.pump();
 
       expect(observedMode, ThemeMode.dark);
       expect(find.text('Toggle: dark'), findsOneWidget);
+
+      await tester.tap(find.text('Toggle: dark'));
+      await tester.pump();
+
+      expect(observedMode, ThemeMode.light);
+      expect(find.text('Toggle: light'), findsOneWidget);
     });
   });
 

@@ -147,6 +147,17 @@ class AppConfig {
   static const String oauthRedirectUrl =
       'com.evenbill.evenbill://login-callback';
 
+  /// Default Google Web OAuth client ID used as `serverClientId` when neither
+  /// `--dart-define=GOOGLE_WEB_CLIENT_ID=...` nor `google-services.json`'s
+  /// `default_web_client_id` resource overrides it.
+  static const String defaultGoogleWebClientId =
+      '34497581041-m4kcf9orlm764lq0bh60l46rgjjamo1f.apps.googleusercontent.com';
+
+  /// Optional Google Web OAuth client ID override via `--dart-define=GOOGLE_WEB_CLIENT_ID=...`.
+  static const String googleWebClientId = String.fromEnvironment(
+    'GOOGLE_WEB_CLIENT_ID',
+  );
+
   /// Optional Google iOS client ID when configuring iOS native Google Sign-In via dart-define.
   static const String googleIosClientId = String.fromEnvironment(
     'GOOGLE_IOS_CLIENT_ID',

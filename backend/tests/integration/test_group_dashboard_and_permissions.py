@@ -141,7 +141,29 @@ async def test_group_dashboard_summary_totals_permissions_and_leave_flow(
         )
     ).status_code == 403
 
-    # Last owner cannot leave while other members remain
+    # Cannot leave while group balances are unsettled (409 UNSETTLED_GROUP_BALANCE)
+    unsettled_leave = await client.delete(
+        f"/api/v1/groups/{group_id}/members/{uid_member}",
+        headers=_headers(tok_member),
+    )
+    assert unsettled_leave.status_code == 409
+    assert unsettled_leave.json()["detail"]["code"] == "UNSETTLED_GROUP_BALANCE"
+
+    # Settle uid_member's 2000 INR share (4000 / 2) to uid_owner before leaving
+    settle_res = await client.post(
+        "/api/v1/settlements/",
+        headers=_headers(tok_member),
+        json={
+            "group_id": group_id,
+            "payer_id": uid_member,
+            "recipient_id": uid_owner,
+            "amount": "2000.00",
+            "currency": "INR",
+        },
+    )
+    assert settle_res.status_code == 201
+
+    # Last owner cannot leave while other members remain (once settled, hits 400 last-owner guard)
     assert (
         await client.delete(
             f"/api/v1/groups/{group_id}/members/{uid_owner}",
@@ -149,7 +171,7 @@ async def test_group_dashboard_summary_totals_permissions_and_leave_flow(
         )
     ).status_code == 400
 
-    # Ordinary member CAN leave cleanly, then loses access to group
+    # Ordinary member CAN leave cleanly once settled, then loses access to group
     leave_res = await client.delete(
         f"/api/v1/groups/{group_id}/members/{uid_member}",
         headers=_headers(tok_member),

@@ -119,7 +119,26 @@ class UserResponse(BaseModel):
     auth_providers: list[str] = Field(default_factory=list)
     is_pro: bool = False
     is_super_admin: bool = False
+    is_suspended: bool = False
+    suspension_reason: Optional[str] = None
     created_at: datetime
+
+
+class AccountDeletionBlocker(BaseModel):
+    code: str  # UNSETTLED_GROUP_BALANCE, UNSETTLED_DIRECT_BALANCE, SOLE_GROUP_OWNER
+    title: str
+    detail: str
+    action_required: str
+    group_id: Optional[str] = None
+    group_name: Optional[str] = None
+    net_balance: Optional[float] = None
+    currency: Optional[str] = None
+
+
+class AccountDeletionEligibilityResponse(BaseModel):
+    eligible: bool
+    blockers: list[AccountDeletionBlocker] = Field(default_factory=list)
+    summary_message: Optional[str] = None
 
 
 class AccountDeleteRequest(BaseModel):
@@ -194,6 +213,11 @@ def build_user_response(user: object) -> UserResponse:
         auth_providers=providers,
         is_pro=is_pro,
         is_super_admin=is_user_super_admin(user),
+        is_suspended=bool(
+            (not bool(user.is_active))
+            and getattr(user, "suspended_at", None) is not None
+        ),
+        suspension_reason=getattr(user, "suspension_reason", None),
         created_at=user.created_at,
     )
 

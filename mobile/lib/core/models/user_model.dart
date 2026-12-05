@@ -11,6 +11,8 @@ class UserModel {
   final bool isSuperAdmin;
   final bool isActive;
   final bool isVerified;
+  final bool isSuspended;
+  final String? suspensionReason;
   final bool hasPassword;
   final List<String> authProviders;
   final DateTime? createdAt;
@@ -28,6 +30,8 @@ class UserModel {
     this.isSuperAdmin = false,
     this.isActive = true,
     this.isVerified = false,
+    this.isSuspended = false,
+    this.suspensionReason,
     this.hasPassword = false,
     this.authProviders = const <String>[],
     this.createdAt,
@@ -54,6 +58,8 @@ class UserModel {
       isSuperAdmin: json['is_super_admin'] as bool? ?? false,
       isActive: json['is_active'] as bool? ?? true,
       isVerified: json['is_verified'] as bool? ?? false,
+      isSuspended: json['is_suspended'] as bool? ?? false,
+      suspensionReason: json['suspension_reason'] as String?,
       hasPassword: json['has_password'] as bool? ?? false,
       authProviders: providers,
       createdAt: json['created_at'] != null
@@ -76,6 +82,8 @@ class UserModel {
       'is_super_admin': isSuperAdmin,
       'is_active': isActive,
       'is_verified': isVerified,
+      'is_suspended': isSuspended,
+      'suspension_reason': suspensionReason,
       'has_password': hasPassword,
       'auth_providers': authProviders,
       'created_at': createdAt?.toIso8601String(),
@@ -97,6 +105,8 @@ class UserModel {
     bool? isSuperAdmin,
     bool? isActive,
     bool? isVerified,
+    bool? isSuspended,
+    String? suspensionReason,
     bool? hasPassword,
     List<String>? authProviders,
     DateTime? createdAt,
@@ -116,6 +126,8 @@ class UserModel {
       isSuperAdmin: isSuperAdmin ?? this.isSuperAdmin,
       isActive: isActive ?? this.isActive,
       isVerified: isVerified ?? this.isVerified,
+      isSuspended: isSuspended ?? this.isSuspended,
+      suspensionReason: suspensionReason ?? this.suspensionReason,
       hasPassword: hasPassword ?? this.hasPassword,
       authProviders: authProviders ?? this.authProviders,
       createdAt: createdAt ?? this.createdAt,

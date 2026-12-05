@@ -34,6 +34,13 @@ class Profile(Base):
     session_valid_after: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    suspended_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    suspended_by: Mapped[Optional[str]] = mapped_column(
+        UID_TYPE, ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    suspension_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

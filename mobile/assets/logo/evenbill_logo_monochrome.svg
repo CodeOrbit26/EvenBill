@@ -1,9 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" fill="none">
-  <!-- EvenBill Monochrome (Black on Transparent) -->
-  <rect x="22" y="28" width="66" height="20" rx="10" fill="#19241F" />
-  <rect x="32" y="72" width="66" height="20" rx="10" fill="#19241F" />
-  <circle cx="60" cy="60" r="14" fill="#19241F" />
-  <circle cx="60" cy="60" r="6" fill="#F7F6EF" />
-  <circle cx="98" cy="38" r="6" fill="#19241F" />
-  <circle cx="22" cy="82" r="6" fill="#19241F" />
+  <!-- EvenBill Monochrome Logo -->
+  <rect x="20" y="22" width="66" height="16" rx="8" fill="#19241F" />
+  <rect x="34" y="82" width="66" height="16" rx="8" fill="#19241F" />
+  <circle cx="96" cy="30" r="5.5" fill="#19241F" />
+  <circle cx="24" cy="90" r="5.5" fill="#19241F" />
+  <g stroke="#19241F" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <line x1="50" y1="44" x2="70" y2="44" />
+    <line x1="50" y1="51.4" x2="70" y2="51.4" />
+    <path d="M55 44 C63 44 65.5 47.4 65.5 51.8 C65.5 56.6 61.5 60.2 52.2 60.2 L67.2 75" />
+  </g>
 </svg>

@@ -14,10 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.security import SecurityUtils
 from app.db.session import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, is_user_super_admin
 from app.models.user import User
 from app.schemas.user import (
     AccountDeleteRequest,
+    AccountDeletionEligibilityResponse,
     UserUpdate,
     UserResponse,
     apply_user_profile_update,
@@ -96,6 +97,19 @@ async def get_user_profile(
     current_user: User = Depends(get_current_user)
 ):
     return APIResponse(data=build_user_response(current_user))
+
+
+@router.get(
+    "/me/deletion-eligibility",
+    response_model=APIResponse[AccountDeletionEligibilityResponse],
+)
+async def get_account_deletion_eligibility(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Pre-checks Super Admin protection, unsettled balances, and sole-owner group obligations."""
+    eligibility = await PrivacyService.check_account_deletion_eligibility(db, current_user)
+    return APIResponse(data=AccountDeletionEligibilityResponse(**eligibility))
 
 
 @router.put("/me", response_model=APIResponse[UserResponse])
@@ -315,9 +329,19 @@ async def confirm_and_delete_my_account(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Re-authenticated permanent account deletion endpoint enforcing explicit 'DELETE'
-    confirmation, storage & Supabase Auth cleanup, and shared ledger preservation.
+    Re-authenticated permanent account deletion endpoint enforcing Super Admin protection,
+    zero unsettled balances / sole-owner checks, explicit 'DELETE' confirmation, and ledger preservation.
     """
+    if is_user_super_admin(current_user) or (
+        (current_user.email or "").strip().lower() in settings.super_admin_emails
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "SUPER_ADMIN_SELF_DELETE_FORBIDDEN",
+                "message": "Super Admin accounts cannot self-delete.",
+            },
+        )
     await _verify_reauthentication_for_deletion(current_user, payload.password)
     result = await PrivacyService.delete_and_anonymize_user(
         db,
@@ -342,6 +366,16 @@ async def delete_my_account(
     Permanently deletes personal data & anonymizes ledger actor ("Former Member")
     within recent-auth window or after password reauthentication.
     """
+    if is_user_super_admin(current_user) or (
+        (current_user.email or "").strip().lower() in settings.super_admin_emails
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "SUPER_ADMIN_SELF_DELETE_FORBIDDEN",
+                "message": "Super Admin accounts cannot self-delete.",
+            },
+        )
     await _verify_reauthentication_for_deletion(
         current_user,
         payload.password if payload is not None else None,

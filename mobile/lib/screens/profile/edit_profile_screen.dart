@@ -42,10 +42,12 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   String? _nameError;
   String? _phoneError;
-  String? _avatarError;
   String? _submitError;
   bool _isSaving = false;
   bool _isUploadingPhoto = false;
+  bool _isRemovingPhoto = false;
+
+  bool get _isPhotoBusy => _isUploadingPhoto || _isRemovingPhoto;
 
   @override
   void initState() {
@@ -55,9 +57,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _phoneController = TextEditingController(
       text: widget.user.phoneNumber ?? '',
     );
-    _avatarController = TextEditingController(
-      text: widget.user.avatarUrl ?? '',
-    );
+    _avatarController = TextEditingController(text: widget.user.avatarUrl ?? '');
     _emailController = TextEditingController(text: widget.user.email);
   }
 
@@ -69,7 +69,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   }
 
   Future<void> _pickAndUploadPhoto(ImageSource source) async {
-    if (_isUploadingPhoto || _isSaving) return;
+    if (_isPhotoBusy || _isSaving) return;
     try {
       final file = await _imagePicker.pickImage(
         source: source,
@@ -91,6 +91,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       if (!mounted) return;
       setState(() {
         _currentUser = updated;
+        _avatarController.text = updated.avatarUrl ?? '';
         _isUploadingPhoto = false;
       });
       try {
@@ -112,15 +113,15 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   }
 
   Future<void> _removeUploadedPhoto() async {
-    if (_isUploadingPhoto || _isSaving) return;
-    setState(() => _isUploadingPhoto = true);
+    if (_isPhotoBusy || _isSaving) return;
+    setState(() => _isRemovingPhoto = true);
     try {
       final updated = await Injection.authRepository.removeUploadedAvatar();
       if (!mounted) return;
       setState(() {
         _currentUser = updated;
         _avatarController.text = updated.avatarUrl ?? '';
-        _isUploadingPhoto = false;
+        _isRemovingPhoto = false;
       });
       try {
         ProviderScope.containerOf(
@@ -129,19 +130,24 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         ).read(authProvider.notifier).setUser(updated);
       } catch (_) {}
       widget.onProfileUpdated?.call(updated);
-      AppSnackbar.showSuccess(context, 'Uploaded photo removed.');
+      AppSnackbar.showSuccess(context, 'Profile photo removed.');
     } catch (e) {
       if (!mounted) return;
-      setState(() => _isUploadingPhoto = false);
+      setState(() => _isRemovingPhoto = false);
       AppSnackbar.showError(context, 'Failed to remove photo: $e');
     }
   }
 
   Future<void> _openPhotoOptionsSheet() async {
+    if (_isPhotoBusy || _isSaving) return;
+    final hasUploaded = (_currentUser.uploadedAvatarUrl ?? '').trim().isNotEmpty;
+    final hasStoredCustom =
+        _avatarController.text.trim().isNotEmpty &&
+        !AvatarResolver.looksLikeGooglePhotoUrl(_avatarController.text.trim());
     final choice = await showEvenBillOptionsSheet<String>(
       context: context,
       title: 'Profile Photo',
-      subtitle: 'Upload a custom photo or fall back to Google / initials.',
+      subtitle: 'Choose a new photo or revert to your default avatar.',
       icon: Icons.account_circle_outlined,
       options: [
         const EvenBillSheetOption(
@@ -154,21 +160,31 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           label: 'Take a Photo',
           icon: Icons.photo_camera_outlined,
         ),
-        if (_currentUser.uploadedAvatarUrl != null)
+        if (hasUploaded)
           const EvenBillSheetOption(
             value: 'remove_uploaded',
             label: 'Remove Uploaded Photo',
             icon: Icons.delete_outline_rounded,
             isDestructive: true,
+          )
+        else if (hasStoredCustom)
+          const EvenBillSheetOption(
+            value: 'clear_stored',
+            label: 'Remove Photo',
+            icon: Icons.delete_outline_rounded,
+            isDestructive: true,
           ),
       ],
     );
+    if (!mounted) return;
     if (choice == 'gallery') {
       await _pickAndUploadPhoto(ImageSource.gallery);
     } else if (choice == 'camera') {
       await _pickAndUploadPhoto(ImageSource.camera);
     } else if (choice == 'remove_uploaded') {
       await _removeUploadedPhoto();
+    } else if (choice == 'clear_stored') {
+      setState(() => _avatarController.clear());
     }
   }
 
@@ -184,20 +200,20 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   String? _validatedPreviewAvatarUrl() {
     final raw = _avatarController.text.trim();
     if (raw.isEmpty) return null;
-    if (!raw.toLowerCase().startsWith('https://')) return null;
-    final uri = Uri.tryParse(raw);
-    if (uri == null || !uri.hasAuthority) return null;
-    return raw;
+    if (AvatarResolver.looksLikeGooglePhotoUrl(raw) ||
+        raw.toLowerCase().startsWith('https://')) {
+      final uri = Uri.tryParse(raw);
+      if (uri != null && uri.hasAuthority) return raw;
+    }
+    return null;
   }
 
   bool _validateFields() {
     final name = _nameController.text.trim();
     final phone = _phoneController.text.trim();
-    final avatar = _avatarController.text.trim();
 
     String? nextNameErr;
     String? nextPhoneErr;
-    String? nextAvatarErr;
 
     if (name.isEmpty) {
       nextNameErr = 'Display name cannot be empty.';
@@ -216,27 +232,17 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       }
     }
 
-    if (avatar.isNotEmpty) {
-      final uri = Uri.tryParse(avatar);
-      if (!avatar.toLowerCase().startsWith('https://') ||
-          uri == null ||
-          !uri.hasAuthority) {
-        nextAvatarErr = 'Avatar URL must be a valid https:// link.';
-      }
-    }
-
     setState(() {
       _nameError = nextNameErr;
       _phoneError = nextPhoneErr;
-      _avatarError = nextAvatarErr;
       _submitError = null;
     });
 
-    return nextNameErr == null && nextPhoneErr == null && nextAvatarErr == null;
+    return nextNameErr == null && nextPhoneErr == null;
   }
 
   Future<void> _saveProfile() async {
-    if (_isSaving) return;
+    if (_isSaving || _isPhotoBusy) return;
     if (!_validateFields()) return;
 
     final newName = _nameController.text.trim();
@@ -289,7 +295,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final previewName = _nameController.text.trim().isNotEmpty
         ? _nameController.text.trim()
         : _currentUser.fullName;
-    final typedCustomUrl = _validatedPreviewAvatarUrl();
+    final isGoogleStored = AvatarResolver.looksLikeGooglePhotoUrl(
+      _avatarController.text.trim(),
+    );
+    final typedCustomUrl = isGoogleStored ? null : _validatedPreviewAvatarUrl();
     final previewUser = _currentUser.copyWith(
       fullName: previewName,
       avatarUrl: typedCustomUrl ?? _currentUser.avatarUrl,
@@ -299,14 +308,17 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           _currentUser.uploadedAvatarUrl == null,
     );
     final avatarCandidates = AvatarResolver.resolveCandidates(previewUser);
-    final activeSourceLabel = _currentUser.googleAvatarUrl != null
-        ? 'Google profile photo priority active'
+    final hasGooglePhoto =
+        _currentUser.googleAvatarUrl != null || isGoogleStored;
+    final activeSourceLabel = hasGooglePhoto && typedCustomUrl == null
+        ? 'Synced from Google profile'
         : (_currentUser.uploadedAvatarUrl != null
               ? 'Uploaded EvenBill photo active'
               : (avatarCandidates.isNotEmpty
-                    ? 'Profile photo URL active'
+                    ? 'Custom profile photo active'
                     : 'Showing initials fallback'));
     final isPro = _currentUser.isPro;
+    final isSuperAdmin = _currentUser.isSuperAdmin;
 
     return Scaffold(
       appBar: AppBar(
@@ -314,12 +326,14 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           key: const Key('edit_profile_back_button'),
           icon: const Icon(Icons.arrow_back_rounded),
           tooltip: 'Back',
-          onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+          onPressed: (_isSaving || _isPhotoBusy)
+              ? null
+              : () => Navigator.of(context).pop(),
         ),
         title: const Text('Edit Profile'),
         actions: [
           TextButton(
-            onPressed: _isSaving ? null : _saveProfile,
+            onPressed: (_isSaving || _isPhotoBusy) ? null : _saveProfile,
             child: Text(
               _isSaving ? 'Saving...' : 'Save',
               style: TextStyle(fontWeight: FontWeight.w700, color: accent),
@@ -331,143 +345,111 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         child: ListView(
           padding: AppSpacing.screenPadding,
           children: [
-            // Profile Photo & Preview Card
+            // Profile Photo & Preview Card (tap avatar directly to update)
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
-                child: Column(
+                child: Row(
                   children: [
-                    Row(
-                      children: [
-                        UserAvatar(
-                          name: previewName,
-                          imageUrl: avatarCandidates.isNotEmpty
-                              ? avatarCandidates.first
-                              : null,
-                          fallbackUrls: avatarCandidates.length > 1
-                              ? avatarCandidates.sublist(1)
-                              : const [],
-                          size: 72,
-                          showBadge: _currentUser.isVerified,
-                        ),
-                        const SizedBox(width: AppSpacing.md),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                previewName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppTypography.titleMedium(isDark)
-                                    .copyWith(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 17,
-                                    ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                activeSourceLabel,
-                                style: AppTypography.bodySmall(isDark),
-                              ),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 6,
-                                children: [
-                                  OutlinedButton.icon(
-                                    key: const Key(
-                                      'upload_avatar_photo_button',
-                                    ),
-                                    style: OutlinedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 6,
+                    Semantics(
+                      button: true,
+                      label: 'Change profile photo',
+                      child: InkWell(
+                        key: const Key('edit_profile_avatar_tap_target'),
+                        onTap: (_isPhotoBusy || _isSaving)
+                            ? null
+                            : _openPhotoOptionsSheet,
+                        customBorder: const CircleBorder(),
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            UserAvatar(
+                              name: previewName,
+                              imageUrl: avatarCandidates.isNotEmpty
+                                  ? avatarCandidates.first
+                                  : null,
+                              fallbackUrls: avatarCandidates.length > 1
+                                  ? avatarCandidates.sublist(1)
+                                  : const [],
+                              size: 74,
+                              showBadge: false,
+                            ),
+                            if (_isPhotoBusy)
+                              Positioned.fill(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.45),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Center(
+                                    child: SizedBox(
+                                      width: 22,
+                                      height: 22,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.2,
+                                        color: Colors.white,
                                       ),
-                                      minimumSize: Size.zero,
-                                      tapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                    ),
-                                    onPressed: (_isUploadingPhoto || _isSaving)
-                                        ? null
-                                        : _openPhotoOptionsSheet,
-                                    icon: _isUploadingPhoto
-                                        ? const SizedBox(
-                                            width: 14,
-                                            height: 14,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                            ),
-                                          )
-                                        : const Icon(
-                                            Icons.add_a_photo_outlined,
-                                            size: 15,
-                                          ),
-                                    label: Text(
-                                      _isUploadingPhoto
-                                          ? 'Uploading...'
-                                          : 'Change Photo',
-                                      style: const TextStyle(fontSize: 12),
                                     ),
                                   ),
-                                  if (_avatarController.text.trim().isNotEmpty)
-                                    TextButton.icon(
-                                      key: const Key('remove_avatar_button'),
-                                      style: TextButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                          vertical: 4,
-                                        ),
-                                        minimumSize: Size.zero,
-                                        tapTargetSize:
-                                            MaterialTapTargetSize.shrinkWrap,
-                                      ),
-                                      icon: Icon(
-                                        Icons.delete_outline_rounded,
-                                        size: 16,
-                                        color: AppColors.negative(isDark),
-                                      ),
-                                      label: Text(
-                                        'Clear URL',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: AppColors.negative(isDark),
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      onPressed: _isSaving
-                                          ? null
-                                          : () {
-                                              setState(() {
-                                                _avatarController.clear();
-                                                _avatarError = null;
-                                              });
-                                            },
-                                    ),
-                                ],
+                                ),
                               ),
-                            ],
-                          ),
+                            Positioned(
+                              right: -2,
+                              bottom: -2,
+                              child: Container(
+                                width: 26,
+                                height: 26,
+                                decoration: BoxDecoration(
+                                  color: accent,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: AppColors.cardBg(isDark),
+                                    width: 2,
+                                  ),
+                                ),
+                                child: Icon(
+                                  Icons.camera_alt_rounded,
+                                  size: 13,
+                                  color: AppColors.onAccent(isDark),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      key: const Key('edit_profile_avatar_field'),
-                      controller: _avatarController,
-                      enabled: !_isSaving,
-                      keyboardType: TextInputType.url,
-                      onChanged: (_) {
-                        setState(() {
-                          if (_avatarError != null) _avatarError = null;
-                        });
-                      },
-                      decoration: InputDecoration(
-                        labelText: 'Profile Photo URL (Optional)',
-                        hintText: 'https://example.com/photo.png',
-                        helperText: 'Supports secure https:// URLs. Clear to revert to initials.',
-                        errorText: _avatarError,
-                        prefixIcon: const Icon(Icons.image_outlined),
+                    const SizedBox(width: AppSpacing.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            previewName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.titleMedium(isDark).copyWith(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 17,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            activeSourceLabel,
+                            style: AppTypography.bodySmall(isDark),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            _isUploadingPhoto
+                                ? 'Uploading new photo...'
+                                : (_isRemovingPhoto
+                                      ? 'Removing photo...'
+                                      : 'Tap your photo to change or remove'),
+                            style: AppTypography.bodySmall(isDark).copyWith(
+                              color: accent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -602,21 +584,27 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             Card(
               child: ListTile(
                 leading: Icon(
-                  isPro
-                      ? Icons.workspace_premium_rounded
-                      : Icons.card_membership_outlined,
-                  color: isPro ? accent : null,
+                  isSuperAdmin
+                      ? Icons.admin_panel_settings_rounded
+                      : (isPro
+                            ? Icons.workspace_premium_rounded
+                            : Icons.card_membership_outlined),
+                  color: (isSuperAdmin || isPro) ? accent : null,
                 ),
                 title: Text(
-                  isPro
-                      ? 'EvenBill Pro (${widget.entitlement?.plan ?? 'PRO'})'
-                      : 'Free Plan',
+                  isSuperAdmin
+                      ? 'Super Admin'
+                      : (isPro
+                            ? 'EvenBill Pro (${widget.entitlement?.plan ?? 'PRO'})'
+                            : 'Free Plan'),
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 subtitle: Text(
-                  isPro
-                      ? 'Server-verified Pro subscription active'
-                      : 'Standard group & expense splitting active',
+                  isSuperAdmin
+                      ? 'Protected platform administrator account'
+                      : (isPro
+                            ? 'Server-verified Pro subscription active'
+                            : 'Standard group & expense splitting active'),
                   style: const TextStyle(fontSize: 12),
                 ),
                 trailing: Container(
@@ -634,7 +622,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                         : null,
                   ),
                   child: Text(
-                    isPro ? 'PRO' : 'FREE',
+                    isSuperAdmin ? 'ADMIN' : (isPro ? 'PRO' : 'FREE'),
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
@@ -684,7 +672,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               key: const Key('save_profile_button'),
               label: _isSaving ? 'Saving Changes...' : 'Save Changes',
               isLoading: _isSaving,
-              onPressed: _isSaving ? null : _saveProfile,
+              onPressed: (_isSaving || _isPhotoBusy) ? null : _saveProfile,
             ),
             const SizedBox(height: 24),
           ],

@@ -138,17 +138,16 @@ class _EvenBillLogoPainter extends CustomPainter {
 
     late final Paint topPaint;
     late final Paint bottomPaint;
-    late final Color fulcrumOuterColor;
-    late final Color fulcrumInnerColor;
+    late final Color rupeeColor;
     late final Color counterweightColor;
 
     final topRect = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(22, 28, 66, 20),
-      const Radius.circular(10),
+      const Rect.fromLTWH(20, 22, 66, 16),
+      const Radius.circular(8),
     );
     final bottomRect = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(32, 72, 66, 20),
-      const Radius.circular(10),
+      const Rect.fromLTWH(34, 82, 66, 16),
+      const Radius.circular(8),
     );
 
     switch (variant) {
@@ -156,58 +155,67 @@ class _EvenBillLogoPainter extends CustomPainter {
         topPaint = Paint()
           ..shader = const LinearGradient(
             colors: [AppColors.forestGreen, AppColors.evergreen],
-          ).createShader(const Rect.fromLTWH(20, 28, 70, 20));
+          ).createShader(const Rect.fromLTWH(20, 22, 66, 16));
         bottomPaint = Paint()
           ..shader = const LinearGradient(
             colors: [AppColors.evergreen, AppColors.forestGreen],
-          ).createShader(const Rect.fromLTWH(30, 74, 70, 18));
-        fulcrumOuterColor = AppColors.mintAccent;
-        fulcrumInnerColor = AppColors.forestGreen;
+          ).createShader(const Rect.fromLTWH(34, 82, 66, 16));
+        rupeeColor = AppColors.evergreen;
         counterweightColor = AppColors.mintAccent;
         break;
       case LogoVariant.dark:
         topPaint = Paint()..color = AppColors.darkTextPrimary;
         bottomPaint = Paint()..color = AppColors.darkAccent;
-        fulcrumOuterColor = AppColors.darkTextPrimary;
-        fulcrumInnerColor = AppColors.darkBackground;
+        rupeeColor = AppColors.warmBackground;
         counterweightColor = AppColors.darkAccent;
         break;
       case LogoVariant.monochrome:
         topPaint = Paint()..color = AppColors.primaryText;
         bottomPaint = Paint()..color = AppColors.primaryText;
-        fulcrumOuterColor = AppColors.primaryText;
-        fulcrumInnerColor = AppColors.warmBackground;
+        rupeeColor = AppColors.primaryText;
         counterweightColor = AppColors.primaryText;
         break;
       case LogoVariant.white:
         topPaint = Paint()..color = Colors.white;
         bottomPaint = Paint()..color = Colors.white;
-        fulcrumOuterColor = Colors.white;
-        fulcrumInnerColor = AppColors.forestGreen;
+        rupeeColor = Colors.white;
         counterweightColor = Colors.white;
         break;
     }
 
-    // 1. Top & Bottom Balance Pills (matches evenbill_logo.svg)
+    // 1. Top & Bottom Horizontal Balance Bars (matches evenbill_logo.svg)
     canvas.drawRRect(topRect, topPaint);
     canvas.drawRRect(bottomRect, bottomPaint);
 
-    // 2. Central Balancing Fulcrum
-    canvas.drawCircle(
-      const Offset(60, 60),
-      14,
-      Paint()..color = fulcrumOuterColor,
+    // 2. Central Geometric Indian Rupee Symbol (₹)
+    final rupeePaint = Paint()
+      ..color = rupeeColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4.4
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    canvas.drawLine(
+      const Offset(50, 44),
+      const Offset(70, 44),
+      rupeePaint,
     );
-    canvas.drawCircle(
-      const Offset(60, 60),
-      6,
-      Paint()..color = fulcrumInnerColor,
+    canvas.drawLine(
+      const Offset(50, 51.4),
+      const Offset(70, 51.4),
+      rupeePaint,
     );
+    final rupeePath = Path()
+      ..moveTo(55, 44)
+      ..cubicTo(63, 44, 65.5, 47.4, 65.5, 51.8)
+      ..cubicTo(65.5, 56.6, 61.5, 60.2, 52.2, 60.2)
+      ..lineTo(67.2, 75);
+    canvas.drawPath(rupeePath, rupeePaint);
 
     // 3. Harmonic Offset Counterweights
     final counterPaint = Paint()..color = counterweightColor;
-    canvas.drawCircle(const Offset(98, 38), 6, counterPaint);
-    canvas.drawCircle(const Offset(22, 82), 6, counterPaint);
+    canvas.drawCircle(const Offset(96, 30), 5.5, counterPaint);
+    canvas.drawCircle(const Offset(24, 90), 5.5, counterPaint);
 
     canvas.restore();
   }

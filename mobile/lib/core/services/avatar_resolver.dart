@@ -10,6 +10,29 @@ import '../services/supabase_service.dart';
 /// 3. Supabase Auth user avatar URL
 /// 4. Empty list -> initials avatar fallback in [UserAvatar]
 class AvatarResolver {
+  /// Validates a user-entered custom profile photo URL.
+  /// Returns `null` if valid (or empty), or a concise error message if invalid.
+  static String? validateCustomImageUrl(String? raw) {
+    final trimmed = (raw ?? '').trim();
+    if (trimmed.isEmpty) return null;
+    if (RegExp(r'\s').hasMatch(trimmed)) {
+      return 'Profile image URL cannot contain spaces.';
+    }
+    final uri = Uri.tryParse(trimmed);
+    final host = uri?.host.trim().toLowerCase() ?? '';
+    if (uri == null ||
+        uri.scheme.toLowerCase() != 'https' ||
+        !uri.hasAuthority ||
+        host.isEmpty ||
+        host == 'localhost' ||
+        host == '127.0.0.1' ||
+        host == '::1' ||
+        !host.contains('.')) {
+      return 'Enter a valid secure https:// image URL.';
+    }
+    return null;
+  }
+
   static String? _cleanUrl(String? raw) {
     final resolved = ApiConstants.resolveMediaUrl(raw);
     if (resolved == null) return null;

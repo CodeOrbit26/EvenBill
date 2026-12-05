@@ -19,6 +19,7 @@ Future<bool> showDeleteAccountFlowSheet({
     String? reason,
   })
   onConfirmDelete,
+  Future<Map<String, dynamic>> Function()? onCheckEligibility,
   VoidCallback? onExportDataRequested,
   Future<bool> Function()? onReauthenticateRequested,
 }) async {
@@ -29,6 +30,7 @@ Future<bool> showDeleteAccountFlowSheet({
     builder: (ctx) => _DeleteAccountFlowSheetContent(
       user: user,
       onConfirmDelete: onConfirmDelete,
+      onCheckEligibility: onCheckEligibility,
       onExportDataRequested: onExportDataRequested,
       onReauthenticateRequested: onReauthenticateRequested,
     ),
@@ -44,12 +46,14 @@ class _DeleteAccountFlowSheetContent extends StatefulWidget {
     String? reason,
   })
   onConfirmDelete;
+  final Future<Map<String, dynamic>> Function()? onCheckEligibility;
   final VoidCallback? onExportDataRequested;
   final Future<bool> Function()? onReauthenticateRequested;
 
   const _DeleteAccountFlowSheetContent({
     required this.user,
     required this.onConfirmDelete,
+    this.onCheckEligibility,
     this.onExportDataRequested,
     this.onReauthenticateRequested,
   });
@@ -69,7 +73,42 @@ class _DeleteAccountFlowSheetContentState
   bool _obscurePassword = true;
   bool _isDeleting = false;
   bool _needsFreshReauth = false;
+  bool _checkingEligibility = false;
+  bool _isEligible = true;
+  List<Map<String, dynamic>> _blockers = const [];
+  String? _eligibilitySummary;
   String? _errorMsg;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadEligibility();
+  }
+
+  Future<void> _loadEligibility() async {
+    if (widget.onCheckEligibility == null) return;
+    setState(() => _checkingEligibility = true);
+    try {
+      final res = await widget.onCheckEligibility!();
+      if (!mounted) return;
+      final rawBlockers = res['blockers'];
+      final parsed = rawBlockers is List
+          ? rawBlockers
+                .whereType<Map>()
+                .map((b) => Map<String, dynamic>.from(b))
+                .toList()
+          : const <Map<String, dynamic>>[];
+      setState(() {
+        _checkingEligibility = false;
+        _isEligible = res['eligible'] as bool? ?? parsed.isEmpty;
+        _blockers = parsed;
+        _eligibilitySummary = res['summary_message']?.toString();
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _checkingEligibility = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -113,11 +152,28 @@ class _DeleteAccountFlowSheetContentState
     } on ApiException catch (e) {
       if (!mounted) return;
       final details = e.details;
-      final detailCode = details is Map
-          ? (details['detail'] is Map
-                ? details['detail']['code']?.toString()
-                : details['code']?.toString())
+      final rawDetail = details is Map && details['detail'] is Map
+          ? details['detail'] as Map
+          : details;
+      final detailCode = rawDetail is Map
+          ? rawDetail['code']?.toString()
           : null;
+      final rawBlockers = rawDetail is Map ? rawDetail['blockers'] : null;
+      if (rawBlockers is List && rawBlockers.isNotEmpty) {
+        final parsed = rawBlockers
+            .whereType<Map>()
+            .map((b) => Map<String, dynamic>.from(b))
+            .toList();
+        setState(() {
+          _isDeleting = false;
+          _step = 0;
+          _isEligible = false;
+          _blockers = parsed;
+          _eligibilitySummary = e.message;
+          _errorMsg = null;
+        });
+        return;
+      }
       setState(() {
         _isDeleting = false;
         _needsFreshReauth = detailCode == 'REAUTHENTICATION_REQUIRED';
@@ -246,6 +302,72 @@ class _DeleteAccountFlowSheetContentState
             ],
           ),
         ),
+        if (_checkingEligibility) ...[
+          const SizedBox(height: 12),
+          const LinearProgressIndicator(minHeight: 2),
+          const SizedBox(height: 6),
+          Text(
+            'Checking unsettled balances & group ownership...',
+            style: AppTypography.bodySmall(isDark),
+          ),
+        ] else if (!_isEligible && _blockers.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Container(
+            key: const Key('delete_eligibility_blockers_card'),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.warningCol(isDark).withValues(alpha: 0.12),
+              borderRadius: AppRadius.roundedMd,
+              border: Border.all(
+                color: AppColors.warningCol(isDark).withValues(alpha: 0.4),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _eligibilitySummary ??
+                      'Resolve the following items before deleting your account:',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 13,
+                    color: AppColors.textPrimaryCol(isDark),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                for (final b in _blockers)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '• ${b['title'] ?? 'Action required'}',
+                          style: AppTypography.bodySmall(isDark).copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimaryCol(isDark),
+                          ),
+                        ),
+                        if (b['detail'] != null)
+                          Text(
+                            '  ${b['detail']}',
+                            style: AppTypography.bodySmall(isDark),
+                          ),
+                        if (b['action_required'] != null)
+                          Text(
+                            '  Next: ${b['action_required']}',
+                            style: AppTypography.bodySmall(isDark).copyWith(
+                              color: accent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
         if (widget.onExportDataRequested != null) ...[
           const SizedBox(height: 12),
           OutlinedButton.icon(
@@ -282,7 +404,9 @@ class _DeleteAccountFlowSheetContentState
                     backgroundColor: neg,
                     foregroundColor: Colors.white,
                   ),
-                  onPressed: () => setState(() => _step = 1),
+                  onPressed: (_checkingEligibility || !_isEligible)
+                      ? null
+                      : () => setState(() => _step = 1),
                   child: const Text('Continue'),
                 ),
               ),

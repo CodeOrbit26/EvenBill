@@ -413,7 +413,59 @@ async def test_complete_account_deletion_reauth_storage_group_transfer_and_ledge
     stored_files_before = [p for p in files_before if p.is_file()]
     assert len(stored_files_before) == 2
 
-    # 4. Execute confirmed deletion with valid password
+    # 3b. Phase 5.2 Financial Safety: Pre-deletion check and /me/delete block while
+    # Alice is unsettled ($5 owed in Shared Roommates) and sole OWNER of Shared Roommates.
+    elig_blocked = await client.get("/api/v1/users/me/deletion-eligibility", headers=headers_a)
+    assert elig_blocked.status_code == 200
+    elig_data = elig_blocked.json()["data"]
+    assert elig_data["eligible"] is False
+    blocker_codes = {b["code"] for b in elig_data["blockers"]}
+    assert "UNSETTLED_GROUP_BALANCE" in blocker_codes
+    assert "SOLE_GROUP_OWNER" in blocker_codes
+
+    blocked_del = await client.post(
+        "/api/v1/users/me/delete",
+        headers=headers_a,
+        json={"confirmation_text": "DELETE", "password": "DeletePass123!"},
+    )
+    assert blocked_del.status_code == 409
+    assert blocked_del.json()["detail"]["code"] in ("UNSETTLED_GROUP_BALANCE", "SOLE_GROUP_OWNER")
+
+    # Bob also cannot leave Shared Roommates while his -$5 group balance is unsettled
+    bob_leave_blocked = await client.delete(
+        f"/api/v1/groups/{shared_gid}/members/{uid_b}",
+        headers=headers_b,
+    )
+    assert bob_leave_blocked.status_code == 409
+    assert bob_leave_blocked.json()["detail"]["code"] == "UNSETTLED_GROUP_BALANCE"
+
+    # Settle Bob's $5 debt to Alice and transfer Shared Roommates ownership cleanly to Bob
+    assert (
+        await client.post(
+            "/api/v1/settlements/",
+            headers=headers_b,
+            json={
+                "group_id": shared_gid,
+                "payer_id": uid_b,
+                "recipient_id": uid_a,
+                "amount": 5.0,
+                "currency": "USD",
+            },
+        )
+    ).status_code == 201
+    assert (
+        await client.post(
+            f"/api/v1/groups/{shared_gid}/transfer-ownership",
+            headers=headers_a,
+            json={"new_owner_user_id": uid_b, "demote_current_owner_to": "ADMIN"},
+        )
+    ).status_code == 200
+
+    elig_ok = await client.get("/api/v1/users/me/deletion-eligibility", headers=headers_a)
+    assert elig_ok.status_code == 200
+    assert elig_ok.json()["data"]["eligible"] is True
+
+    # 4. Execute confirmed deletion with valid password once settled and transferred
     ok_del = await client.post(
         "/api/v1/users/me/delete",
         headers=headers_a,
@@ -467,12 +519,12 @@ async def test_complete_account_deletion_reauth_storage_group_transfer_and_ledge
     # Old token rejected immediately
     assert (await client.get("/api/v1/users/me", headers=headers_a)).status_code in (401, 403)
 
-    # Bob's shared ledger balance (-$5 owed to Former Member) remains exact
+    # Bob's shared ledger history & net 0 settled balance remain exact under "Former Member"
     bob_group = await client.get(f"/api/v1/groups/{shared_gid}", headers=headers_b)
     assert bob_group.status_code == 200
     balances = bob_group.json()["data"]["net_balances"]
     bob_bal = next(b for b in balances if b["user_id"] == uid_b)
-    assert float(bob_bal["net_balance"]) == -5.0
+    assert float(bob_bal["net_balance"]) == 0.0
     assert abs(sum(float(b["net_balance"]) for b in balances)) < 0.001
 
 

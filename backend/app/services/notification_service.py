@@ -55,6 +55,8 @@ class NotificationType:
     SETTLEMENT_RECORDED = "SETTLEMENT_RECORDED"
     FRIEND_REQUEST_SENT = "FRIEND_REQUEST_SENT"
     FRIEND_REQUEST_ACCEPTED = "FRIEND_REQUEST_ACCEPTED"
+    PRO_GRANTED = "PRO_GRANTED"
+    ADMIN_NOTICE = "ADMIN_NOTICE"
 
 
 class NotificationService:
@@ -689,4 +691,47 @@ class NotificationService:
                 "friend_name": accepter.full_name,
             },
             dedupe_key=f"friend_acc:{friendship_id}",
+        )
+
+    @classmethod
+    async def notify_pro_granted(
+        cls,
+        db: AsyncSession,
+        *,
+        recipient_user_id: str,
+        admin_user: User,
+        grant_id: str,
+        horizon_label: str,
+        is_extension: bool = False,
+        expires_at: Optional[datetime] = None,
+        is_lifetime: bool = False,
+        dedupe_suffix: Optional[str] = None,
+    ) -> Optional[Notification]:
+        if not recipient_user_id:
+            return None
+        title = "Your Pro membership was extended!" if is_extension else "You're now a Pro member!"
+        body = (
+            f"Your EvenBill Pro access has been extended ({horizon_label}). Enjoy unlimited daily expenses, Voice AI, and Scan & Pay."
+            if is_extension
+            else f"An EvenBill administrator unlocked Pro access for your account ({horizon_label}). Explore Voice AI, Scan & Pay, and unlimited splits."
+        )
+        dedupe_key = (
+            f"pro_grant:{grant_id}:{dedupe_suffix}" if dedupe_suffix else f"pro_grant:{grant_id}"
+        )
+        return await cls.create_notification(
+            db,
+            recipient_user_id=recipient_user_id,
+            actor_user_id=admin_user.id,
+            notification_type=NotificationType.PRO_GRANTED,
+            title=title,
+            body=body,
+            deep_link="/account",
+            metadata={
+                "action": "PRO_EXTENDED" if is_extension else "PRO_GRANTED",
+                "grant_id": grant_id,
+                "horizon": horizon_label,
+                "is_lifetime": bool(is_lifetime),
+                "expires_at": expires_at.isoformat() if expires_at else None,
+            },
+            dedupe_key=dedupe_key,
         )

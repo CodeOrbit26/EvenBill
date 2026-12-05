@@ -18,16 +18,27 @@ from sqlalchemy.orm import selectinload
 from app.core.config import settings
 from app.core.money import quantize_currency
 from app.models.admin import AdminAuditLog, AdminSubscriptionGrant, PlanConfiguration
+from app.models.group import Group, GroupMember
+from app.models.push_device_token import PushDeviceToken
 from app.models.user import Subscription, User
 from app.schemas.admin import (
     PRESET_DAYS_MAP,
     AdminAuditLogItem,
+    AdminForceRemoveOwnedGroupPreview,
+    AdminForceRemovePreviewResponse,
+    AdminForceRemoveUnresolvedBalanceItem,
+    AdminForceRemoveUserRequest,
+    AdminForceRemoveUserResponse,
     AdminOverviewResponse,
     AdminPaidSubscriptionSummary,
+    AdminReactivateUserRequest,
     AdminSubscriptionActionResponse,
     AdminSubscriptionDetail,
     AdminSubscriptionGrantItem,
+    AdminSuspendUserRequest,
+    AdminUserAccountActionResponse,
     AdminUserDetail,
+    AdminUserGroupMembershipItem,
     AdminUserListItem,
     ExtendProRequest,
     GrantProRequest,
@@ -39,6 +50,9 @@ from app.schemas.admin import (
     RevokeProRequest,
 )
 from app.services.entitlement_service import EntitlementService, PlanTier
+from app.services.ledger_service import LedgerService
+from app.services.notification_service import NotificationService
+from app.services.privacy_service import PrivacyService
 
 
 def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
@@ -239,6 +253,8 @@ def _summarize_user_from_loaded(user: User) -> AdminUserListItem:
         and user.is_verified
         and clean_email in settings.super_admin_emails
     )
+    suspended_at = _ensure_utc(getattr(user, "suspended_at", None))
+    is_suspended = bool((not bool(user.is_active)) and suspended_at is not None)
 
     return AdminUserListItem(
         id=user.id,
@@ -249,6 +265,9 @@ def _summarize_user_from_loaded(user: User) -> AdminUserListItem:
         is_active=bool(user.is_active),
         is_verified=bool(user.is_verified),
         is_super_admin=is_super_admin,
+        is_suspended=is_suspended,
+        suspended_at=suspended_at,
+        suspension_reason=getattr(user, "suspension_reason", None) if is_suspended else None,
         plan=plan,
         is_pro=is_pro,
         subscription_status=sub_status,
@@ -496,6 +515,10 @@ class AdminService:
             conditions.append(manual_cond)
         elif clean_filter == "PAID":
             conditions.append(paid_cond)
+        elif clean_filter == "SUSPENDED":
+            conditions.append(and_(User.is_active == False, User.suspended_at.is_not(None)))
+        elif clean_filter == "ACTIVE":
+            conditions.append(User.is_active == True)
         elif clean_filter == "REVOKED":
             conditions.append(
                 exists(
@@ -656,6 +679,32 @@ class AdminService:
         audit_res = await db.execute(audit_stmt)
         audits = [_serialize_audit(a) for a in audit_res.scalars().all()]
 
+        gm_stmt = (
+            select(GroupMember, Group)
+            .join(Group, Group.id == GroupMember.group_id)
+            .where(GroupMember.user_id == user.id)
+            .order_by(GroupMember.is_active.desc(), GroupMember.joined_at.desc())
+        )
+        gm_rows = (await db.execute(gm_stmt)).all()
+        group_memberships = [
+            AdminUserGroupMembershipItem(
+                group_id=grp.id,
+                group_name=grp.name,
+                role=gm.role,
+                is_active=bool(gm.is_active),
+                is_archived=bool(grp.is_archived),
+                joined_at=_ensure_utc(gm.joined_at) or datetime.now(timezone.utc),
+            )
+            for gm, grp in gm_rows
+        ]
+
+        suspended_by_id = getattr(user, "suspended_by", None)
+        suspended_by_email: Optional[str] = None
+        if suspended_by_id:
+            suspended_by_email = (
+                await db.execute(select(User.email).where(User.id == suspended_by_id))
+            ).scalar_one_or_none()
+
         return AdminUserDetail(
             id=user.id,
             email=user.email,
@@ -667,6 +716,11 @@ class AdminService:
             is_active=summary.is_active,
             is_verified=summary.is_verified,
             is_super_admin=summary.is_super_admin,
+            is_suspended=summary.is_suspended,
+            suspended_at=summary.suspended_at,
+            suspended_by=suspended_by_id,
+            suspended_by_email=suspended_by_email,
+            suspension_reason=summary.suspension_reason,
             plan=sub_detail.plan,
             is_pro=sub_detail.is_pro,
             subscription_status=sub_detail.status,
@@ -684,6 +738,7 @@ class AdminService:
             latest_admin_grant=sub_detail.latest_admin_grant,
             active_paid_subscription=sub_detail.active_paid_subscription,
             grant_history=sub_detail.grant_history,
+            group_memberships=group_memberships,
             recent_audit_logs=audits,
             created_at=summary.created_at,
             last_modified_at=summary.last_modified_at,
@@ -767,6 +822,11 @@ class AdminService:
             )
 
         target_user = await cls._lock_target_user(db, target_user_id)
+        if not bool(target_user.is_active):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot grant Pro to a suspended or deleted account.",
+            )
         now_utc = datetime.now(timezone.utc)
         prev_details = await EntitlementService.get_effective_subscription_details(
             db, target_user
@@ -828,10 +888,20 @@ class AdminService:
             created_at=now_utc,
         )
         db.add(audit_log)
+        horizon = "Lifetime" if is_lifetime else new_expires_at.strftime("%Y-%m-%d %H:%M UTC")
+        await NotificationService.notify_pro_granted(
+            db,
+            recipient_user_id=target_user.id,
+            admin_user=admin_user,
+            grant_id=new_grant.id,
+            horizon_label=horizon,
+            is_extension=False,
+            expires_at=new_expires_at,
+            is_lifetime=is_lifetime,
+        )
         await db.commit()
 
         sub_detail = await cls.get_user_subscription_detail(db, target_user.id)
-        horizon = "Lifetime" if is_lifetime else new_expires_at.strftime("%Y-%m-%d %H:%M UTC")
         return AdminSubscriptionActionResponse(
             message=f"Pro entitlement granted ({horizon}).",
             idempotent_replay=False,
@@ -871,6 +941,11 @@ class AdminService:
             )
 
         target_user = await cls._lock_target_user(db, target_user_id)
+        if not bool(target_user.is_active):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot grant Pro to a suspended or deleted account.",
+            )
         now_utc = datetime.now(timezone.utc)
         prev_details = await EntitlementService.get_effective_subscription_details(
             db, target_user
@@ -974,10 +1049,30 @@ class AdminService:
             created_at=now_utc,
         )
         db.add(audit_log)
+        horizon = "Lifetime" if target_lifetime else target_expires_at.strftime("%Y-%m-%d %H:%M UTC")
+        grant_ref_id = (
+            active_grant.id
+            if active_grant is not None
+            else (
+                new_details["active_admin_grant"].id
+                if new_details.get("active_admin_grant") is not None
+                else audit_log.id
+            )
+        )
+        await NotificationService.notify_pro_granted(
+            db,
+            recipient_user_id=target_user.id,
+            admin_user=admin_user,
+            grant_id=grant_ref_id,
+            horizon_label=horizon,
+            is_extension=True,
+            expires_at=target_expires_at,
+            is_lifetime=target_lifetime,
+            dedupe_suffix=audit_log.id,
+        )
         await db.commit()
 
         sub_detail = await cls.get_user_subscription_detail(db, target_user.id)
-        horizon = "Lifetime" if target_lifetime else target_expires_at.strftime("%Y-%m-%d %H:%M UTC")
         return AdminSubscriptionActionResponse(
             message=f"Pro entitlement updated (expires: {horizon}).",
             idempotent_replay=False,
@@ -1017,6 +1112,11 @@ class AdminService:
             )
 
         target_user = await cls._lock_target_user(db, target_user_id)
+        if not bool(target_user.is_active):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot grant Pro to a suspended or deleted account.",
+            )
         now_utc = datetime.now(timezone.utc)
         prev_details = await EntitlementService.get_effective_subscription_details(
             db, target_user
@@ -1090,6 +1190,472 @@ class AdminService:
             message=msg,
             idempotent_replay=False,
             subscription=sub_detail,
+            audit_log=_serialize_audit(audit_log),
+        )
+
+    @staticmethod
+    def _is_target_protected_super_admin(target_user: User, admin_user: User) -> bool:
+        clean_target = (target_user.email or "").strip().lower()
+        return (
+            target_user.id == admin_user.id
+            or (
+                clean_target in settings.super_admin_emails
+                and bool(target_user.is_active)
+            )
+        )
+
+    @staticmethod
+    def _is_anonymized_deleted_user(target_user: User) -> bool:
+        clean_target = (target_user.email or "").strip().lower()
+        return (
+            (not bool(target_user.is_active))
+            and clean_target.startswith("deleted_")
+            and "@anonymized.evenbill.app" in clean_target
+        )
+
+    @classmethod
+    async def suspend_user(
+        cls,
+        db: AsyncSession,
+        *,
+        admin_user: User,
+        target_user_id: str,
+        data: AdminSuspendUserRequest,
+        header_idempotency_key: Optional[str] = None,
+    ) -> AdminUserAccountActionResponse:
+        if target_user_id == admin_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Super Admin cannot suspend their own account.",
+            )
+        idem_key = (header_idempotency_key or data.idempotency_key or "").strip() or None
+        existing_audit = await cls._check_idempotency(
+            db,
+            idempotency_key=idem_key,
+            target_user_id=target_user_id,
+            expected_actions=("USER_SUSPENDED",),
+        )
+        if existing_audit is not None:
+            detail = await cls.get_user_detail(db, target_user_id)
+            return AdminUserAccountActionResponse(
+                message="User account suspension already applied (idempotent replay).",
+                idempotent_replay=True,
+                user=detail,
+                audit_log=_serialize_audit(existing_audit),
+            )
+
+        target_user = await cls._lock_target_user(db, target_user_id)
+        if cls._is_target_protected_super_admin(target_user, admin_user):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Protected Super Admin accounts cannot be suspended.",
+            )
+        if cls._is_anonymized_deleted_user(target_user):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Deleted/anonymized accounts cannot be suspended.",
+            )
+        if (not bool(target_user.is_active)) and getattr(target_user, "suspended_at", None) is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Account is already suspended.",
+            )
+
+        now_utc = datetime.now(timezone.utc)
+        prev_state = {
+            "is_active": bool(target_user.is_active),
+            "suspended_at": None,
+            "suspension_reason": getattr(target_user, "suspension_reason", None),
+        }
+        target_user.is_active = False
+        target_user.suspended_at = now_utc
+        target_user.suspended_by = admin_user.id
+        target_user.suspension_reason = data.reason
+        target_user.session_valid_after = now_utc
+        target_user.updated_at = now_utc
+
+        from sqlalchemy import update as sa_update
+
+        await db.execute(
+            sa_update(PushDeviceToken)
+            .where(PushDeviceToken.user_id == target_user.id, PushDeviceToken.is_active == True)
+            .values(is_active=False, updated_at=now_utc)
+        )
+
+        audit_log = AdminAuditLog(
+            id=str(uuid.uuid4()),
+            acting_admin_id=admin_user.id,
+            acting_admin_email=admin_user.email,
+            target_user_id=target_user.id,
+            target_email_snapshot=target_user.email,
+            action_type="USER_SUSPENDED",
+            previous_state_json=json.dumps(prev_state),
+            new_state_json=json.dumps({
+                "is_active": False,
+                "suspended_at": now_utc.isoformat(),
+                "suspended_by": admin_user.email,
+                "suspension_reason": data.reason,
+                "sessions_invalidated": True,
+            }),
+            reason=data.reason,
+            idempotency_key=idem_key,
+            created_at=now_utc,
+        )
+        db.add(audit_log)
+        await db.commit()
+
+        await PrivacyService.revoke_all_user_sessions(db, target_user)
+        detail = await cls.get_user_detail(db, target_user.id)
+        return AdminUserAccountActionResponse(
+            message="User account suspended and active sessions invalidated.",
+            idempotent_replay=False,
+            user=detail,
+            audit_log=_serialize_audit(audit_log),
+        )
+
+    @classmethod
+    async def reactivate_user(
+        cls,
+        db: AsyncSession,
+        *,
+        admin_user: User,
+        target_user_id: str,
+        data: AdminReactivateUserRequest,
+        header_idempotency_key: Optional[str] = None,
+    ) -> AdminUserAccountActionResponse:
+        if target_user_id == admin_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Administrators cannot modify their own status via user management.",
+            )
+        idem_key = (header_idempotency_key or data.idempotency_key or "").strip() or None
+        existing_audit = await cls._check_idempotency(
+            db,
+            idempotency_key=idem_key,
+            target_user_id=target_user_id,
+            expected_actions=("USER_REACTIVATED",),
+        )
+        if existing_audit is not None:
+            detail = await cls.get_user_detail(db, target_user_id)
+            return AdminUserAccountActionResponse(
+                message="User account reactivation already applied (idempotent replay).",
+                idempotent_replay=True,
+                user=detail,
+                audit_log=_serialize_audit(existing_audit),
+            )
+
+        target_user = await cls._lock_target_user(db, target_user_id)
+        if cls._is_anonymized_deleted_user(target_user):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Permanently deleted accounts cannot be reactivated.",
+            )
+        if bool(target_user.is_active) and getattr(target_user, "suspended_at", None) is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Account is already active.",
+            )
+
+        now_utc = datetime.now(timezone.utc)
+        prev_suspended_at = _ensure_utc(getattr(target_user, "suspended_at", None))
+        prev_state = {
+            "is_active": bool(target_user.is_active),
+            "suspended_at": prev_suspended_at.isoformat() if prev_suspended_at else None,
+            "suspension_reason": getattr(target_user, "suspension_reason", None),
+        }
+        target_user.is_active = True
+        target_user.suspended_at = None
+        target_user.suspended_by = None
+        target_user.suspension_reason = None
+        target_user.updated_at = now_utc
+
+        audit_log = AdminAuditLog(
+            id=str(uuid.uuid4()),
+            acting_admin_id=admin_user.id,
+            acting_admin_email=admin_user.email,
+            target_user_id=target_user.id,
+            target_email_snapshot=target_user.email,
+            action_type="USER_REACTIVATED",
+            previous_state_json=json.dumps(prev_state),
+            new_state_json=json.dumps({
+                "is_active": True,
+                "suspended_at": None,
+                "suspension_reason": None,
+            }),
+            reason=data.reason,
+            idempotency_key=idem_key,
+            created_at=now_utc,
+        )
+        db.add(audit_log)
+        await db.commit()
+
+        detail = await cls.get_user_detail(db, target_user.id)
+        return AdminUserAccountActionResponse(
+            message="User account reactivated.",
+            idempotent_replay=False,
+            user=detail,
+            audit_log=_serialize_audit(audit_log),
+        )
+
+    @classmethod
+    async def get_force_remove_preview(
+        cls,
+        db: AsyncSession,
+        *,
+        admin_user: User,
+        target_user_id: str,
+    ) -> AdminForceRemovePreviewResponse:
+        cls._ensure_valid_pg_uuid(
+            db, target_user_id, detail="Target user account not found."
+        )
+        stmt = (
+            select(User)
+            .where(User.id == target_user_id)
+            .options(selectinload(User.subscriptions))
+        )
+        target_user = (await db.execute(stmt)).scalar_one_or_none()
+        if not target_user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Target user account not found.",
+            )
+
+        if cls._is_target_protected_super_admin(target_user, admin_user):
+            return AdminForceRemovePreviewResponse(
+                user_id=target_user.id,
+                email=target_user.email,
+                full_name=target_user.full_name,
+                can_force_remove=False,
+                block_reason="Protected Super Admin accounts cannot be forcibly removed.",
+            )
+        if cls._is_anonymized_deleted_user(target_user):
+            return AdminForceRemovePreviewResponse(
+                user_id=target_user.id,
+                email=target_user.email,
+                full_name=target_user.full_name,
+                can_force_remove=False,
+                block_reason="Account has already been deleted and anonymized.",
+            )
+
+        gm_rows = (
+            await db.execute(
+                select(GroupMember, Group)
+                .join(Group, Group.id == GroupMember.group_id)
+                .where(GroupMember.user_id == target_user.id, GroupMember.is_active == True)
+            )
+        ).all()
+        active_groups = [grp for _, grp in gm_rows]
+        balances_preview: List[AdminForceRemoveUnresolvedBalanceItem] = []
+        owned_groups_preview: List[AdminForceRemoveOwnedGroupPreview] = []
+
+        if active_groups:
+            group_ids = [grp.id for grp in active_groups]
+            all_members = (
+                await db.execute(
+                    select(GroupMember, User)
+                    .join(User, User.id == GroupMember.user_id)
+                    .where(GroupMember.group_id.in_(group_ids), GroupMember.is_active == True)
+                    .order_by(GroupMember.joined_at.asc())
+                )
+            ).all()
+            members_by_grp: Dict[str, List[Tuple[GroupMember, User]]] = {}
+            for gm_row, u_row in all_members:
+                members_by_grp.setdefault(gm_row.group_id, []).append((gm_row, u_row))
+
+            batch_bals = await LedgerService.get_groups_net_balances_batch(db, active_groups)
+            for grp in active_groups:
+                net_map, curr = batch_bals.get(grp.id, ({}, grp.base_currency or "USD"))
+                bal = quantize_currency(net_map.get(target_user.id, Decimal("0")), curr)
+                if abs(bal) > Decimal("0.01"):
+                    balances_preview.append(
+                        AdminForceRemoveUnresolvedBalanceItem(
+                            scope="GROUP",
+                            group_id=grp.id,
+                            group_name=grp.name,
+                            net_balance=float(bal),
+                            currency=curr,
+                        )
+                    )
+                grp_mem_pairs = members_by_grp.get(grp.id, [])
+                caller_pair = next(
+                    (p for p in grp_mem_pairs if p[0].user_id == target_user.id), None
+                )
+                is_owner = bool(
+                    (caller_pair and (caller_pair[0].role or "").upper() == "OWNER")
+                    or grp.created_by == target_user.id
+                )
+                if is_owner:
+                    others = [p for p in grp_mem_pairs if p[0].user_id != target_user.id]
+                    if others:
+                        rank = {"OWNER": 0, "ADMIN": 1, "MEMBER": 2}
+                        cand = sorted(
+                            others,
+                            key=lambda p: (rank.get((p[0].role or "").upper(), 9), p[0].joined_at),
+                        )[0]
+                        owned_groups_preview.append(
+                            AdminForceRemoveOwnedGroupPreview(
+                                group_id=grp.id,
+                                group_name=grp.name,
+                                active_member_count=len(grp_mem_pairs),
+                                successor_name=cand[1].full_name,
+                                successor_email=cand[1].email,
+                                resolution_action="TRANSFER_OWNERSHIP",
+                            )
+                        )
+                    else:
+                        owned_groups_preview.append(
+                            AdminForceRemoveOwnedGroupPreview(
+                                group_id=grp.id,
+                                group_name=grp.name,
+                                active_member_count=len(grp_mem_pairs),
+                                resolution_action="ARCHIVE_OR_DELETE_SOLO",
+                            )
+                        )
+
+        target_curr = (target_user.default_currency or "USD").upper().strip()
+        bilateral, _, _, _ = await LedgerService.get_direct_bilateral_overview(
+            db, target_user.id, target_currency=target_curr
+        )
+        unsettled_cids = [
+            cid
+            for cid, amt in bilateral.items()
+            if abs(quantize_currency(amt, target_curr)) > Decimal("0.01")
+        ]
+        if unsettled_cids:
+            cp_rows = (
+                await db.execute(select(User.id, User.full_name).where(User.id.in_(unsettled_cids)))
+            ).all()
+            cp_names = {r[0]: r[1] for r in cp_rows}
+            for cid in unsettled_cids:
+                amt = quantize_currency(bilateral[cid], target_curr)
+                balances_preview.append(
+                    AdminForceRemoveUnresolvedBalanceItem(
+                        scope="DIRECT",
+                        counterparty_name=cp_names.get(cid, "Friend"),
+                        net_balance=float(amt),
+                        currency=target_curr,
+                    )
+                )
+
+        has_paid = any(s.is_pro for s in (target_user.subscriptions or []))
+        return AdminForceRemovePreviewResponse(
+            user_id=target_user.id,
+            email=target_user.email,
+            full_name=target_user.full_name,
+            can_force_remove=True,
+            has_active_paid_subscription=has_paid,
+            unresolved_balances=balances_preview,
+            owned_groups=owned_groups_preview,
+            group_memberships_count=len(gm_rows),
+        )
+
+    @classmethod
+    async def force_remove_user(
+        cls,
+        db: AsyncSession,
+        *,
+        admin_user: User,
+        target_user_id: str,
+        data: AdminForceRemoveUserRequest,
+        header_idempotency_key: Optional[str] = None,
+        http_client_factory: Optional[Any] = None,
+    ) -> AdminForceRemoveUserResponse:
+        if target_user_id == admin_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Super Admin cannot forcibly remove their own account.",
+            )
+        idem_key = (header_idempotency_key or data.idempotency_key or "").strip() or None
+        existing_audit = await cls._check_idempotency(
+            db,
+            idempotency_key=idem_key,
+            target_user_id=target_user_id,
+            expected_actions=("ADMIN_FORCED_USER_REMOVAL",),
+        )
+        if existing_audit is not None:
+            return AdminForceRemoveUserResponse(
+                message="Forced account removal already applied (idempotent replay).",
+                idempotent_replay=True,
+                user_id=target_user_id,
+                status="anonymized_and_deleted",
+                audit_log=_serialize_audit(existing_audit),
+            )
+
+        target_user = await cls._lock_target_user(db, target_user_id)
+        if cls._is_target_protected_super_admin(target_user, admin_user):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Protected Super Admin accounts cannot be forcibly removed.",
+            )
+        if cls._is_anonymized_deleted_user(target_user):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Target user account has already been deleted and anonymized.",
+            )
+
+        now_utc = datetime.now(timezone.utc)
+        preview = await cls.get_force_remove_preview(
+            db, admin_user=admin_user, target_user_id=target_user.id
+        )
+        target_email_snapshot = target_user.email
+        prev_snapshot = {
+            "email": target_email_snapshot,
+            "full_name": target_user.full_name,
+            "is_active": bool(target_user.is_active),
+            "unresolved_balances": [b.model_dump() for b in preview.unresolved_balances],
+            "owned_groups_resolved": [g.model_dump() for g in preview.owned_groups],
+        }
+
+        grants_res = (
+            await db.execute(
+                select(AdminSubscriptionGrant).where(
+                    AdminSubscriptionGrant.user_id == target_user.id,
+                    AdminSubscriptionGrant.revoked_at.is_(None),
+                )
+            )
+        ).scalars().all()
+        for grant in grants_res:
+            grant.revoked_at = now_utc
+            grant.revoked_by = admin_user.id
+            grant.revoked_by_email = admin_user.email
+            grant.revoke_reason = f"Forced account removal: {data.reason}"
+            grant.updated_at = now_utc
+
+        del_result = await PrivacyService.delete_and_anonymize_user(
+            db,
+            target_user,
+            force_admin_removal=True,
+            http_client_factory=http_client_factory,
+        )
+
+        audit_log = AdminAuditLog(
+            id=str(uuid.uuid4()),
+            acting_admin_id=admin_user.id,
+            acting_admin_email=admin_user.email,
+            target_user_id=target_user.id,
+            target_email_snapshot=target_email_snapshot,
+            action_type="ADMIN_FORCED_USER_REMOVAL",
+            previous_state_json=json.dumps(prev_snapshot),
+            new_state_json=json.dumps({
+                "status": del_result.get("status", "anonymized_and_deleted"),
+                "ledger_preserved": True,
+                "storage_deleted_count": del_result.get("storage_deleted_count", 0),
+                "auth_user_deleted": del_result.get("auth_user_deleted", False),
+            }),
+            reason=data.reason,
+            idempotency_key=idem_key,
+            created_at=now_utc,
+        )
+        db.add(audit_log)
+        await db.commit()
+
+        return AdminForceRemoveUserResponse(
+            message="User account forcibly removed, ownership transferred cleanly, and historical ledger preserved.",
+            idempotent_replay=False,
+            user_id=target_user.id,
+            status=str(del_result.get("status", "anonymized_and_deleted")),
+            storage_deleted_count=int(del_result.get("storage_deleted_count", 0)),
+            auth_user_deleted=bool(del_result.get("auth_user_deleted", False)),
             audit_log=_serialize_audit(audit_log),
         )
 

@@ -141,6 +141,21 @@ class GroupRepository {
     return res is Map<String, dynamic> && res['removed'] == true;
   }
 
+  Future<bool> transferGroupOwnership({
+    required String groupId,
+    required String newOwnerUserId,
+    String demoteCurrentOwnerTo = 'ADMIN',
+  }) async {
+    final res = await apiClient.post(
+      ApiConstants.transferGroupOwnership(groupId),
+      data: {
+        'new_owner_user_id': newOwnerUserId,
+        'demote_current_owner_to': demoteCurrentOwnerTo,
+      },
+    );
+    return res is Map<String, dynamic> && res['transferred'] == true;
+  }
+
   Future<List<GroupInvitationModel>> listMyPendingInvitations() async {
     final res = await apiClient.get(ApiConstants.pendingInvitations);
     final list = res as List<dynamic>? ?? [];

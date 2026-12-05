@@ -618,6 +618,17 @@ void main() {
         });
         await tester.pumpAndSettle();
         expect(tester.widget<NavigationBar>(navBarFinder).selectedIndex, 0);
+
+        // Group invitation deep-link `/invitations/{id}` opens Notifications/Invitations panel
+        // even when `group_id` is included in FCM payload data.
+        PushNotificationService.dispatchNotificationTap('/invitations/inv_99', const {
+          'notification_type': 'GROUP_INVITATION_SENT',
+          'deep_link': '/invitations/inv_99',
+          'invitation_id': 'inv_99',
+          'group_id': 'grp_unjoined',
+        });
+        await tester.pumpAndSettle();
+        expect(find.byType(NotificationsScreen), findsOneWidget);
       },
     );
 

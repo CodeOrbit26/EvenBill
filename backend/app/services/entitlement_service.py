@@ -933,6 +933,30 @@ class EntitlementService:
         monthly_price = config["pro_price_monthly_usd"]
         annual_price = config["pro_price_annual_usd"]
 
+        pending_pro_notice = None
+        if is_pro:
+            from app.models.notification import Notification
+            from app.services.notification_service import NotificationType
+
+            pro_notif_res = await db.execute(
+                select(Notification)
+                .where(
+                    Notification.recipient_user_id == user.id,
+                    Notification.notification_type == NotificationType.PRO_GRANTED,
+                    Notification.is_read == False,
+                )
+                .order_by(Notification.created_at.desc())
+                .limit(1)
+            )
+            pro_notif = pro_notif_res.scalar_one_or_none()
+            if pro_notif is not None:
+                pending_pro_notice = {
+                    "notification_id": pro_notif.id,
+                    "title": pro_notif.title,
+                    "body": pro_notif.body,
+                    "created_at": pro_notif.created_at.isoformat(),
+                }
+
         return {
             "plan": plan,
             "is_pro": is_pro,
@@ -944,6 +968,7 @@ class EntitlementService:
             "entitlement_source": details["entitlement_source"],
             "is_lifetime": details["is_lifetime"],
             "expires_at": expires_at.isoformat() if expires_at else None,
+            "pending_pro_grant_notice": pending_pro_notice,
             "subscription_defaults": {
                 "default_duration_preset": config["default_grant_duration_preset"],
                 "available_duration_presets": config["duration_presets"],

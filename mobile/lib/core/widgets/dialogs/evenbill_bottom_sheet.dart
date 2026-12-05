@@ -260,7 +260,9 @@ Future<bool> showEvenBillConfirmationSheet({
                     onPressed: () => Navigator.of(ctx).pop(true),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: buttonColor,
-                      foregroundColor: Colors.white,
+                      foregroundColor: isDestructive
+                          ? (isDark ? AppColors.darkBackground : Colors.white)
+                          : AppColors.onAccent(isDark),
                       elevation: 0,
                       shape: RoundedRectangleBorder(
                         borderRadius: AppRadius.roundedMd,

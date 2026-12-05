@@ -185,7 +185,9 @@ class _SplitPresetPickerModalState extends State<SplitPresetPickerModal> {
           const SizedBox(height: AppSpacing.xs),
           Text(
             'Apply saved group split ratios in one tap or create default presets.',
-            style: AppTypography.bodySmall(),
+            style: AppTypography.bodySmall(
+              Theme.of(context).brightness == Brightness.dark,
+            ),
           ),
           const SizedBox(height: AppSpacing.md),
           Expanded(

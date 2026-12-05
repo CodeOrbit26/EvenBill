@@ -130,6 +130,19 @@ class GroupMemberAdd(BaseModel):
         return v
 
 
+class GroupOwnershipTransferRequest(BaseModel):
+    new_owner_user_id: str = Field(..., min_length=1, max_length=64)
+    demote_current_owner_to: str = Field(default="ADMIN", max_length=16)
+
+    @field_validator("demote_current_owner_to")
+    @classmethod
+    def validate_target_role(cls, v: str) -> str:
+        clean = (v or "ADMIN").strip().upper()
+        if clean not in ("ADMIN", "MEMBER"):
+            raise ValueError("demote_current_owner_to must be 'ADMIN' or 'MEMBER'")
+        return clean
+
+
 class GroupMemberResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

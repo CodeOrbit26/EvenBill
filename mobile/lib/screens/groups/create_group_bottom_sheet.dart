@@ -55,7 +55,7 @@ Future<GroupModel?> showCreateGroupModal({
                     height: 4,
                     margin: const EdgeInsets.only(bottom: 16),
                     decoration: BoxDecoration(
-                      color: Colors.grey.withOpacity(0.3),
+                      color: AppColors.borderCol(isDark),
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
@@ -273,12 +273,12 @@ Future<GroupModel?> showCreateGroupModal({
                             }
                           },
                     child: isSubmitting
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 22,
                             height: 22,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: Colors.white,
+                              color: AppColors.onAccent(isDark),
                             ),
                           )
                         : const Text(

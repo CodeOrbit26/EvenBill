@@ -181,7 +181,9 @@ def test_push_service_loads_raw_multiline_base64_and_path_credentials(tmp_path):
         patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_PATH", None),
         patch("app.services.push_service.settings.FCM_PROJECT_ID", "evenbill-5728f"),
     ):
-        assert PushService.is_push_configured() is True
+        # Before OAuth token exchange succeeds, file/JSON alone must NOT report active
+        assert PushService._load_credentials() is not None
+        assert PushService.is_push_configured() is False
 
     # 3. File path loading + invalid type rejection
     sa_file = tmp_path / "sa.json"
@@ -193,7 +195,9 @@ def test_push_service_loads_raw_multiline_base64_and_path_credentials(tmp_path):
         patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_PATH", str(sa_file)),
         patch("app.services.push_service.settings.FCM_PROJECT_ID", None),
     ):
-        assert PushService.is_push_configured() is True
+        loaded_from_file = PushService._load_credentials()
+        assert loaded_from_file is not None
+        assert loaded_from_file["project_id"] == "evenbill-5728f"
 
     bad_file = tmp_path / "oauth_client.json"
     bad_file.write_text(json.dumps({**sa, "type": "authorized_user"}), encoding="utf-8")
@@ -266,9 +270,15 @@ async def test_push_service_retries_on_401_and_extracts_fcm_error_codes():
     assert len([u for u in post_calls if "evenbill-5728f/messages:send" in u]) == 2
 
 
-def test_push_service_precedence_secret_file_fallback_and_safe_diagnostics(tmp_path):
+@pytest.mark.asyncio
+async def test_push_service_precedence_secret_file_fallback_and_safe_diagnostics(tmp_path):
+    import httpx
+
     sa_primary = _ephemeral_sa_dict("evenbill-5728f")
     sa_wrong = _ephemeral_sa_dict("other-project-123")
+
+    def _ok_oauth(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"access_token": "mock_prec_token", "expires_in": 3600})
 
     # 1. Explicit FIREBASE_SERVICE_ACCOUNT_PATH takes precedence over broken OR mismatched JSON
     secret_file = tmp_path / "firebase-service-account.json"
@@ -282,8 +292,10 @@ def test_push_service_precedence_secret_file_fallback_and_safe_diagnostics(tmp_p
         patch("app.services.push_service.settings.FCM_PROJECT_ID", "evenbill-5728f"),
         patch.object(PushService, "_WELL_KNOWN_SECRET_FILES", ()),
     ):
-        diag = PushService.diagnose_configuration()
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_ok_oauth)) as client:
+            diag = await PushService.initialize_on_startup(client=client)
         assert diag["active"] is True
+        assert diag["fcm_auth_initialized"] is True
         assert diag["loaded_source"] == "FIREBASE_SERVICE_ACCOUNT_PATH"
         assert diag["resolved_project_id"] == "evenbill-5728f"
         assert "BEGIN" not in json.dumps(diag)
@@ -301,7 +313,8 @@ def test_push_service_precedence_secret_file_fallback_and_safe_diagnostics(tmp_p
         patch("app.services.push_service.settings.FCM_PROJECT_ID", "evenbill-5728f"),
         patch.object(PushService, "_WELL_KNOWN_SECRET_FILES", (str(render_secret),)),
     ):
-        diag2 = PushService.diagnose_configuration()
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_ok_oauth)) as client:
+            diag2 = await PushService.initialize_on_startup(client=client)
         assert diag2["active"] is True
         assert diag2["loaded_source"] == f"SECRET_FILE({render_secret})"
         assert diag2["resolved_project_id"] == "evenbill-5728f"
@@ -331,7 +344,8 @@ def test_push_service_precedence_secret_file_fallback_and_safe_diagnostics(tmp_p
         patch("app.services.push_service.settings.FCM_PROJECT_ID", "evenbill-5728f"),
         patch.object(PushService, "_WELL_KNOWN_SECRET_FILES", (str(render_secret),)),
     ):
-        diag4 = PushService.diagnose_configuration()
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_ok_oauth)) as client:
+            diag4 = await PushService.initialize_on_startup(client=client)
         assert diag4["active"] is True
         assert diag4["loaded_source"] == f"SECRET_FILE({render_secret})"
         assert diag4["resolved_project_id"] == "evenbill-5728f"

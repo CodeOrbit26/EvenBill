@@ -12,9 +12,15 @@ from app.core.rate_limit import rate_limit
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.admin import (
+    AdminForceRemovePreviewResponse,
+    AdminForceRemoveUserRequest,
+    AdminForceRemoveUserResponse,
     AdminOverviewResponse,
+    AdminReactivateUserRequest,
     AdminSubscriptionActionResponse,
     AdminSubscriptionDetail,
+    AdminSuspendUserRequest,
+    AdminUserAccountActionResponse,
     AdminUserDetail,
     ExtendProRequest,
     GrantProRequest,
@@ -167,6 +173,113 @@ async def revoke_user_pro(
     db: AsyncSession = Depends(get_db),
 ):
     result = await AdminService.revoke_pro(
+        db,
+        admin_user=admin_user,
+        target_user_id=user_id,
+        data=data,
+        header_idempotency_key=idempotency_key,
+    )
+    return APIResponse(data=result)
+
+
+@router.post(
+    "/users/{user_id}/suspend",
+    response_model=APIResponse[AdminUserAccountActionResponse],
+    dependencies=[
+        Depends(
+            rate_limit(
+                max_requests=20,
+                window_seconds=60,
+                scope="admin_account_lifecycle_mutation",
+            )
+        )
+    ],
+)
+async def suspend_user_account(
+    user_id: str,
+    data: AdminSuspendUserRequest,
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+    admin_user: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await AdminService.suspend_user(
+        db,
+        admin_user=admin_user,
+        target_user_id=user_id,
+        data=data,
+        header_idempotency_key=idempotency_key,
+    )
+    return APIResponse(data=result)
+
+
+@router.post(
+    "/users/{user_id}/reactivate",
+    response_model=APIResponse[AdminUserAccountActionResponse],
+    dependencies=[
+        Depends(
+            rate_limit(
+                max_requests=20,
+                window_seconds=60,
+                scope="admin_account_lifecycle_mutation",
+            )
+        )
+    ],
+)
+async def reactivate_user_account(
+    user_id: str,
+    data: AdminReactivateUserRequest,
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+    admin_user: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await AdminService.reactivate_user(
+        db,
+        admin_user=admin_user,
+        target_user_id=user_id,
+        data=data,
+        header_idempotency_key=idempotency_key,
+    )
+    return APIResponse(data=result)
+
+
+@router.get(
+    "/users/{user_id}/removal-preview",
+    response_model=APIResponse[AdminForceRemovePreviewResponse],
+)
+async def preview_force_remove_user(
+    user_id: str,
+    admin_user: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await AdminService.get_force_remove_preview(
+        db,
+        admin_user=admin_user,
+        target_user_id=user_id,
+    )
+    return APIResponse(data=result)
+
+
+@router.post(
+    "/users/{user_id}/force-remove",
+    response_model=APIResponse[AdminForceRemoveUserResponse],
+    dependencies=[
+        Depends(
+            rate_limit(
+                max_requests=10,
+                window_seconds=60,
+                scope="admin_force_remove_mutation",
+            )
+        )
+    ],
+)
+async def force_remove_user_account(
+    user_id: str,
+    data: AdminForceRemoveUserRequest,
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+    admin_user: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await AdminService.force_remove_user(
         db,
         admin_user=admin_user,
         target_user_id=user_id,

@@ -20,16 +20,18 @@ class AboutEvenBillScreen extends StatefulWidget {
 
 class _AboutEvenBillScreenState extends State<AboutEvenBillScreen> {
   String _versionLabel = '1.0.0';
-  String _buildNumber = '1';
+
+  String _cleanVersion(String raw) {
+    final clean = raw.trim().split('+').first.trim();
+    return clean.isEmpty ? '1.0.0' : clean;
+  }
 
   @override
   void initState() {
     super.initState();
     if (widget.fallbackVersion != null &&
-        widget.fallbackVersion!.contains('+')) {
-      final parts = widget.fallbackVersion!.split('+');
-      _versionLabel = parts.first;
-      _buildNumber = parts.last;
+        widget.fallbackVersion!.trim().isNotEmpty) {
+      _versionLabel = _cleanVersion(widget.fallbackVersion!);
     }
     _loadPackageInfo();
   }
@@ -40,8 +42,7 @@ class _AboutEvenBillScreenState extends State<AboutEvenBillScreen> {
       if (!mounted) return;
       if (info.version.isNotEmpty) {
         setState(() {
-          _versionLabel = info.version;
-          _buildNumber = info.buildNumber.isNotEmpty ? info.buildNumber : '1';
+          _versionLabel = _cleanVersion(info.version);
         });
       }
     } catch (_) {
@@ -93,7 +94,7 @@ class _AboutEvenBillScreenState extends State<AboutEvenBillScreen> {
                       alignment: WrapAlignment.center,
                       children: [
                         SettingsStatusPill(
-                          label: 'Version $_versionLabel (Build $_buildNumber)',
+                          label: 'EvenBill v$_versionLabel',
                           color: accent,
                         ),
                         SettingsStatusPill(
@@ -161,7 +162,7 @@ class _AboutEvenBillScreenState extends State<AboutEvenBillScreen> {
           ),
           const SizedBox(height: 28),
           Text(
-            'Made with care by Abhay',
+            'Made in India',
             textAlign: TextAlign.center,
             style: AppTypography.bodyMedium(isDark).copyWith(
               fontWeight: FontWeight.w600,

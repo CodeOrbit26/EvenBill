@@ -168,6 +168,37 @@ class AdminAuditLogModel {
   }
 }
 
+class AdminUserGroupMembershipModel {
+  final String groupId;
+  final String groupName;
+  final String role;
+  final bool isActive;
+  final bool isArchived;
+  final DateTime joinedAt;
+
+  const AdminUserGroupMembershipModel({
+    required this.groupId,
+    required this.groupName,
+    required this.role,
+    required this.isActive,
+    required this.isArchived,
+    required this.joinedAt,
+  });
+
+  factory AdminUserGroupMembershipModel.fromJson(Map<String, dynamic> json) {
+    return AdminUserGroupMembershipModel(
+      groupId: json['group_id']?.toString() ?? '',
+      groupName: json['group_name']?.toString() ?? 'Group',
+      role: json['role']?.toString() ?? 'MEMBER',
+      isActive: json['is_active'] as bool? ?? true,
+      isArchived: json['is_archived'] as bool? ?? false,
+      joinedAt:
+          DateTime.tryParse(json['joined_at']?.toString() ?? '') ??
+          DateTime.now().toUtc(),
+    );
+  }
+}
+
 class AdminUserSummaryModel {
   final String id;
   final String email;
@@ -177,6 +208,9 @@ class AdminUserSummaryModel {
   final bool isActive;
   final bool isVerified;
   final bool isSuperAdmin;
+  final bool isSuspended;
+  final DateTime? suspendedAt;
+  final String? suspensionReason;
   final String plan;
   final bool isPro;
   final String subscriptionStatus;
@@ -197,6 +231,9 @@ class AdminUserSummaryModel {
     required this.isActive,
     required this.isVerified,
     required this.isSuperAdmin,
+    this.isSuspended = false,
+    this.suspendedAt,
+    this.suspensionReason,
     required this.plan,
     required this.isPro,
     required this.subscriptionStatus,
@@ -219,6 +256,11 @@ class AdminUserSummaryModel {
       isActive: json['is_active'] as bool? ?? true,
       isVerified: json['is_verified'] as bool? ?? false,
       isSuperAdmin: json['is_super_admin'] as bool? ?? false,
+      isSuspended: json['is_suspended'] as bool? ?? false,
+      suspendedAt: json['suspended_at'] != null
+          ? DateTime.tryParse(json['suspended_at'].toString())
+          : null,
+      suspensionReason: json['suspension_reason']?.toString(),
       plan: json['plan']?.toString() ?? 'FREE',
       isPro: json['is_pro'] as bool? ?? false,
       subscriptionStatus: json['subscription_status']?.toString() ?? 'FREE',
@@ -250,6 +292,11 @@ class AdminUserDetailModel {
   final bool isActive;
   final bool isVerified;
   final bool isSuperAdmin;
+  final bool isSuspended;
+  final DateTime? suspendedAt;
+  final String? suspendedBy;
+  final String? suspendedByEmail;
+  final String? suspensionReason;
   final String plan;
   final bool isPro;
   final String subscriptionStatus;
@@ -265,6 +312,7 @@ class AdminUserDetailModel {
   final AdminSubscriptionGrantModel? latestAdminGrant;
   final AdminPaidSubscriptionModel? activePaidSubscription;
   final List<AdminSubscriptionGrantModel> grantHistory;
+  final List<AdminUserGroupMembershipModel> groupMemberships;
   final List<AdminAuditLogModel> recentAuditLogs;
   final DateTime createdAt;
   final DateTime? lastModifiedAt;
@@ -280,6 +328,11 @@ class AdminUserDetailModel {
     required this.isActive,
     required this.isVerified,
     required this.isSuperAdmin,
+    this.isSuspended = false,
+    this.suspendedAt,
+    this.suspendedBy,
+    this.suspendedByEmail,
+    this.suspensionReason,
     required this.plan,
     required this.isPro,
     required this.subscriptionStatus,
@@ -295,6 +348,7 @@ class AdminUserDetailModel {
     this.latestAdminGrant,
     this.activePaidSubscription,
     this.grantHistory = const [],
+    this.groupMemberships = const [],
     this.recentAuditLogs = const [],
     required this.createdAt,
     this.lastModifiedAt,
@@ -312,6 +366,13 @@ class AdminUserDetailModel {
       isActive: json['is_active'] as bool? ?? true,
       isVerified: json['is_verified'] as bool? ?? false,
       isSuperAdmin: json['is_super_admin'] as bool? ?? false,
+      isSuspended: json['is_suspended'] as bool? ?? false,
+      suspendedAt: json['suspended_at'] != null
+          ? DateTime.tryParse(json['suspended_at'].toString())
+          : null,
+      suspendedBy: json['suspended_by']?.toString(),
+      suspendedByEmail: json['suspended_by_email']?.toString(),
+      suspensionReason: json['suspension_reason']?.toString(),
       plan: json['plan']?.toString() ?? 'FREE',
       isPro: json['is_pro'] as bool? ?? false,
       subscriptionStatus: json['subscription_status']?.toString() ?? 'FREE',
@@ -354,6 +415,15 @@ class AdminUserDetailModel {
             ),
           )
           .toList(),
+      groupMemberships:
+          (json['group_memberships'] as List<dynamic>? ?? const [])
+              .whereType<Map>()
+              .map(
+                (item) => AdminUserGroupMembershipModel.fromJson(
+                  Map<String, dynamic>.from(item),
+                ),
+              )
+              .toList(),
       recentAuditLogs: (json['recent_audit_logs'] as List<dynamic>? ?? const [])
           .whereType<Map>()
           .map(
@@ -722,6 +792,190 @@ class PaginatedAdminAuditLogsModel {
       limit: (json['limit'] as num?)?.toInt() ?? 25,
       offset: (json['offset'] as num?)?.toInt() ?? 0,
       hasMore: json['has_more'] as bool? ?? false,
+    );
+  }
+}
+
+class AdminUserAccountActionResultModel {
+  final String message;
+  final bool idempotentReplay;
+  final AdminUserDetailModel user;
+  final AdminAuditLogModel? auditLog;
+
+  const AdminUserAccountActionResultModel({
+    required this.message,
+    this.idempotentReplay = false,
+    required this.user,
+    this.auditLog,
+  });
+
+  factory AdminUserAccountActionResultModel.fromJson(Map<String, dynamic> json) {
+    return AdminUserAccountActionResultModel(
+      message: json['message']?.toString() ?? 'Account updated.',
+      idempotentReplay: json['idempotent_replay'] as bool? ?? false,
+      user: AdminUserDetailModel.fromJson(
+        Map<String, dynamic>.from(json['user'] as Map),
+      ),
+      auditLog: json['audit_log'] is Map
+          ? AdminAuditLogModel.fromJson(
+              Map<String, dynamic>.from(json['audit_log'] as Map),
+            )
+          : null,
+    );
+  }
+}
+
+class AdminForceRemoveUnresolvedBalanceItem {
+  final String scope;
+  final String? groupId;
+  final String? groupName;
+  final String? counterpartyName;
+  final double netBalance;
+  final String currency;
+
+  const AdminForceRemoveUnresolvedBalanceItem({
+    required this.scope,
+    this.groupId,
+    this.groupName,
+    this.counterpartyName,
+    required this.netBalance,
+    required this.currency,
+  });
+
+  factory AdminForceRemoveUnresolvedBalanceItem.fromJson(
+    Map<String, dynamic> json,
+  ) {
+    return AdminForceRemoveUnresolvedBalanceItem(
+      scope: json['scope']?.toString() ?? 'GROUP',
+      groupId: json['group_id']?.toString(),
+      groupName: json['group_name']?.toString(),
+      counterpartyName: json['counterparty_name']?.toString(),
+      netBalance: (json['net_balance'] as num?)?.toDouble() ?? 0.0,
+      currency: json['currency']?.toString() ?? 'USD',
+    );
+  }
+}
+
+class AdminForceRemoveOwnedGroupPreview {
+  final String groupId;
+  final String groupName;
+  final int activeMemberCount;
+  final String? successorName;
+  final String? successorEmail;
+  final String resolutionAction;
+
+  const AdminForceRemoveOwnedGroupPreview({
+    required this.groupId,
+    required this.groupName,
+    required this.activeMemberCount,
+    this.successorName,
+    this.successorEmail,
+    required this.resolutionAction,
+  });
+
+  factory AdminForceRemoveOwnedGroupPreview.fromJson(
+    Map<String, dynamic> json,
+  ) {
+    return AdminForceRemoveOwnedGroupPreview(
+      groupId: json['group_id']?.toString() ?? '',
+      groupName: json['group_name']?.toString() ?? 'Group',
+      activeMemberCount: (json['active_member_count'] as num?)?.toInt() ?? 0,
+      successorName: json['successor_name']?.toString(),
+      successorEmail: json['successor_email']?.toString(),
+      resolutionAction:
+          json['resolution_action']?.toString() ?? 'TRANSFER_OWNERSHIP',
+    );
+  }
+}
+
+class AdminForceRemovePreviewModel {
+  final String userId;
+  final String email;
+  final String fullName;
+  final bool canForceRemove;
+  final String? blockReason;
+  final bool hasActivePaidSubscription;
+  final List<AdminForceRemoveUnresolvedBalanceItem> unresolvedBalances;
+  final List<AdminForceRemoveOwnedGroupPreview> ownedGroups;
+  final int groupMembershipsCount;
+
+  const AdminForceRemovePreviewModel({
+    required this.userId,
+    required this.email,
+    required this.fullName,
+    required this.canForceRemove,
+    this.blockReason,
+    this.hasActivePaidSubscription = false,
+    this.unresolvedBalances = const [],
+    this.ownedGroups = const [],
+    this.groupMembershipsCount = 0,
+  });
+
+  factory AdminForceRemovePreviewModel.fromJson(Map<String, dynamic> json) {
+    return AdminForceRemovePreviewModel(
+      userId: json['user_id']?.toString() ?? '',
+      email: json['email']?.toString() ?? '',
+      fullName: json['full_name']?.toString() ?? 'User',
+      canForceRemove: json['can_force_remove'] as bool? ?? false,
+      blockReason: json['block_reason']?.toString(),
+      hasActivePaidSubscription:
+          json['has_active_paid_subscription'] as bool? ?? false,
+      unresolvedBalances:
+          (json['unresolved_balances'] as List<dynamic>? ?? const [])
+              .whereType<Map>()
+              .map(
+                (item) => AdminForceRemoveUnresolvedBalanceItem.fromJson(
+                  Map<String, dynamic>.from(item),
+                ),
+              )
+              .toList(),
+      ownedGroups: (json['owned_groups'] as List<dynamic>? ?? const [])
+          .whereType<Map>()
+          .map(
+            (item) => AdminForceRemoveOwnedGroupPreview.fromJson(
+              Map<String, dynamic>.from(item),
+            ),
+          )
+          .toList(),
+      groupMembershipsCount:
+          (json['group_memberships_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class AdminForceRemoveResultModel {
+  final String message;
+  final bool idempotentReplay;
+  final String userId;
+  final String status;
+  final int storageDeletedCount;
+  final bool authUserDeleted;
+  final AdminAuditLogModel? auditLog;
+
+  const AdminForceRemoveResultModel({
+    required this.message,
+    this.idempotentReplay = false,
+    required this.userId,
+    required this.status,
+    this.storageDeletedCount = 0,
+    this.authUserDeleted = false,
+    this.auditLog,
+  });
+
+  factory AdminForceRemoveResultModel.fromJson(Map<String, dynamic> json) {
+    return AdminForceRemoveResultModel(
+      message: json['message']?.toString() ?? 'Account forcibly removed.',
+      idempotentReplay: json['idempotent_replay'] as bool? ?? false,
+      userId: json['user_id']?.toString() ?? '',
+      status: json['status']?.toString() ?? 'anonymized_and_deleted',
+      storageDeletedCount:
+          (json['storage_deleted_count'] as num?)?.toInt() ?? 0,
+      authUserDeleted: json['auth_user_deleted'] as bool? ?? false,
+      auditLog: json['audit_log'] is Map
+          ? AdminAuditLogModel.fromJson(
+              Map<String, dynamic>.from(json['audit_log'] as Map),
+            )
+          : null,
     );
   }
 }

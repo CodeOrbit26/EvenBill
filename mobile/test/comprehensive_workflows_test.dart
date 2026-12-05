@@ -74,7 +74,9 @@ void main() {
     final container = ProviderContainer();
     addTearDown(container.dispose);
 
-    expect(container.read(themeModeProvider), ThemeMode.light);
+    expect(container.read(themeModeProvider), ThemeMode.system);
+    expect(parseThemeModeName(null), ThemeMode.system);
+    expect(parseThemeModeName(''), ThemeMode.system);
 
     await container
         .read(themeModeProvider.notifier)
