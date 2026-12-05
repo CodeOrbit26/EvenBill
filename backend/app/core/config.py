@@ -189,8 +189,9 @@ class Settings(BaseSettings):
         default="gemini-2.5-flash-native-audio-preview-12-2025",
         validation_alias="GEMINI_LIVE_MODEL",
     )
+    # Use active Gemini 3.5 Flash-Lite for Phase 2 REST extraction; gemini-2.5-flash returned 404 after Dec 2026 deprecation.
     GEMINI_VOICE_INTELLIGENCE_MODEL: str = Field(
-        default="gemini-2.5-flash",
+        default="gemini-3.5-flash-lite",
         validation_alias="GEMINI_VOICE_INTELLIGENCE_MODEL",
     )
     GEMINI_VOICE_NAME: str = Field(

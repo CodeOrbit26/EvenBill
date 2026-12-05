@@ -324,6 +324,7 @@ async def test_gemini_phase2_structured_extraction_and_errors(
         captured_requests.append(request)
         body = json.loads(request.content.decode("utf-8"))
         user_ctx = json.loads(body["contents"][0]["parts"][0]["text"])
+        assert request.url.path == f"/v1beta/models/{settings.GEMINI_VOICE_INTELLIGENCE_MODEL}:generateContent"
         assert "key=" not in str(request.url)
         assert request.headers.get("x-goog-api-key") == gemini_secret
         assert body["generationConfig"]["responseMimeType"] == "application/json"
@@ -815,3 +816,56 @@ async def test_voice_diagnostics_direct_probes_and_compact_format(monkeypatch):
     compact_loc = voice_diagnostics.format_compact_diagnostics(sample_diag)
     assert len(compact_loc) <= 235
     assert "reg=singapore|4=74.220.52.132(SG/Singapore)|6=no|m=400|r4=400/400|w=1007" == compact_loc
+
+
+@pytest.mark.asyncio
+async def test_gemini_voice_preserves_pro_entitlement_and_active_model_default(
+    client: AsyncClient,
+    monkeypatch,
+):
+    """Default Phase 2 REST model uses active Gemini model and Pro entitlement stays strictly enforced."""
+    assert settings.GEMINI_VOICE_INTELLIGENCE_MODEL == "gemini-3.5-flash-lite"
+
+    monkeypatch.setattr(settings, "VOICE_PROVIDER", "gemini")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", None)
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "AIzaSyEntitlementCheckKey1234567890")
+
+    free_user = await _register_user(
+        client,
+        email="gem_free_locked@evenbill.app",
+        full_name="Free User",
+        pro=False,
+    )
+    pro_user = await _register_user(
+        client,
+        email="gem_pro_allowed@evenbill.app",
+        full_name="Pro User",
+        pro=True,
+    )
+
+    # Free user cannot initialize a Gemini voice session
+    free_resp = await client.post("/api/v1/voice/sessions", headers=free_user["headers"], json={})
+    assert free_resp.status_code == 403
+
+    # Pro user initializes a Gemini Live session cleanly
+    pro_resp = await client.post("/api/v1/voice/sessions", headers=pro_user["headers"], json={})
+    assert pro_resp.status_code == 201
+    sess_data = pro_resp.json()["data"]
+
+    # Free user cannot connect to even another user's or any stream WebSocket (entitlement + ownership gate)
+    free_ws = _AsgiWebSocketClient(
+        sess_data["stream_url"],
+        headers={
+            "Authorization": f"Bearer {free_user['token']}",
+            "X-Voice-Session-Token": sess_data["client_secret"],
+        },
+    )
+    assert await free_ws.connect() is False
+    await free_ws.close()
+
+    # Unauthenticated Phase 2 turns endpoint remains fail-closed
+    unauth_turn = await client.post(
+        f"/api/v1/voice/sessions/{sess_data['session_id']}/turns",
+        json={"utterance": "Dinner 500 with Rahul"},
+    )
+    assert unauth_turn.status_code == 401

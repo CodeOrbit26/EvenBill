@@ -1,0 +1,86 @@
+# Isolated Render Staging Blueprint for EvenBill API
+# IMPORTANT:
+#   - Deploys ONLY a separate staging service (`evenbill-api-staging`) and staging Redis
+#     (`evenbill-redis-staging`) in Virginia (US East), leaving the existing Singapore
+#     production service (`evenbill-api`) untouched.
+#   - NEVER point `DATABASE_URL` or `SUPABASE_*` in this Blueprint to production (`aniqkrmuurmhwxkiahxv`).
+
+services:
+  - type: keyvalue
+    name: evenbill-redis-staging
+    region: virginia
+    plan: free
+    ipAllowList: []
+
+  - type: web
+    name: evenbill-api-staging
+    runtime: docker
+    region: virginia
+    plan: starter
+    branch: main
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: ENVIRONMENT
+        value: staging
+      - key: PROJECT_NAME
+        value: "EvenBill (Staging)"
+      - key: PORT
+        value: "8000"
+      - key: UVICORN_WORKERS
+        value: "2"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        value: '["https://evenbill-api-staging.onrender.com"]'
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: evenbill-redis-staging
+          property: connectionString
+      - key: REDIS_REQUIRED
+        value: "true"
+      - key: REDIS_KEY_PREFIX
+        value: evenbill_stg
+      - key: REDIS_MAX_CONNECTIONS
+        value: "8"
+      - key: RATE_LIMIT_FAIL_CLOSED
+        value: "true"
+      - key: VOICE_PROVIDER
+        value: gemini
+      - key: VOICE_ASSISTANT_ENABLED
+        value: "true"
+      - key: VOICE_REQUIRE_SHARED_REDIS
+        value: "true"
+      - key: GEMINI_LIVE_MODEL
+        value: gemini-2.5-flash-native-audio-preview-12-2025
+      - key: GEMINI_VOICE_INTELLIGENCE_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_VOICE_NAME
+        value: Aoede
+      - key: STORAGE_PROVIDER
+        value: LOCAL
+      - key: STORAGE_LOCAL_DIR
+        value: /tmp/evenbill_private_storage
+      - key: EMAIL_PROVIDER
+        value: MOCK
+      - key: PUSH_NOTIFICATIONS_ENABLED
+        value: "false"
+      # Isolated Staging Database & Auth (MUST NOT use production Supabase `aniqkrmuurmhwxkiahxv`)
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_JWT_SECRET
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      # Google Sign-In Client & Gemini Server API Key
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
