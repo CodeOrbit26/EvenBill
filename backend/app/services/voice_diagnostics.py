@@ -117,7 +117,11 @@ async def _lookup_ip_geo(ip: Optional[str]) -> Dict[str, Any]:
     if not ip:
         return {"ok": False, "error": "no_ip"}
     async with httpx.AsyncClient(timeout=4.5) as client:
-        for url in (f"https://ipwho.is/{ip}", f"https://ipapi.co/{ip}/json/"):
+        for url in (
+            f"https://ipinfo.io/{ip}/json",
+            f"https://ipwho.is/{ip}",
+            f"https://ipapi.co/{ip}/json/",
+        ):
             try:
                 resp = await client.get(url)
                 if resp.status_code != 200:
@@ -131,8 +135,11 @@ async def _lookup_ip_geo(ip: Optional[str]) -> Dict[str, Any]:
                 return {
                     "ok": True,
                     "ip": ip,
+                    "hostname": data.get("hostname"),
                     "country": data.get("country") or data.get("country_name"),
-                    "country_code": data.get("country_code"),
+                    "country_code": data.get("country_code") or (
+                        data.get("country") if len(str(data.get("country") or "")) == 2 else None
+                    ),
                     "region": data.get("region"),
                     "city": data.get("city"),
                     "asn": conn.get("asn") or data.get("asn"),
@@ -438,11 +445,10 @@ async def run_gemini_network_diagnostics() -> Dict[str, Any]:
         rest_def,
         rest_v6,
         rest_35_lite,
-        rest_36,
-        rest_25_v1,
         ws_v4_cfg,
-        ws_38,
-        ws_31,
+        ws_v4_min,
+        ws_def,
+        ws_v6_min,
     ) = await asyncio.gather(
         _probe_models_api(api_key),
         _probe_single_model_get(api_key, settings.GEMINI_LIVE_MODEL),
@@ -451,12 +457,24 @@ async def run_gemini_network_diagnostics() -> Dict[str, Any]:
         _probe_generate_content(api_key, local_address=None),
         _probe_generate_content(api_key, local_address="::"),
         _probe_generate_content(api_key, local_address="0.0.0.0", model_override="gemini-3.5-flash-lite"),
-        _probe_generate_content(api_key, local_address="0.0.0.0", model_override="gemini-3.6-flash"),
-        _probe_generate_content(api_key, local_address="0.0.0.0", model_override="gemini-2.5-flash", api_version="v1"),
         _probe_live_ws_once(api_key, model=settings.GEMINI_LIVE_MODEL, family=socket.AF_INET, minimal=False),
-        _probe_live_ws_once(api_key, model="gemini-3.8-live", family=socket.AF_INET, minimal=True),
-        _probe_live_ws_once(api_key, model="gemini-3.1-flash-live-preview", family=socket.AF_INET, minimal=True),
+        _probe_live_ws_once(api_key, model=settings.GEMINI_LIVE_MODEL, family=socket.AF_INET, minimal=True),
+        _probe_live_ws_once(api_key, model=settings.GEMINI_LIVE_MODEL, family=0, minimal=True),
+        _probe_live_ws_once(api_key, model=settings.GEMINI_LIVE_MODEL, family=socket.AF_INET6, minimal=True),
     )
+
+    alt_ws = None
+    bidi_list = models_res.get("bidi_models") if isinstance(models_res, dict) else []
+    configured_res = normalize_gemini_model_resource(settings.GEMINI_LIVE_MODEL)
+    if isinstance(bidi_list, list):
+        alt_candidates = [m for m in bidi_list if m != configured_res]
+        if alt_candidates:
+            alt_ws = await _probe_live_ws_once(
+                api_key,
+                model=alt_candidates[0],
+                family=socket.AF_INET,
+                minimal=True,
+            )
 
     raw_report = {
         "runtime": runtime,
@@ -472,13 +490,13 @@ async def run_gemini_network_diagnostics() -> Dict[str, Any]:
                 "default": rest_def,
                 "ipv6": rest_v6,
                 "flash_35_lite": rest_35_lite,
-                "flash_36": rest_36,
-                "flash_25_v1": rest_25_v1,
             },
             "live_ws": {
                 "ipv4_configured": ws_v4_cfg,
-                "live_38": ws_38,
-                "live_31": ws_31,
+                "ipv4_minimal": ws_v4_min,
+                "default_minimal": ws_def,
+                "ipv6_minimal": ws_v6_min,
+                "alt_bidi_model": alt_ws,
             },
         },
     }
@@ -498,25 +516,31 @@ def _short_ws_tag(res: Optional[Dict[str, Any]]) -> str:
 
 
 def format_compact_diagnostics(diag: Dict[str, Any]) -> str:
-    """Produces a <=235-char sanitized Gemini API & model error breakdown without exposing keys."""
+    """Produces a <=235-char sanitized summary of diagnostics without exposing keys."""
+    rt = diag.get("runtime", {})
+    r_env = rt.get("render_env", {})
+    reg = str(
+        r_env.get("RENDER_REGION") or r_env.get("RENDER_SERVICE_NAME") or rt.get("hostname") or "?"
+    )[:14]
+    out_ip = diag.get("outbound_ip", {})
+    ip4 = (out_ip.get("ipv4") or {}).get("ip") or "none"
+    ip6_raw = str((out_ip.get("ipv6") or {}).get("ip") or "")
+    ip6_short = (
+        "no"
+        if not ip6_raw
+        else (f"{ip6_raw[:12]}..{ip6_raw[-4:]}" if len(ip6_raw) > 18 else ip6_raw)
+    )
+    g4 = diag.get("geolocation", {}).get("ipv4") or {}
+    geo = f"{g4.get('country_code') or '?'}/{str(g4.get('region') or '?')[:10]}"
     gem = diag.get("gemini", {})
-    mget = gem.get("model_get") or {}
-    lg = mget.get("live") or {}
+    m = gem.get("models_list") or {}
     rest = gem.get("rest_generate_content") or {}
+    rest4 = rest.get("ipv4") or {}
     r35 = rest.get("flash_35_lite") or {}
-    r36 = rest.get("flash_36") or {}
-    rv1 = rest.get("flash_25_v1") or {}
     live = gem.get("live_ws") or {}
-    w38 = live.get("live_38") or {}
-    w31 = live.get("live_31") or {}
-
-    def _rtag(label: str, d: Dict[str, Any]) -> str:
-        msg = str(d.get("reply") or d.get("error") or "")[:20]
-        return f"{label}={d.get('status')}:{str(d.get('upstream_status') or '')[:8]}:{msg}"
-
-    lg_tag = f"lg={lg.get('status')}:{str(lg.get('error') or '')[:22]}"
-    w38_tag = f"w38={_short_ws_tag(w38)}:{str(w38.get('reason') or w38.get('error') or '')[:16]}"
-    w31_tag = f"w31={_short_ws_tag(w31)}:{str(w31.get('reason') or w31.get('error') or '')[:16]}"
-
-    summary = f"{lg_tag}|{_rtag('r35', r35)}|{_rtag('r36', r36)}|{_rtag('rv1', rv1)}|{w38_tag}|{w31_tag}"
+    ws4 = live.get("ipv4_configured") or {}
+    summary = (
+        f"reg={reg}|4={ip4}({geo})|6={ip6_short}|m={m.get('status')}|"
+        f"r4={rest4.get('status')}/{r35.get('status')}|w={_short_ws_tag(ws4)}"
+    )
     return sanitize_voice_error(summary)[:235]

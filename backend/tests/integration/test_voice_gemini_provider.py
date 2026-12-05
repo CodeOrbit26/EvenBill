@@ -628,6 +628,7 @@ async def test_gemini_live_upstream_close_surfaces_sanitized_error(
     err_evt = await ws_client.receive_json()
     assert err_evt["type"] == "error"
     assert err_evt["code"] == "GEMINI_UPSTREAM_CLOSED_1007"
+    assert err_evt["message"].startswith("Gemini Live upstream closed (code 1007):")
     assert gemini_secret not in err_evt["message"]
     await ws_client.close()
 
@@ -745,7 +746,7 @@ async def test_voice_diagnostics_access_control_redaction_and_compact_formatting
     compact = voice_diagnostics.format_compact_diagnostics(payload)
     assert len(compact) <= 235
     assert secret_key not in compact
-    for required_token in ("lg=200", "r35=200", "r36=200", "w38=1007", "w31=1007"):
+    for required_token in ("reg=", "4=44.229.227.142(US/Oregon)", "6=", "m=200", "r4=200/", "w=1007"):
         assert required_token in compact
 
 
@@ -800,19 +801,17 @@ async def test_voice_diagnostics_direct_probes_and_compact_format(monkeypatch):
     assert secret_key not in direct_rest["error"]
 
     sample_diag = {
+        "runtime": {"render_env": {"RENDER_REGION": "singapore"}},
+        "outbound_ip": {"ipv4": {"ip": "74.220.52.132"}, "ipv6": {"ip": None}},
+        "geolocation": {"ipv4": {"country_code": "SG", "region": "Singapore"}},
         "gemini": {
-            "model_get": {"live": {"status": 400, "error": "User location is not supported"}, "rest": {"status": 400}},
-            "rest_generate_content": {
-                "flash_35_lite": direct_rest,
-                "flash_36": direct_rest,
-                "flash_25_v1": direct_rest,
-            },
+            "models_list": {"status": 400},
+            "rest_generate_content": {"ipv4": direct_rest, "flash_35_lite": direct_rest},
             "live_ws": {
-                "live_38": {"ok": False, "close_code": 1007, "reason": "User location is not supported"},
-                "live_31": {"ok": False, "close_code": 1007, "reason": "User location is not supported"},
+                "ipv4_configured": {"ok": False, "close_code": 1007},
             },
         },
     }
     compact_loc = voice_diagnostics.format_compact_diagnostics(sample_diag)
     assert len(compact_loc) <= 235
-    assert "r35=400:FAILED_P:User location" in compact_loc and "w38=1007:" in compact_loc
+    assert "reg=singapore|4=74.220.52.132(SG/Singapore)|6=no|m=400|r4=400/400|w=1007" == compact_loc

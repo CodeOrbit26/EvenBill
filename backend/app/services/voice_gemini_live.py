@@ -529,30 +529,12 @@ async def run_gemini_live_relay(
         logger.warning(
             f"Gemini Live upstream closed session={session_id} code={close_code} reason={close_reason}"
         )
-        diag_suffix = ""
-        if str(close_code) == "1007" and "location" in close_reason.lower():
-            try:
-                from app.services.voice_diagnostics import (
-                    format_compact_diagnostics,
-                    run_gemini_network_diagnostics,
-                )
-
-                diag_report = await run_gemini_network_diagnostics()
-                logger.warning(
-                    "Gemini regional diagnostic: "
-                    + sanitize_voice_error(json.dumps(diag_report), api_key)
-                )
-                diag_suffix = " [" + format_compact_diagnostics(diag_report) + "]"
-            except Exception:
-                pass
         try:
             err_msg = (
                 f"Gemini Live upstream closed (code {close_code}): {close_reason}"
                 if close_reason
                 else f"Gemini Live upstream closed (code {close_code})."
             )
-            if diag_suffix:
-                err_msg = diag_suffix.strip()
             await client_ws.send_json(
                 {
                     "type": "error",
