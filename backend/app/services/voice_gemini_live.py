@@ -9,6 +9,7 @@ import asyncio
 from contextlib import AbstractAsyncContextManager
 from datetime import datetime, timezone
 import json
+import socket
 from typing import Any, Callable, Dict, Optional
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
@@ -301,7 +302,7 @@ def default_gemini_ws_connect_factory(upstream_url: str) -> AbstractAsyncContext
         close_timeout=4,
         max_size=2 * 1024 * 1024,
         compression=None,
-        happy_eyeballs_delay=0.25,
+        family=socket.AF_INET,
     )
 
 
@@ -314,18 +315,16 @@ async def _await_gemini_setup_complete(
     timeout_seconds: float = 10.0,
 ) -> bool:
     """Waits for Gemini setupComplete (forwarding any immediate upstream error) before streaming audio."""
-    deadline = asyncio.get_running_loop().time() + timeout_seconds
-    while not state.setup_announced:
-        remaining = deadline - asyncio.get_running_loop().time()
-        if remaining <= 0:
-            raise TimeoutError("Timed out waiting for Gemini Live setupComplete.")
-        upstream_raw = await asyncio.wait_for(gemini_ws.__anext__(), timeout=remaining)
-        events = translate_gemini_server_message(upstream_raw, state, api_key)
-        for event in events:
-            await client_ws.send_json(event)
-            if event.get("type") == "error":
-                return False
-    return True
+    async with asyncio.timeout(timeout_seconds):
+        async for upstream_raw in gemini_ws:
+            events = translate_gemini_server_message(upstream_raw, state, api_key)
+            for event in events:
+                await client_ws.send_json(event)
+                if event.get("type") == "error":
+                    return False
+            if state.setup_announced:
+                return True
+    raise TimeoutError("Gemini Live upstream closed before setupComplete.")
 
 
 async def run_gemini_live_relay(
@@ -563,7 +562,7 @@ async def run_gemini_live_relay(
                 {
                     "type": "error",
                     "code": "GEMINI_RELAY_UNAVAILABLE",
-                    "message": f"Live Gemini audio relay error ({type(exc).__name__}). Please retry or use text/hold-to-talk.",
+                    "message": f"Live Gemini audio relay error ({safe_err[:140]}). Please retry or use text/hold-to-talk.",
                 }
             )
         except Exception:
