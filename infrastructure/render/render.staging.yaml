@@ -16,7 +16,8 @@ services:
     name: evenbill-api-staging
     runtime: docker
     region: virginia
-    plan: starter
+    # Use 'free' so Blueprint sync never requires adding a new billing card; switch to 'starter' if desired.
+    plan: free
     branch: main
     rootDir: backend
     dockerfilePath: ./Dockerfile
