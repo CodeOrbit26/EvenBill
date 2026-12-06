@@ -68,19 +68,21 @@ services:
         value: MOCK
       - key: PUSH_NOTIFICATIONS_ENABLED
         value: "false"
-      # Isolated Staging Database & Auth (MUST NOT use production Supabase `aniqkrmuurmhwxkiahxv`)
+      # Isolated Staging Database & Auth (Supabase project `EvenBill Staging` `hdmobwvetrmoncvkqorq` in us-east-1)
+      # IMPORTANT: Use Supabase "Connect -> Session pooler" IPv4 URI (port 5432, ?sslmode=require),
+      # NOT db.hdmobwvetrmoncvkqorq.supabase.co (AAAA/IPv6-only DNS, unreachable from Render IPv4 containers).
+      # NEVER use production Supabase (`aniqkrmuurmhwxkiahxv`).
       - key: DATABASE_URL
         sync: false
       - key: SUPABASE_URL
-        sync: false
+        value: https://hdmobwvetrmoncvkqorq.supabase.co
       - key: SUPABASE_ANON_KEY
-        sync: false
+        value: sb_publishable_jdXhguElIeUS8Rjn_YPKAg_QFIFeAZ9
+      # Optional: new project `hdmobwvetrmoncvkqorq` signs with ES256 JWKS; set only if using HS256 legacy tokens
       - key: SUPABASE_JWT_SECRET
-        sync: false
+        value: ""
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
-      # Google Sign-In Client & Gemini Server API Key
-      - key: GOOGLE_CLIENT_ID
-        sync: false
+      # Server-side Gemini API key
       - key: GEMINI_API_KEY
         sync: false
