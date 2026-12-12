@@ -1,5 +1,6 @@
 import 'expense_model.dart';
 import 'group_invitation_model.dart';
+import 'settlement_model.dart';
 
 class GroupModel {
   final String id;
@@ -337,17 +338,129 @@ class GroupDetailModel {
   }
 }
 
+class HistoricalAdjustmentEntryModel {
+  final String userId;
+  final String fullName;
+  final double netAmount;
+
+  const HistoricalAdjustmentEntryModel({
+    required this.userId,
+    required this.fullName,
+    required this.netAmount,
+  });
+
+  factory HistoricalAdjustmentEntryModel.fromJson(Map<String, dynamic> json) {
+    return HistoricalAdjustmentEntryModel(
+      userId: json['user_id'] as String? ?? '',
+      fullName: json['full_name'] as String? ?? 'Member',
+      netAmount: double.tryParse(json['net_amount']?.toString() ?? '0') ?? 0.0,
+    );
+  }
+}
+
+class HistoricalAdjustmentModel {
+  final String id;
+  final String? batchId;
+  final String groupId;
+  final String createdBy;
+  final String creatorName;
+  final String description;
+  final String category;
+  final double originalAmount;
+  final String currency;
+  final double baseCurrencyAmount;
+  final DateTime adjustmentDate;
+  final String sourceProvider;
+  final String? notes;
+  final DateTime createdAt;
+  final List<HistoricalAdjustmentEntryModel> entries;
+
+  const HistoricalAdjustmentModel({
+    required this.id,
+    this.batchId,
+    required this.groupId,
+    required this.createdBy,
+    this.creatorName = 'User',
+    required this.description,
+    this.category = 'GENERAL',
+    required this.originalAmount,
+    required this.currency,
+    required this.baseCurrencyAmount,
+    required this.adjustmentDate,
+    this.sourceProvider = 'SPLITWISE_CSV',
+    this.notes,
+    required this.createdAt,
+    this.entries = const [],
+  });
+
+  double getUserNetShare(String userId) {
+    if (userId.isEmpty) return 0.0;
+    return entries
+        .where((e) => e.userId == userId)
+        .fold(0.0, (acc, e) => acc + e.netAmount);
+  }
+
+  bool isUserInvolved(String userId) {
+    return userId.isNotEmpty &&
+        entries.any((e) => e.userId == userId && e.netAmount.abs() >= 0.001);
+  }
+
+  String get dateFormatted =>
+      '${adjustmentDate.year}-${adjustmentDate.month.toString().padLeft(2, '0')}-${adjustmentDate.day.toString().padLeft(2, '0')}';
+
+  factory HistoricalAdjustmentModel.fromJson(Map<String, dynamic> json) {
+    return HistoricalAdjustmentModel(
+      id: json['id'] as String,
+      batchId: json['batch_id'] as String?,
+      groupId: json['group_id'] as String? ?? '',
+      createdBy: json['created_by'] as String? ?? '',
+      creatorName: json['creator_name'] as String? ?? 'User',
+      description: json['description'] as String? ?? '',
+      category: json['category'] as String? ?? 'GENERAL',
+      originalAmount:
+          double.tryParse(json['original_amount']?.toString() ?? '0') ?? 0.0,
+      currency: json['currency'] as String? ?? 'INR',
+      baseCurrencyAmount:
+          double.tryParse(json['base_currency_amount']?.toString() ?? '0') ??
+          0.0,
+      adjustmentDate: json['adjustment_date'] != null
+          ? DateTime.parse(json['adjustment_date'] as String)
+          : DateTime.now(),
+      sourceProvider: json['source_provider'] as String? ?? 'SPLITWISE_CSV',
+      notes: json['notes'] as String?,
+      createdAt: json['created_at'] != null
+          ? DateTime.parse(json['created_at'] as String)
+          : DateTime.now(),
+      entries: (json['entries'] as List<dynamic>? ?? const [])
+          .map(
+            (e) => HistoricalAdjustmentEntryModel.fromJson(
+              Map<String, dynamic>.from(e as Map),
+            ),
+          )
+          .toList(),
+    );
+  }
+}
+
 class GroupDashboardModel {
   final GroupDetailModel detail;
   final List<ExpenseModel> expenses;
   final bool hasMoreExpenses;
   final List<GroupInvitationModel> pendingInvitations;
+  final List<SettlementModel> settlements;
+  final List<HistoricalAdjustmentModel> historicalAdjustments;
+  final int settlementCount;
+  final double totalSettlementsAmount;
 
   const GroupDashboardModel({
     required this.detail,
     required this.expenses,
     required this.hasMoreExpenses,
     required this.pendingInvitations,
+    this.settlements = const [],
+    this.historicalAdjustments = const [],
+    this.settlementCount = 0,
+    this.totalSettlementsAmount = 0.0,
   });
 
   factory GroupDashboardModel.fromJson(Map<String, dynamic> json) {
@@ -355,6 +468,9 @@ class GroupDashboardModel {
     final rawExpenses = json['expenses'] as List<dynamic>? ?? const [];
     final rawInvites =
         json['pending_invitations'] as List<dynamic>? ?? const [];
+    final rawSettlements = json['settlements'] as List<dynamic>? ?? const [];
+    final rawAdjustments =
+        json['historical_adjustments'] as List<dynamic>? ?? const [];
     return GroupDashboardModel(
       detail: GroupDetailModel.fromJson(detailJson),
       expenses: rawExpenses
@@ -370,6 +486,25 @@ class GroupDashboardModel {
             ),
           )
           .toList(),
+      settlements: rawSettlements
+          .map(
+            (s) => SettlementModel.fromJson(Map<String, dynamic>.from(s as Map)),
+          )
+          .toList(),
+      historicalAdjustments: rawAdjustments
+          .map(
+            (a) => HistoricalAdjustmentModel.fromJson(
+              Map<String, dynamic>.from(a as Map),
+            ),
+          )
+          .toList(),
+      settlementCount: json['settlement_count'] is int
+          ? json['settlement_count'] as int
+          : int.tryParse(json['settlement_count']?.toString() ?? '') ??
+                rawSettlements.length,
+      totalSettlementsAmount:
+          double.tryParse(json['total_settlements_amount']?.toString() ?? '') ??
+          0.0,
     );
   }
 }

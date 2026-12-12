@@ -20,6 +20,7 @@ class ExpenseRow extends StatelessWidget {
   final bool? isUserInvolved;
   final bool paidByCurrentUser;
   final bool isSettled;
+  final String? badgeLabel;
   final VoidCallback onTap;
 
   const ExpenseRow({
@@ -37,6 +38,7 @@ class ExpenseRow extends StatelessWidget {
     this.isUserInvolved,
     this.paidByCurrentUser = false,
     this.isSettled = false,
+    this.badgeLabel,
     required this.onTap,
   });
 
@@ -178,6 +180,34 @@ class ExpenseRow extends StatelessWidget {
                                       : AppColors.lightTextMuted),
                           ),
                         ),
+                        if (badgeLabel != null && badgeLabel!.trim().isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? AppColors.darkElevated
+                                  : AppColors.lightCardSubtle,
+                              borderRadius: BorderRadius.circular(5),
+                              border: Border.all(
+                                color: isDark
+                                    ? AppColors.darkBorder
+                                    : AppColors.lightBorder,
+                              ),
+                            ),
+                            child: Text(
+                              badgeLabel!,
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? AppColors.darkTextSecondary
+                                    : AppColors.lightTextSecondary,
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ],

@@ -709,7 +709,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 const SizedBox(width: 8),
                 const Expanded(
                   child: Text(
-                    'In-app notifications are active. Push notifications require server push configuration.',
+                    'Push notifications are currently unavailable. In-app notifications remain active.',
                     style: TextStyle(fontSize: 12),
                   ),
                 ),

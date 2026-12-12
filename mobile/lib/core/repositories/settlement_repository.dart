@@ -142,6 +142,7 @@ class SettlementRepository {
         if (notes != null && notes.isNotEmpty) 'notes': notes.trim(),
       },
     );
+    Injection.dataCache.invalidateAfterMutation();
     return SettlementModel.fromJson(res as Map<String, dynamic>);
   }
 

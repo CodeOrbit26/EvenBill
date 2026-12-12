@@ -13,6 +13,7 @@ import '../../core/widgets/dialogs/evenbill_bottom_sheet.dart';
 import '../../core/network/api_client.dart';
 import '../../core/models/user_model.dart';
 import '../../core/di/injection.dart';
+import '../../core/services/deep_link_service.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/utils/google_auth_ui_helper.dart';
 
@@ -290,6 +291,47 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                 style: AppTypography.bodyMedium(isDark),
               ),
               const SizedBox(height: AppSpacing.lg),
+
+              ValueListenableBuilder<PendingGroupInvite?>(
+                valueListenable: Injection.deepLinkService.pendingInviteNotifier,
+                builder: (context, pendingInvite, _) {
+                  if (pendingInvite == null) return const SizedBox.shrink();
+                  final accent = AppColors.accent(isDark);
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                    child: Container(
+                      key: const Key('pending_group_invite_banner'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.accentSubtle(isDark),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: accent.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.group_add_rounded, size: 20, color: accent),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Sign in to preview and join group (${pendingInvite.inviteCode}).',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: AppColors.textPrimaryCol(isDark),
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
 
               if (widget.sessionExpiredMessage != null) ...[
                 Container(

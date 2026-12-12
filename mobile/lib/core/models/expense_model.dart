@@ -96,6 +96,9 @@ class ExpenseModel {
   final bool isDeleted;
   final int version;
   final DateTime createdAt;
+  final String? importBatchId;
+  final String? reconstructionMode;
+  final bool isHistoricalImport;
   final List<PayerModel> payers;
   final List<SplitModel> splits;
   final bool hasReceipt;
@@ -122,6 +125,9 @@ class ExpenseModel {
     this.isDeleted = false,
     this.version = 1,
     required this.createdAt,
+    this.importBatchId,
+    this.reconstructionMode,
+    this.isHistoricalImport = false,
     this.payers = const [],
     this.splits = const [],
     this.hasReceipt = false,
@@ -160,6 +166,11 @@ class ExpenseModel {
       createdAt: json['created_at'] != null
           ? DateTime.parse(json['created_at'] as String)
           : DateTime.now(),
+      importBatchId: json['import_batch_id'] as String?,
+      reconstructionMode: json['reconstruction_mode'] as String?,
+      isHistoricalImport:
+          (json['is_historical_import'] as bool?) ??
+          (json['import_batch_id'] != null),
       payers: (json['payers'] as List<dynamic>? ?? [])
           .map((p) => PayerModel.fromJson(p as Map<String, dynamic>))
           .toList(),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -16,6 +17,7 @@ class ApiException implements Exception {
   final dynamic details;
   final bool isConnectionError;
   final bool isTimeout;
+  final bool isCancelled;
   final bool isAuthError;
   final bool isForbidden;
 
@@ -25,12 +27,23 @@ class ApiException implements Exception {
     this.details,
     this.isConnectionError = false,
     this.isTimeout = false,
+    this.isCancelled = false,
     this.isAuthError = false,
     this.isForbidden = false,
   });
 
   bool get isNotFound => statusCode == 404;
   bool get isServerError => statusCode != null && statusCode! >= 500;
+  bool get isRetryable =>
+      !isCancelled &&
+      !isAuthError &&
+      (isConnectionError ||
+          isTimeout ||
+          statusCode == 408 ||
+          statusCode == 429 ||
+          statusCode == 502 ||
+          statusCode == 503 ||
+          statusCode == 504);
 
   @override
   String toString() => message;
@@ -39,9 +52,18 @@ class ApiException implements Exception {
 class ApiClient {
   final Dio dio;
   final TokenStorage tokenStorage;
+  final ValueNotifier<bool> backendReachableNotifier = ValueNotifier<bool>(
+    false,
+  );
+  final List<Completer<bool>> _reachabilityWaiters = <Completer<bool>>[];
   Completer<String?>? _refreshCompleter;
   Future<void>? _warmUpFuture;
+  DateTime? lastBackendReachableAt;
   void Function(String reason)? onSessionExpired;
+
+  static bool get isTestEnvironment => _isFlutterTest;
+
+  bool get isBackendReachable => backendReachableNotifier.value;
 
   static bool get _isFlutterTest {
     try {
@@ -61,9 +83,9 @@ class ApiClient {
            Dio(
              BaseOptions(
                baseUrl: ApiConstants.baseUrl,
-               connectTimeout: const Duration(seconds: 30),
-               sendTimeout: const Duration(seconds: 30),
-               receiveTimeout: const Duration(seconds: 65),
+               connectTimeout: const Duration(seconds: 10),
+               sendTimeout: const Duration(seconds: 15),
+               receiveTimeout: const Duration(seconds: 30),
                headers: {
                  'Content-Type': 'application/json',
                  'Accept': 'application/json',
@@ -73,22 +95,103 @@ class ApiClient {
     _setupInterceptors();
   }
 
-  /// Sends a single-flight unauthenticated lightweight health probe on app cold start
-  /// so sleeping Render instances start booting before authenticated Overview sync fires.
+  void markBackendReachable({String path = ''}) {
+    lastBackendReachableAt = DateTime.now();
+    if (!backendReachableNotifier.value) {
+      backendReachableNotifier.value = true;
+    }
+    if (_reachabilityWaiters.isNotEmpty) {
+      final waiters = List<Completer<bool>>.from(_reachabilityWaiters);
+      _reachabilityWaiters.clear();
+      for (final waiter in waiters) {
+        if (!waiter.isCompleted) {
+          waiter.complete(true);
+        }
+      }
+    }
+    StartupPerf.markBackendReachable(path);
+  }
+
+  void markBackendUnreachable() {
+    if (backendReachableNotifier.value) {
+      backendReachableNotifier.value = false;
+    }
+  }
+
+  /// Waits cleanly up to [timeout] for the backend to respond on another active
+  /// primary startup call so low-priority requests do not contend on cold wake.
+  Future<bool> waitForBackendReachable({
+    Duration timeout = const Duration(seconds: 6),
+  }) {
+    if (isBackendReachable || _isFlutterTest) {
+      return Future<bool>.value(true);
+    }
+    final completer = Completer<bool>();
+    _reachabilityWaiters.add(completer);
+    Timer? timer;
+    timer = Timer(timeout, () {
+      _reachabilityWaiters.remove(completer);
+      if (!completer.isCompleted) {
+        completer.complete(isBackendReachable);
+      }
+    });
+    return completer.future.whenComplete(() {
+      timer?.cancel();
+    });
+  }
+
+  static bool _isJwtExpiredLocally(String? token) {
+    if (token == null || token.trim().isEmpty) return false;
+    final parts = token.split('.');
+    if (parts.length != 3) return false;
+    try {
+      final normalized = base64Url.normalize(parts[1]);
+      final decoded = jsonDecode(utf8.decode(base64Url.decode(normalized)));
+      if (decoded is Map && decoded['exp'] is num) {
+        final expMs = (decoded['exp'] as num).toInt() * 1000;
+        return DateTime.now().millisecondsSinceEpoch >= (expMs - 30000);
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /// Sends a single-flight unauthenticated lightweight health probe on cold wake
+  /// when needed so sleeping Render instances boot cleanly.
   Future<void> warmUpBackend() {
-    if (_isFlutterTest) return Future<void>.value();
+    if (_isFlutterTest || isBackendReachable) return Future<void>.value();
     final existing = _warmUpFuture;
     if (existing != null) return existing;
+    StartupPerf.startSpan('backend_health');
+    int? healthStatus;
+    String? healthErr;
     final future = dio
         .get(
           '/health/live',
           options: Options(
-            sendTimeout: const Duration(seconds: 65),
-            receiveTimeout: const Duration(seconds: 65),
+            connectTimeout: const Duration(seconds: 10),
+            sendTimeout: const Duration(seconds: 10),
+            receiveTimeout: const Duration(seconds: 75),
           ),
         )
-        .then<void>((_) {}, onError: (_) {})
+        .then<void>(
+          (res) {
+            healthStatus = res.statusCode;
+          },
+          onError: (Object err) {
+            if (err is DioException) {
+              healthStatus = err.response?.statusCode;
+              healthErr = err.type.name;
+            } else {
+              healthErr = err.runtimeType.toString();
+            }
+          },
+        )
         .whenComplete(() {
+          StartupPerf.endSpan(
+            'backend_health',
+            detail:
+                'status=${healthStatus ?? 'err'}${healthErr != null ? ' err=$healthErr' : ''}',
+          );
           if (identical(_warmUpFuture, null) == false) {
             _warmUpFuture = null;
           }
@@ -211,9 +314,18 @@ class ApiClient {
         );
       }
       return null;
-    } catch (_) {
+    } catch (e) {
       completer.complete(null);
-      if (clearSessionOnRejection && hadAccess) {
+      final caughtNetworkFailure =
+          e is SocketException ||
+          e is TimeoutException ||
+          e is AuthRetryableFetchException ||
+          (e is DioException &&
+              (e.type == DioExceptionType.connectionError ||
+                  e.type == DioExceptionType.connectionTimeout ||
+                  e.type == DioExceptionType.receiveTimeout ||
+                  e.type == DioExceptionType.sendTimeout));
+      if (!caughtNetworkFailure && clearSessionOnRejection && hadAccess) {
         await tokenStorage.clearAll();
         onSessionExpired?.call(
           'Your session has expired. Please sign in again.',
@@ -229,6 +341,8 @@ class ApiClient {
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
+          options.extra['_perfStartUs'] = DateTime.now().microsecondsSinceEpoch;
+          StartupPerf.markFirstBackendRequest(options.path);
           StartupPerf.recordStartupApiCall(options.path);
           final isPublicAuth =
               options.path.contains('/auth/login') ||
@@ -238,18 +352,28 @@ class ApiClient {
               options.path.contains('/health');
 
           if (!isPublicAuth) {
+            final pendingSbInit = SupabaseService.pendingInitialization;
+            if (SupabaseService.client == null && pendingSbInit != null) {
+              await pendingSbInit.timeout(
+                const Duration(milliseconds: 800),
+                onTimeout: () => false,
+              );
+            }
             String? token = await tokenStorage.getAccessToken();
             final session = SupabaseService.client?.auth.currentSession;
-            if (session != null) {
-              if (!session.isExpired && session.accessToken.isNotEmpty) {
-                token = session.accessToken;
-              } else if (session.isExpired) {
-                final refreshed = await _refreshTokenSingleFlight(
-                  clearSessionOnRejection: false,
-                );
-                if (refreshed != null && refreshed.isNotEmpty) {
-                  token = refreshed;
-                }
+            final sessionExpired = session?.isExpired ?? false;
+            final localTokenExpired =
+                session == null && _isJwtExpiredLocally(token);
+            if (session != null &&
+                !sessionExpired &&
+                session.accessToken.isNotEmpty) {
+              token = session.accessToken;
+            } else if (sessionExpired || localTokenExpired) {
+              final refreshed = await _refreshTokenSingleFlight(
+                clearSessionOnRejection: false,
+              );
+              if (refreshed != null && refreshed.isNotEmpty) {
+                token = refreshed;
               }
             }
             if (token != null && token.isNotEmpty) {
@@ -258,7 +382,42 @@ class ApiClient {
           }
           return handler.next(options);
         },
+        onResponse: (response, handler) {
+          markBackendReachable(path: response.requestOptions.path);
+          final startUs = response.requestOptions.extra['_perfStartUs'];
+          if (startUs is int) {
+            final durMs =
+                ((DateTime.now().microsecondsSinceEpoch - startUs) / 1000)
+                    .round();
+            StartupPerf.recordApiCallCompleted(
+              method: response.requestOptions.method,
+              path: response.requestOptions.path,
+              durationMs: durMs,
+              statusCode: response.statusCode,
+            );
+          }
+          return handler.next(response);
+        },
         onError: (DioException error, handler) async {
+          if (error.response?.statusCode != null) {
+            markBackendReachable(path: error.requestOptions.path);
+          } else if (error.type == DioExceptionType.connectionError ||
+              error.type == DioExceptionType.connectionTimeout ||
+              error.type == DioExceptionType.sendTimeout) {
+            markBackendUnreachable();
+          }
+          final startUs = error.requestOptions.extra['_perfStartUs'];
+          if (startUs is int) {
+            final durMs =
+                ((DateTime.now().microsecondsSinceEpoch - startUs) / 1000)
+                    .round();
+            StartupPerf.recordApiCallCompleted(
+              method: error.requestOptions.method,
+              path: error.requestOptions.path,
+              durationMs: durMs,
+              statusCode: error.response?.statusCode,
+            );
+          }
           final isAuthEndpoint =
               error.requestOptions.path.contains('/auth/login') ||
               error.requestOptions.path.contains('/auth/register') ||
@@ -321,6 +480,9 @@ class ApiClient {
     }
 
     if (error is DioException) {
+      if (error.type == DioExceptionType.cancel) {
+        return ApiException('Request cancelled.', isCancelled: true);
+      }
       final res = error.response;
       final statusCode = res?.statusCode;
       final isTimeoutError =
@@ -354,7 +516,9 @@ class ApiClient {
           final rawDetail = data['detail'];
           if (rawDetail is Map) {
             message =
-                (rawDetail['message'] ?? rawDetail['detail'] ?? rawDetail['error'])
+                (rawDetail['message'] ??
+                        rawDetail['detail'] ??
+                        rawDetail['error'])
                     ?.toString() ??
                 rawDetail.toString();
           } else {
@@ -423,9 +587,18 @@ class ApiClient {
   Future<dynamic> get(
     String path, {
     Map<String, dynamic>? queryParameters,
+    CancelToken? cancelToken,
+    Duration? receiveTimeout,
   }) async {
     try {
-      final res = await dio.get(path, queryParameters: queryParameters);
+      final res = await dio.get(
+        path,
+        queryParameters: queryParameters,
+        cancelToken: cancelToken,
+        options: receiveTimeout != null
+            ? Options(receiveTimeout: receiveTimeout)
+            : null,
+      );
       return _extractData(res);
     } catch (e) {
       throw _handleError(e);

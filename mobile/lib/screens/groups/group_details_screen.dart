@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/avatars/user_avatar.dart';
+import '../../core/widgets/financial/category_icon.dart';
 import '../../core/widgets/financial/expense_row.dart';
 import '../../core/widgets/financial/amount_display.dart';
 import '../../core/widgets/dialogs/evenbill_bottom_sheet.dart';
@@ -16,9 +18,11 @@ import '../../core/widgets/feedback/error_state_view.dart';
 import '../../core/widgets/feedback/loading_skeleton.dart';
 import '../../core/widgets/inputs/app_text_field.dart';
 import '../../core/di/injection.dart';
+import '../../core/constants/api_constants.dart';
 import '../../core/models/group_model.dart';
 import '../../core/models/expense_model.dart';
 import '../../core/models/group_invitation_model.dart';
+import '../../core/models/settlement_model.dart';
 import '../../core/network/api_client.dart';
 import '../../core/services/app_data_cache.dart';
 import '../../core/utils/identity_utils.dart';
@@ -26,6 +30,7 @@ import '../expenses/split_preset_picker_modal.dart';
 import '../analytics/spending_insights_screen.dart';
 import 'group_appearance_picker.dart';
 import 'group_members_screen.dart';
+import 'splitwise_import_screen.dart';
 import 'widgets/group_dashboard_widgets.dart';
 import 'widgets/group_settings_sheet.dart';
 
@@ -84,8 +89,11 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
   String? _currentUserId;
   GroupDetailModel? _groupDetail;
   List<ExpenseModel> _expenses = [];
+  List<SettlementModel> _settlements = [];
+  List<HistoricalAdjustmentModel> _historicalAdjustments = [];
   List<GroupInvitationModel> _pendingInvitations = [];
 
+  String _historyTab = 'ALL'; // 'ALL' | 'EXPENSES' | 'PAYMENTS'
   String? _filterCategory;
   String? _filterParticipantId;
   DateTimeRange? _filterDateRange;
@@ -155,6 +163,10 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     if (cachedSnap != null) {
       _groupDetail = cachedSnap.detail;
       _expenses = List<ExpenseModel>.from(cachedSnap.firstPageExpenses);
+      _settlements = List<SettlementModel>.from(cachedSnap.settlements);
+      _historicalAdjustments = List<HistoricalAdjustmentModel>.from(
+        cachedSnap.historicalAdjustments,
+      );
       _pendingInvitations = List<GroupInvitationModel>.from(
         cachedSnap.pendingInvitations,
       );
@@ -171,6 +183,8 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
 
     _groupDetail = null;
     _expenses = [];
+    _settlements = [];
+    _historicalAdjustments = [];
     _pendingInvitations = [];
     _hasMoreExpenses = true;
     _isLoadingDetail = true;
@@ -503,6 +517,8 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
             firstPageExpenses: dash.expenses,
             hasMoreExpenses: dash.hasMoreExpenses,
             pendingInvitations: pendingInvites,
+            settlements: dash.settlements,
+            historicalAdjustments: dash.historicalAdjustments,
             fetchedAt: DateTime.now(),
           ),
         );
@@ -511,6 +527,8 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
           _currentUserId = uid ?? _currentUserId;
           _groupDetail = dash.detail;
           _expenses = dash.expenses;
+          _settlements = dash.settlements;
+          _historicalAdjustments = dash.historicalAdjustments;
           _hasMoreExpenses = dash.hasMoreExpenses;
           _pendingInvitations = pendingInvites;
           _isLoadingDetail = false;
@@ -556,6 +574,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     Object? detailErr;
     List<ExpenseModel>? loadedExpenses;
     Object? expenseErr;
+    List<SettlementModel>? loadedSettlements;
     String? resolvedUid = await resolveUserIdIfNeeded();
     if (isStaleRequest()) return;
 
@@ -576,6 +595,15 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
           expenseErr = err;
         }
       }(),
+      () async {
+        try {
+          loadedSettlements = await Injection.settlementRepository
+              .listGroupSettlements(targetGroupId)
+              .timeout(timeout);
+        } catch (_) {
+          // Non-blocking fallback for older backend deployments.
+        }
+      }(),
     ]);
 
     if (isStaleRequest()) return;
@@ -590,6 +618,8 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
           firstPageExpenses: loadedExpenses!,
           hasMoreExpenses: loadedExpenses!.length >= _pageSize,
           pendingInvitations: _pendingInvitations,
+          settlements: loadedSettlements ?? _settlements,
+          historicalAdjustments: _historicalAdjustments,
           fetchedAt: DateTime.now(),
         ),
       );
@@ -609,6 +639,9 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
         _expenseErrorMessage = null;
       } else if (_expenses.isEmpty && expenseErr != null) {
         _expenseErrorMessage = _friendlyErrorMessage(expenseErr!);
+      }
+      if (loadedSettlements != null) {
+        _settlements = loadedSettlements!;
       }
       _isLoadingDetail = false;
       _isLoadingExpenses = false;
@@ -1105,8 +1138,9 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (sheetContext, setSheetState) {
           final isDark = Theme.of(sheetContext).brightness == Brightness.dark;
-          final inviteLink =
-              'https://evenbill.app/join/${widget.group.inviteCode}';
+          final inviteLink = ApiConstants.groupInviteLink(
+            widget.group.inviteCode,
+          );
 
           if (!startedInviteFetch) {
             startedInviteFetch = true;
@@ -1190,7 +1224,9 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                             ),
                           ),
                           const SizedBox(height: 10),
-                          Row(
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
                             children: [
                               ElevatedButton.icon(
                                 style: ElevatedButton.styleFrom(
@@ -1214,7 +1250,29 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                                   );
                                 },
                               ),
-                              const SizedBox(width: 8),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 8,
+                                  ),
+                                ),
+                                icon: const Icon(Icons.share_rounded, size: 16),
+                                label: const Text(
+                                  'Share Link',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                                onPressed: () {
+                                  SharePlus.instance.share(
+                                    ShareParams(
+                                      text:
+                                          'Join "${widget.group.name}" on EvenBill: $inviteLink\nInvite Code: ${widget.group.inviteCode}',
+                                      subject:
+                                          'Join ${widget.group.name} on EvenBill',
+                                    ),
+                                  );
+                                },
+                              ),
                               OutlinedButton.icon(
                                 style: OutlinedButton.styleFrom(
                                   padding: const EdgeInsets.symmetric(
@@ -1293,14 +1351,36 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                                         );
                                     emailController.clear();
                                     setSheetState(() {
-                                      invitations.insert(0, inv);
+                                      final existingIdx = invitations.indexWhere(
+                                        (i) => i.id == inv.id,
+                                      );
+                                      if (existingIdx >= 0) {
+                                        invitations[existingIdx] = inv;
+                                      } else {
+                                        invitations.insert(0, inv);
+                                      }
                                       isInviting = false;
                                     });
                                     if (sheetContext.mounted) {
-                                      AppSnackbar.showSuccess(
-                                        sheetContext,
-                                        'Invitation sent to $email!',
-                                      );
+                                      if (inv.emailDelivered == true) {
+                                        AppSnackbar.showSuccess(
+                                          sheetContext,
+                                          'Invitation email sent to $email!',
+                                        );
+                                      } else if (inv.emailDeliveryStatus ==
+                                          'FAILED') {
+                                        AppSnackbar.showWarning(
+                                          sheetContext,
+                                          inv.emailDeliveryMessage ??
+                                              'Invitation saved, but email delivery failed. Share the link or code below.',
+                                        );
+                                      } else {
+                                        AppSnackbar.showInfo(
+                                          sheetContext,
+                                          inv.emailDeliveryMessage ??
+                                              'Invitation created for $email. Share the invite link or code below so they can join.',
+                                        );
+                                      }
                                     }
                                   } catch (e) {
                                     setSheetState(() => isInviting = false);
@@ -1469,8 +1549,13 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     }
   }
 
-  void _showGroupOptions(BuildContext context) {
-    final activeGroup = _groupDetail?.group ?? widget.group;
+  ({
+    double totalExpenses,
+    int expenseCount,
+    bool totalIsPartial,
+    bool hasUnconvertedCurrencies,
+  })
+  _computeGroupTotals(GroupModel activeGroup) {
     final hasServerTotal = _groupDetail?.totalExpensesAmount != null;
     final totalExpenses = hasServerTotal
         ? _groupDetail!.totalExpensesAmount!
@@ -1479,22 +1564,51 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
         !hasServerTotal && _hasUnconvertedFallbackExpenses(activeGroup);
     final totalIsPartial =
         (!hasServerTotal && _hasMoreExpenses) || hasUnconvertedFallback;
-    final totalExpenseCount = _groupDetail?.expenseCount ?? _expenses.length;
+    final totalExpenseCount =
+        _groupDetail?.expenseCount ??
+        (_expenses.length + _historicalAdjustments.length);
+    return (
+      totalExpenses: totalExpenses,
+      expenseCount: totalExpenseCount,
+      totalIsPartial: totalIsPartial,
+      hasUnconvertedCurrencies: hasUnconvertedFallback,
+    );
+  }
+
+  Future<void> _openSplitwiseImport(BuildContext context) async {
+    final activeGroup = _groupDetail?.group ?? widget.group;
+    final imported = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => SplitwiseImportScreen(initialGroup: activeGroup),
+      ),
+    );
+    if (imported == true && mounted) {
+      Injection.dataCache.invalidateAfterMutation();
+      await _loadData(forceRefresh: true);
+    }
+  }
+
+  void _showGroupOptions(BuildContext context) {
+    final activeGroup = _groupDetail?.group ?? widget.group;
+    final totals = _computeGroupTotals(activeGroup);
 
     showGroupSettingsSheet(
       context: context,
       group: activeGroup,
       callerRole: _callerRole,
       memberCount: _groupDetail?.members.length ?? activeGroup.memberCount,
-      totalExpenses: totalExpenses,
-      expenseCount: totalExpenseCount,
-      totalIsPartial: totalIsPartial,
-      hasUnconvertedCurrencies: hasUnconvertedFallback,
+      totalExpenses: totals.totalExpenses,
+      expenseCount: totals.expenseCount,
+      totalIsPartial: totals.totalIsPartial,
+      hasUnconvertedCurrencies: totals.hasUnconvertedCurrencies,
       isSummaryLoading: _isLoadingDetail && _groupDetail == null,
       pendingInvitations: _pendingInvitations,
       onEditGroup: () => _showEditGroupDialog(context),
       onInviteMembers: () => _showInviteSheet(context),
       onOpenSplitPresets: () => _showSplitPresetsSheet(context),
+      onImportCsv: _canManageGroup
+          ? () => _openSplitwiseImport(context)
+          : null,
       onLeaveGroup: () => _confirmLeaveGroup(context),
       onDeleteGroup: () => _confirmDeleteGroup(context),
     );
@@ -1646,11 +1760,16 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
           initialMembers: members,
           initialNetBalances: netBalances,
           effectiveDebts: debts,
+          bilateralDebts: _groupDetail?.bilateralDebts ?? const [],
+          initialExpenses: _expenses,
+          initialSettlements: _settlements,
+          initialHistoricalAdjustments: _historicalAdjustments,
           initialPendingInvitations: _pendingInvitations,
           currentUserId: _currentUserId,
           canManageGroup: canManage,
           onAddMember: canManage ? () => _showAddMemberSheet(context) : null,
           onInviteMembers: canManage ? () => _showInviteSheet(context) : null,
+          onExpenseTap: widget.onExpenseTap,
           onSettleMember: widget.onSettleDebt != null
               ? _triggerMemberSettlement
               : null,
@@ -2277,10 +2396,11 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     required List<GroupMemberModel> members,
     required bool canManage,
   }) {
-    final totalExpenseCount = _groupDetail?.expenseCount ?? _expenses.length;
+    final totals = _computeGroupTotals(activeGroup);
     final isGroupSettled =
         _effectiveDebts.isEmpty && _currentUserNetBalance.abs() < 0.01;
     final showDateHeaders = _sortBy == 'date_desc' || _sortBy == 'date_asc';
+    final visibleEntries = _buildVisibleHistoryEntries();
 
     return CustomScrollView(
       controller: _scrollController,
@@ -2321,7 +2441,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
           ),
         ),
 
-        // 3. Dedicated Members Row
+        // 3. Dedicated Members Row (with compact user balance standing)
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
           sliver: SliverToBoxAdapter(
@@ -2331,12 +2451,14 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                   : activeGroup.memberCount,
               pendingInviteCount: _pendingInvitations.length,
               isLoading: _isLoadingDetail && _groupDetail == null,
+              userNetBalance: _groupDetail != null ? _currentUserNetBalance : null,
+              currency: activeGroup.currency,
               onTap: () => _openMembersScreen(context),
             ),
           ),
         ),
 
-        // 5. Group Expense History Controls
+        // 5. Group Expense & Payment History Controls
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
           sliver: SliverToBoxAdapter(
@@ -2347,9 +2469,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        _hasActiveFiltersOrSort
-                            ? 'Expense History (${_expenses.length} shown)'
-                            : 'Expense History ($totalExpenseCount)',
+                        _historyHeaderTitle(totals.expenseCount),
                         style: AppTypography.titleSmall(isDark)
                             .copyWith(fontWeight: FontWeight.w800),
                       ),
@@ -2424,6 +2544,8 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                _buildHistoryTabSelector(isDark, accent, totals.expenseCount),
                 if (_showSearch) ...[
                   const SizedBox(height: 6),
                   TextField(
@@ -2522,29 +2644,33 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
             ),
           ),
 
-        // 6. Expense List, Loading, Error, or Empty State
-        if (_isLoadingExpenses && _expenses.isEmpty)
+        // 6. Transaction List, Loading, Error, or Empty State
+        if (_isLoadingExpenses &&
+            visibleEntries.isEmpty &&
+            _historyTab != 'PAYMENTS')
           const SliverPadding(
             padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
             sliver: SliverToBoxAdapter(
               child: ExpenseListSkeleton(itemCount: 3),
             ),
           )
-        else if (_expenseErrorMessage != null && _expenses.isEmpty)
+        else if (_expenseErrorMessage != null && visibleEntries.isEmpty)
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             sliver: SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 20),
                 child: ErrorStateView(
-                  title: 'Could Not Load Expenses',
+                  title: _historyTab == 'PAYMENTS'
+                      ? 'Could Not Load Payments'
+                      : 'Could Not Load Expenses',
                   message: _expenseErrorMessage!,
                   onRetry: () => _loadData(forceRefresh: true),
                 ),
               ),
             ),
           )
-        else if (_expenses.isEmpty)
+        else if (visibleEntries.isEmpty)
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             sliver: SliverToBoxAdapter(
@@ -2553,16 +2679,26 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                 child: EmptyStateView(
                   icon: _hasActiveFiltersOrSort
                       ? Icons.filter_alt_off_outlined
-                      : Icons.receipt_long_outlined,
+                      : (_historyTab == 'PAYMENTS'
+                            ? Icons.handshake_outlined
+                            : Icons.receipt_long_outlined),
                   title: _hasActiveFiltersOrSort
-                      ? 'No Matching Expenses'
-                      : 'No Expenses Recorded',
+                      ? (_historyTab == 'PAYMENTS'
+                            ? 'No Matching Payments'
+                            : 'No Matching Expenses')
+                      : (_historyTab == 'PAYMENTS'
+                            ? 'No Payments Recorded'
+                            : 'No Expenses Recorded'),
                   description: _hasActiveFiltersOrSort
-                      ? 'No expenses matched your current search or filter settings.'
-                      : 'Start tracking shared bills for ${activeGroup.name}.',
+                      ? 'No transactions matched your current search or filter settings.'
+                      : (_historyTab == 'PAYMENTS'
+                            ? 'Payments and historical settlements in ${activeGroup.name} will appear here.'
+                            : 'Start tracking shared bills for ${activeGroup.name}.'),
                   buttonLabel: _hasActiveFiltersOrSort
                       ? 'Clear Filters'
-                      : 'Add First Group Expense',
+                      : (_historyTab == 'PAYMENTS'
+                            ? 'Settle Up'
+                            : 'Add First Group Expense'),
                   onButtonPressed: _hasActiveFiltersOrSort
                       ? () {
                           _searchController.clear();
@@ -2574,7 +2710,9 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                           });
                           _reloadFilteredExpenses();
                         }
-                      : widget.onAddExpense,
+                      : (_historyTab == 'PAYMENTS'
+                            ? _openQuickSettleUp
+                            : widget.onAddExpense),
                 ),
               ),
             ),
@@ -2583,32 +2721,16 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
           SliverPadding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             sliver: SliverList.builder(
-              itemCount: _expenses.length,
+              itemCount: visibleEntries.length,
               itemBuilder: (context, index) {
-                final exp = _expenses[index];
-                final hasUid =
-                    _currentUserId != null && _currentUserId!.isNotEmpty;
-                final paidByMe =
-                    hasUid && exp.payers.any((p) => p.userId == _currentUserId);
-                final payerText = paidByMe
-                    ? (exp.payers.length > 1
-                          ? '+${exp.payers.length - 1} other payer(s)'
-                          : 'Upfront payment')
-                    : exp.paidBy;
-                final netShare = hasUid
-                    ? exp.getUserNetShare(_currentUserId!)
-                    : exp.yourNetShare;
-                final rowSettled =
-                    isGroupSettled ||
-                    exp.transactionType.toUpperCase() == 'SETTLEMENT';
-
+                final entry = visibleEntries[index];
                 final showHeader =
                     showDateHeaders &&
                     (index == 0 ||
-                        _expenses[index - 1].expenseDate.year !=
-                            exp.expenseDate.year ||
-                        _expenses[index - 1].expenseDate.month !=
-                            exp.expenseDate.month);
+                        visibleEntries[index - 1].date.year !=
+                            entry.date.year ||
+                        visibleEntries[index - 1].date.month !=
+                            entry.date.month);
 
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -2620,7 +2742,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                           bottom: 6,
                         ),
                         child: Text(
-                          '${_monthNames[exp.expenseDate.month.clamp(1, 12)]} ${exp.expenseDate.year}',
+                          '${_monthNames[entry.date.month.clamp(1, 12)]} ${entry.date.year}',
                           style: AppTypography.labelSmall(isDark).copyWith(
                             fontWeight: FontWeight.w700,
                             letterSpacing: 0.4,
@@ -2630,28 +2752,26 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                           ),
                         ),
                       ),
-                    ExpenseRow(
-                      description: exp.description,
-                      category: exp.category,
-                      groupName: activeGroup.name,
-                      dateFormatted: exp.dateFormatted,
-                      payerText: payerText,
-                      netShare: netShare,
-                      currency: exp.currency,
-                      totalAmount: exp.totalAmount,
-                      userPaidAmount: hasUid
-                          ? exp.getUserPaidAmount(_currentUserId!)
-                          : null,
-                      userOwedAmount: hasUid
-                          ? exp.getUserOwedAmount(_currentUserId!)
-                          : null,
-                      isUserInvolved: hasUid
-                          ? exp.isUserInvolved(_currentUserId!)
-                          : null,
-                      paidByCurrentUser: paidByMe,
-                      isSettled: rowSettled,
-                      onTap: () => widget.onExpenseTap(exp),
-                    ),
+                    if (entry.kind == _HistoryEntryKind.expense)
+                      _buildExpenseHistoryTile(
+                        entry.expense!,
+                        activeGroup: activeGroup,
+                        isGroupSettled: isGroupSettled,
+                      )
+                    else if (entry.kind == _HistoryEntryKind.adjustment)
+                      _buildHistoricalAdjustmentTile(
+                        entry.adjustment!,
+                        activeGroup: activeGroup,
+                        isDark: isDark,
+                        accent: accent,
+                      )
+                    else
+                      _buildSettlementTile(
+                        entry.settlement!,
+                        activeGroup: activeGroup,
+                        isDark: isDark,
+                        accent: accent,
+                      ),
                   ],
                 );
               },
@@ -2662,28 +2782,666 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-            child: _isLoadingMore
-                ? const Center(
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(vertical: 12),
-                      child: SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
-                  )
-                : (_hasMoreExpenses && _expenses.isNotEmpty
-                      ? Center(
-                          child: OutlinedButton(
-                            onPressed: _loadMoreExpenses,
-                            child: const Text('Load older expenses'),
+            child: _historyTab == 'PAYMENTS'
+                ? const SizedBox.shrink()
+                : (_isLoadingMore
+                      ? const Center(
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(vertical: 12),
+                            child: SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
                           ),
                         )
-                      : const SizedBox.shrink()),
+                      : (_hasMoreExpenses && _expenses.isNotEmpty
+                            ? Center(
+                                child: OutlinedButton(
+                                  onPressed: _loadMoreExpenses,
+                                  child: const Text('Load older expenses'),
+                                ),
+                              )
+                            : const SizedBox.shrink())),
           ),
         ),
       ],
+    );
+  }
+
+  String _historyHeaderTitle(int totalExpenseCount) {
+    if (_historyTab == 'PAYMENTS') {
+      return 'Settlement History (${_settlements.length})';
+    }
+    if (_hasActiveFiltersOrSort) {
+      return 'Expense History (${_expenses.length} shown)';
+    }
+    return 'Expense History ($totalExpenseCount)';
+  }
+
+  Widget _buildHistoryTabSelector(
+    bool isDark,
+    Color accent,
+    int totalExpenseCount,
+  ) {
+    final options = <(String key, String label)>[
+      ('ALL', 'All'),
+      ('EXPENSES', 'Expenses ($totalExpenseCount)'),
+      ('PAYMENTS', 'Payments (${_settlements.length})'),
+    ];
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      children: options.map((opt) {
+        final selected = _historyTab == opt.$1;
+        return ChoiceChip(
+          label: Text(opt.$2),
+          selected: selected,
+          onSelected: (_) {
+            if (_historyTab != opt.$1) {
+              setState(() => _historyTab = opt.$1);
+            }
+          },
+          selectedColor: accent.withValues(alpha: 0.16),
+          labelStyle: TextStyle(
+            fontSize: 12,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+            color: selected
+                ? accent
+                : (isDark
+                      ? AppColors.darkTextSecondary
+                      : AppColors.lightTextSecondary),
+          ),
+          visualDensity: VisualDensity.compact,
+        );
+      }).toList(),
+    );
+  }
+
+  List<_GroupHistoryEntry> _buildVisibleHistoryEntries() {
+    final q = _searchController.text.trim().toLowerCase();
+    final filterCat = _filterCategory?.toUpperCase().trim();
+    final pid = _filterParticipantId;
+    final range = _filterDateRange;
+
+    bool matchesDate(DateTime dt) {
+      if (range == null) return true;
+      final start = DateTime(
+        range.start.year,
+        range.start.month,
+        range.start.day,
+      );
+      final end = DateTime(
+        range.end.year,
+        range.end.month,
+        range.end.day,
+        23,
+        59,
+        59,
+      );
+      return !dt.isBefore(start) && !dt.isAfter(end);
+    }
+
+    final entries = <_GroupHistoryEntry>[];
+    if (_historyTab != 'PAYMENTS') {
+      for (final e in _expenses) {
+        entries.add(
+          _GroupHistoryEntry(
+            kind: _HistoryEntryKind.expense,
+            date: e.expenseDate,
+            createdAt: e.createdAt,
+            baseAmount: e.baseCurrencyAmount,
+            expense: e,
+          ),
+        );
+      }
+      for (final adj in _historicalAdjustments) {
+        if (q.isNotEmpty &&
+            !adj.description.toLowerCase().contains(q) &&
+            !adj.category.toLowerCase().contains(q) &&
+            !(adj.notes ?? '').toLowerCase().contains(q)) {
+          continue;
+        }
+        if (filterCat != null &&
+            filterCat.isNotEmpty &&
+            adj.category.toUpperCase() != filterCat) {
+          continue;
+        }
+        if (pid != null &&
+            pid.isNotEmpty &&
+            !adj.entries.any(
+              (entry) => entry.userId == pid && entry.netAmount.abs() >= 0.001,
+            )) {
+          continue;
+        }
+        if (!matchesDate(adj.adjustmentDate)) continue;
+        entries.add(
+          _GroupHistoryEntry(
+            kind: _HistoryEntryKind.adjustment,
+            date: adj.adjustmentDate,
+            createdAt: adj.createdAt,
+            baseAmount: adj.baseCurrencyAmount,
+            adjustment: adj,
+          ),
+        );
+      }
+    }
+
+    if (_historyTab != 'EXPENSES') {
+      for (final s in _settlements) {
+        if (q.isNotEmpty &&
+            !s.payerName.toLowerCase().contains(q) &&
+            !s.recipientName.toLowerCase().contains(q) &&
+            !(s.notes ?? '').toLowerCase().contains(q)) {
+          continue;
+        }
+        if (filterCat != null &&
+            filterCat.isNotEmpty &&
+            filterCat != 'PAYMENT') {
+          continue;
+        }
+        if (pid != null &&
+            pid.isNotEmpty &&
+            s.payerId != pid &&
+            s.recipientId != pid) {
+          continue;
+        }
+        if (!matchesDate(s.settledAt)) continue;
+        entries.add(
+          _GroupHistoryEntry(
+            kind: _HistoryEntryKind.settlement,
+            date: s.settledAt,
+            createdAt: s.settledAt,
+            baseAmount: s.amount,
+            settlement: s,
+          ),
+        );
+      }
+    }
+
+    switch (_sortBy) {
+      case 'date_asc':
+        entries.sort((a, b) {
+          final cmp = a.date.compareTo(b.date);
+          return cmp != 0 ? cmp : a.createdAt.compareTo(b.createdAt);
+        });
+        break;
+      case 'amount_desc':
+        entries.sort((a, b) => b.baseAmount.compareTo(a.baseAmount));
+        break;
+      case 'amount_asc':
+        entries.sort((a, b) => a.baseAmount.compareTo(b.baseAmount));
+        break;
+      case 'date_desc':
+      default:
+        entries.sort((a, b) {
+          final cmp = b.date.compareTo(a.date);
+          return cmp != 0 ? cmp : b.createdAt.compareTo(a.createdAt);
+        });
+        break;
+    }
+    return entries;
+  }
+
+  Widget _buildExpenseHistoryTile(
+    ExpenseModel exp, {
+    required GroupModel activeGroup,
+    required bool isGroupSettled,
+  }) {
+    final hasUid = _currentUserId != null && _currentUserId!.isNotEmpty;
+    final paidByMe = hasUid && exp.payers.any((p) => p.userId == _currentUserId);
+    final payerText = paidByMe
+        ? (exp.payers.length > 1
+              ? '+${exp.payers.length - 1} other payer(s)'
+              : 'Upfront payment')
+        : exp.paidBy;
+    final netShare = hasUid
+        ? exp.getUserNetShare(_currentUserId!)
+        : exp.yourNetShare;
+    final rowSettled =
+        isGroupSettled || exp.transactionType.toUpperCase() == 'SETTLEMENT';
+
+    return ExpenseRow(
+      description: exp.description,
+      category: exp.category,
+      groupName: activeGroup.name,
+      dateFormatted: exp.dateFormatted,
+      payerText: payerText,
+      netShare: netShare,
+      currency: exp.currency,
+      totalAmount: exp.totalAmount,
+      userPaidAmount: hasUid ? exp.getUserPaidAmount(_currentUserId!) : null,
+      userOwedAmount: hasUid ? exp.getUserOwedAmount(_currentUserId!) : null,
+      isUserInvolved: hasUid ? exp.isUserInvolved(_currentUserId!) : null,
+      paidByCurrentUser: paidByMe,
+      isSettled: rowSettled,
+      badgeLabel: exp.isHistoricalImport ? 'Splitwise' : null,
+      onTap: () => widget.onExpenseTap(exp),
+    );
+  }
+
+  Widget _buildHistoricalAdjustmentTile(
+    HistoricalAdjustmentModel adj, {
+    required GroupModel activeGroup,
+    required bool isDark,
+    required Color accent,
+  }) {
+    final hasUid = _currentUserId != null && _currentUserId!.isNotEmpty;
+    final myDelta = hasUid ? adj.getUserNetShare(_currentUserId!) : 0.0;
+    final pos = myDelta > 0.005;
+    final neg = myDelta < -0.005;
+    final statusColor = pos
+        ? AppColors.positive(isDark)
+        : (neg ? AppColors.negative(isDark) : AppColors.textMutedCol(isDark));
+    final statusLabel = pos
+        ? 'you lent'
+        : (neg ? 'you borrowed' : 'no balance');
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      elevation: isDark ? 0 : 1,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: isDark
+              ? AppColors.darkBorder
+              : AppColors.lightBorder.withValues(alpha: 0.5),
+        ),
+      ),
+      child: InkWell(
+        onTap: () => _showHistoricalAdjustmentSheet(adj, activeGroup),
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(
+            children: [
+              CategoryIcon(category: adj.category, size: 44),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      adj.description,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.titleMedium(isDark),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${activeGroup.name} • ${adj.dateFormatted}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.bodyMedium(
+                        isDark,
+                      ).copyWith(fontSize: 12),
+                    ),
+                    const SizedBox(height: 3),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 2,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: accent.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Text(
+                            'Historical Adjustment',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              color: accent,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? AppColors.darkElevated
+                                : AppColors.lightCardSubtle,
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(
+                              color: isDark
+                                  ? AppColors.darkBorder
+                                  : AppColors.lightBorder,
+                            ),
+                          ),
+                          child: Text(
+                            'Splitwise',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              color: isDark
+                                  ? AppColors.darkTextSecondary
+                                  : AppColors.lightTextSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    statusLabel,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: statusColor,
+                    ),
+                  ),
+                  AmountDisplay(
+                    amount: myDelta.abs() >= 0.005
+                        ? myDelta.abs()
+                        : adj.originalAmount,
+                    currency: adj.currency,
+                    overrideColor: statusColor,
+                  ),
+                  Text(
+                    'Total ${AmountDisplay.format(adj.originalAmount, adj.currency)}',
+                    style: AppTypography.labelSmall(
+                      isDark,
+                    ).copyWith(color: AppColors.textMutedCol(isDark)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSettlementTile(
+    SettlementModel s, {
+    required GroupModel activeGroup,
+    required bool isDark,
+    required Color accent,
+  }) {
+    final hasUid = _currentUserId != null && _currentUserId!.isNotEmpty;
+    final isPayer = hasUid && s.payerId == _currentUserId;
+    final isRecipient = hasUid && s.recipientId == _currentUserId;
+    final amountColor = isPayer
+        ? AppColors.positive(isDark)
+        : (isRecipient ? AppColors.negative(isDark) : accent);
+    final roleLabel = isPayer
+        ? 'you paid'
+        : (isRecipient ? 'you received' : 'payment');
+    final dateStr =
+        '${s.settledAt.year}-${s.settledAt.month.toString().padLeft(2, '0')}-${s.settledAt.day.toString().padLeft(2, '0')}';
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      elevation: isDark ? 0 : 1,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: isDark
+              ? AppColors.darkBorder
+              : AppColors.lightBorder.withValues(alpha: 0.5),
+        ),
+      ),
+      child: InkWell(
+        onTap: () => _showSettlementDetailSheet(s, dateStr),
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  Icons.handshake_outlined,
+                  color: accent,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${s.payerName} paid ${s.recipientName}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.titleMedium(isDark),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${activeGroup.name} • $dateStr',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.bodyMedium(
+                        isDark,
+                      ).copyWith(fontSize: 12),
+                    ),
+                    const SizedBox(height: 2),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 2,
+                      children: [
+                        Text(
+                          s.isHistoricalImport
+                              ? 'Historical Payment'
+                              : s.paymentMethod,
+                          style: AppTypography.labelSmall(
+                            isDark,
+                          ).copyWith(color: AppColors.textMutedCol(isDark)),
+                        ),
+                        if (s.isHistoricalImport)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? AppColors.darkElevated
+                                  : AppColors.lightCardSubtle,
+                              borderRadius: BorderRadius.circular(5),
+                              border: Border.all(
+                                color: isDark
+                                    ? AppColors.darkBorder
+                                    : AppColors.lightBorder,
+                              ),
+                            ),
+                            child: Text(
+                              'Splitwise',
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? AppColors.darkTextSecondary
+                                    : AppColors.lightTextSecondary,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    roleLabel,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: amountColor,
+                    ),
+                  ),
+                  AmountDisplay(
+                    amount: s.amount,
+                    currency: s.currency,
+                    overrideColor: amountColor,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showHistoricalAdjustmentSheet(
+    HistoricalAdjustmentModel adj,
+    GroupModel activeGroup,
+  ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = AppColors.accent(isDark);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: AppRadius.roundedTopSheet,
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  CategoryIcon(category: adj.category, size: 40),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          adj.description,
+                          style: AppTypography.titleLarge(isDark),
+                        ),
+                        Text(
+                          '${adj.dateFormatted} • ${adj.category} • ${AmountDisplay.format(adj.originalAmount, adj.currency)}',
+                          style: AppTypography.bodySmall(isDark),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: accent.withValues(alpha: 0.25)),
+                ),
+                child: Text(
+                  adj.notes ??
+                      'Preserved as a zero-sum historical balance adjustment because the source CSV did not uniquely specify multi-payer splits.',
+                  style: AppTypography.bodySmall(isDark),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'Member Contributions',
+                style: AppTypography.titleSmall(
+                  isDark,
+                ).copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              ...adj.entries.map((e) {
+                final pos = e.netAmount > 0.005;
+                final neg = e.netAmount < -0.005;
+                final c = pos
+                    ? AppColors.positive(isDark)
+                    : (neg
+                          ? AppColors.negative(isDark)
+                          : AppColors.textMutedCol(isDark));
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          e.fullName,
+                          style: AppTypography.bodyMedium(isDark),
+                        ),
+                      ),
+                      Text(
+                        '${pos ? '+' : (neg ? '-' : '')}${AmountDisplay.format(e.netAmount.abs(), adj.currency)}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: c,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showSettlementDetailSheet(SettlementModel s, String dateStr) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: AppRadius.roundedTopSheet,
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${s.payerName} paid ${s.recipientName}',
+                style: AppTypography.titleLarge(isDark),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '${AmountDisplay.format(s.amount, s.currency)} • $dateStr',
+                style: AppTypography.titleMedium(isDark),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                s.isHistoricalImport
+                    ? 'Source: Historical Splitwise CSV Import (${s.reconstructionMode ?? 'DIRECT_PAYMENT'})'
+                    : 'Payment method: ${s.paymentMethod}',
+                style: AppTypography.bodySmall(isDark),
+              ),
+              if (s.notes != null && s.notes!.trim().isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(s.notes!, style: AppTypography.bodySmall(isDark)),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -2699,4 +3457,26 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
         return 'Sort: Newest';
     }
   }
+}
+
+enum _HistoryEntryKind { expense, adjustment, settlement }
+
+class _GroupHistoryEntry {
+  final _HistoryEntryKind kind;
+  final DateTime date;
+  final DateTime createdAt;
+  final double baseAmount;
+  final ExpenseModel? expense;
+  final HistoricalAdjustmentModel? adjustment;
+  final SettlementModel? settlement;
+
+  const _GroupHistoryEntry({
+    required this.kind,
+    required this.date,
+    required this.createdAt,
+    required this.baseAmount,
+    this.expense,
+    this.adjustment,
+    this.settlement,
+  });
 }

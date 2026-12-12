@@ -1,4 +1,5 @@
 import '../constants/api_constants.dart';
+import '../di/injection.dart';
 import '../models/notification_model.dart';
 import '../network/api_client.dart';
 
@@ -35,11 +36,13 @@ class NotificationRepository {
     final res = await apiClient.post(
       ApiConstants.markNotificationRead(notificationId),
     );
+    Injection.dataCache.invalidateNotifications();
     return AppNotificationModel.fromJson(Map<String, dynamic>.from(res as Map));
   }
 
   Future<int> markAllAsRead() async {
     final res = await apiClient.post(ApiConstants.markAllNotificationsRead);
+    Injection.dataCache.invalidateNotifications();
     if (res is Map<String, dynamic>) {
       return (res['marked_read'] as num?)?.toInt() ?? 0;
     }
@@ -76,9 +79,11 @@ class NotificationRepository {
       ApiConstants.notificationPreferences,
       data: data,
     );
-    return NotificationPreferenceModel.fromJson(
+    final updated = NotificationPreferenceModel.fromJson(
       Map<String, dynamic>.from(res as Map),
     );
+    Injection.dataCache.setNotificationPreferences(updated);
+    return updated;
   }
 
   Future<Map<String, dynamic>> registerPushDevice({

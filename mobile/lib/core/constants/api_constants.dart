@@ -16,7 +16,17 @@ class ApiConstants {
 
   static const String groups = '/groups/';
   static String groupDashboard(String groupId) => '/groups/$groupId/dashboard';
+  static const String splitwiseImportPreview =
+      '/groups/imports/splitwise/preview';
+  static const String splitwiseImportExecute =
+      '/groups/imports/splitwise/execute';
+  static String groupImportHistory(String groupId) =>
+      '/groups/imports/group/$groupId';
   static const String joinGroup = '/groups/join';
+  static String joinGroupPreview(String inviteCode) =>
+      '/groups/join/${inviteCode.trim().toUpperCase()}/preview';
+  static String groupInviteLink(String inviteCode) =>
+      '${AppConfig.publicBaseUrl}/join/${inviteCode.trim().toUpperCase()}';
   static const String pendingInvitations = '/groups/invitations/pending';
   static String resolveGroupMember(String groupId) =>
       '/groups/$groupId/members/resolve';

@@ -7,6 +7,11 @@ class GroupInvitationModel {
   final String? groupName;
   final String? groupType;
   final String? baseCurrency;
+  final String? inviteCode;
+  final String? inviteLink;
+  final bool? emailDelivered;
+  final String? emailDeliveryStatus;
+  final String? emailDeliveryMessage;
   final String status;
   final DateTime createdAt;
   final DateTime expiresAt;
@@ -20,6 +25,11 @@ class GroupInvitationModel {
     this.groupName,
     this.groupType,
     this.baseCurrency,
+    this.inviteCode,
+    this.inviteLink,
+    this.emailDelivered,
+    this.emailDeliveryStatus,
+    this.emailDeliveryMessage,
     required this.status,
     required this.createdAt,
     required this.expiresAt,
@@ -35,6 +45,11 @@ class GroupInvitationModel {
       groupName: json['group_name'] as String?,
       groupType: json['group_type'] as String?,
       baseCurrency: json['base_currency'] as String?,
+      inviteCode: json['invite_code'] as String?,
+      inviteLink: json['invite_link'] as String?,
+      emailDelivered: json['email_delivered'] as bool?,
+      emailDeliveryStatus: json['email_delivery_status'] as String?,
+      emailDeliveryMessage: json['email_delivery_message'] as String?,
       status: json['status'] as String? ?? 'PENDING',
       createdAt: DateTime.parse(json['created_at'] as String),
       expiresAt: DateTime.parse(json['expires_at'] as String),
@@ -58,6 +73,11 @@ class GroupInvitationModel {
     String? groupName,
     String? groupType,
     String? baseCurrency,
+    String? inviteCode,
+    String? inviteLink,
+    bool? emailDelivered,
+    String? emailDeliveryStatus,
+    String? emailDeliveryMessage,
     String? status,
     DateTime? createdAt,
     DateTime? expiresAt,
@@ -71,9 +91,66 @@ class GroupInvitationModel {
       groupName: groupName ?? this.groupName,
       groupType: groupType ?? this.groupType,
       baseCurrency: baseCurrency ?? this.baseCurrency,
+      inviteCode: inviteCode ?? this.inviteCode,
+      inviteLink: inviteLink ?? this.inviteLink,
+      emailDelivered: emailDelivered ?? this.emailDelivered,
+      emailDeliveryStatus: emailDeliveryStatus ?? this.emailDeliveryStatus,
+      emailDeliveryMessage: emailDeliveryMessage ?? this.emailDeliveryMessage,
       status: status ?? this.status,
       createdAt: createdAt ?? this.createdAt,
       expiresAt: expiresAt ?? this.expiresAt,
+    );
+  }
+}
+
+class GroupJoinPreviewModel {
+  final String groupId;
+  final String groupName;
+  final String groupType;
+  final String baseCurrency;
+  final String inviteCode;
+  final int memberCount;
+  final String? inviterName;
+  final bool alreadyMember;
+  final bool canJoin;
+  final String invitationStatus;
+  final String? invitationId;
+  final DateTime? expiresAt;
+  final String message;
+
+  const GroupJoinPreviewModel({
+    required this.groupId,
+    required this.groupName,
+    required this.groupType,
+    required this.baseCurrency,
+    required this.inviteCode,
+    required this.memberCount,
+    this.inviterName,
+    this.alreadyMember = false,
+    this.canJoin = true,
+    this.invitationStatus = 'VALID',
+    this.invitationId,
+    this.expiresAt,
+    required this.message,
+  });
+
+  factory GroupJoinPreviewModel.fromJson(Map<String, dynamic> json) {
+    return GroupJoinPreviewModel(
+      groupId: json['group_id'] as String? ?? '',
+      groupName: json['group_name'] as String? ?? 'Shared Group',
+      groupType: json['group_type'] as String? ?? 'OTHER',
+      baseCurrency: json['base_currency'] as String? ?? 'USD',
+      inviteCode: json['invite_code'] as String? ?? '',
+      memberCount: (json['member_count'] as num?)?.toInt() ?? 0,
+      inviterName: json['inviter_name'] as String?,
+      alreadyMember: json['already_member'] as bool? ?? false,
+      canJoin: json['can_join'] as bool? ?? true,
+      invitationStatus: json['invitation_status'] as String? ?? 'VALID',
+      invitationId: json['invitation_id'] as String?,
+      expiresAt: json['expires_at'] != null
+          ? DateTime.tryParse(json['expires_at'] as String)
+          : null,
+      message: json['message'] as String? ?? '',
     );
   }
 }

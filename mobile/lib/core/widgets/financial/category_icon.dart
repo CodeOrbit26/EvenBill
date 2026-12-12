@@ -12,6 +12,7 @@ class CategoryIcon extends StatelessWidget {
     switch (cat.toUpperCase()) {
       case 'FOOD':
       case 'DINING':
+      case 'DINING OUT':
         return Icons.restaurant_rounded;
       case 'GROCERIES':
         return Icons.local_grocery_store_rounded;
@@ -22,9 +23,23 @@ class CategoryIcon extends StatelessWidget {
       case 'RENT':
         return Icons.home_rounded;
       case 'UTILITIES':
-        return Icons.bolt_rounded;
+      case 'WATER':
+        return cat.toUpperCase() == 'WATER'
+            ? Icons.water_drop_rounded
+            : Icons.bolt_rounded;
+      case 'GAS/FUEL':
+      case 'GAS':
+      case 'FUEL':
+        return Icons.local_gas_station_rounded;
       case 'ENTERTAINMENT':
         return Icons.movie_rounded;
+      case 'SHOPPING':
+        return Icons.shopping_bag_rounded;
+      case 'HEALTHCARE':
+        return Icons.medical_services_rounded;
+      case 'PAYMENT':
+      case 'SETTLEMENT':
+        return Icons.handshake_rounded;
       case 'GENERAL':
       default:
         return Icons.receipt_long_rounded;
@@ -35,6 +50,7 @@ class CategoryIcon extends StatelessWidget {
     switch (cat.toUpperCase()) {
       case 'FOOD':
       case 'DINING':
+      case 'DINING OUT':
         return AppColors.categoryFood;
       case 'GROCERIES':
         return AppColors.categoryGroceries;
@@ -45,9 +61,17 @@ class CategoryIcon extends StatelessWidget {
       case 'RENT':
         return AppColors.categoryHome;
       case 'UTILITIES':
+      case 'WATER':
+      case 'GAS/FUEL':
+      case 'GAS':
+      case 'FUEL':
         return AppColors.categoryUtilities;
       case 'ENTERTAINMENT':
+      case 'SHOPPING':
         return AppColors.categoryEntertainment;
+      case 'PAYMENT':
+      case 'SETTLEMENT':
+        return AppColors.positiveGreen;
       case 'GENERAL':
       default:
         return AppColors.categoryGeneral;

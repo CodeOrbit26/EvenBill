@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -30,7 +31,6 @@ import '../settings/delete_account_flow_sheet.dart';
 import '../settings/help_faq_screen.dart';
 import '../settings/privacy_security_screen.dart';
 import '../settings/report_problem_screen.dart';
-import '../settings/settings_section_widgets.dart';
 import 'edit_profile_screen.dart';
 
 class ProfileSettingsScreen extends StatefulWidget {
@@ -70,16 +70,15 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
   String? _loadError;
   String? _refreshError;
 
-  bool _pushNotifications = false;
-  bool _expenseNotifications = true;
-  bool _settlementNotifications = true;
-  bool _groupInviteNotifications = true;
-  bool _friendRequestNotifications = true;
-  bool _emailDigests = true;
+  bool _notificationsEnabled = false;
   bool _pushConfigured = false;
   int _pushActiveDevicesCount = 0;
   bool? _pushFcmAuthInitialized;
-  String? _pushBackendError;
+  bool _hasLoadedFullPreferences = false;
+  bool _hasSyncedPushStatus = false;
+  bool _isUpdatingNotifications = false;
+  bool _osPermissionDeclined = false;
+  bool _pendingEnableAfterSettings = false;
   PushNotificationSnapshot _pushSnapshot =
       PushNotificationService.currentSnapshot;
 
@@ -99,8 +98,8 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
       _isLoading = false;
     }
     if (cachedPrefs != null) {
-      _applyPreferences(cachedPrefs);
-    } else {
+      _applyPreferences(cachedPrefs, syncDevice: widget.isTabActive);
+    } else if (widget.isTabActive) {
       unawaited(
         _syncPushStatus(
           NotificationPreferenceModel(
@@ -108,6 +107,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
             pushConfigured: false,
             pushEnabled: false,
           ),
+          backendStatusKnown: false,
         ),
       );
     }
@@ -135,16 +135,35 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
         _user!.uploadedAvatarUrl != nextProfile.uploadedAvatarUrl ||
         _user!.isPro != nextProfile.isPro ||
         _user!.isVerified != nextProfile.isVerified) {
-      setState(() {
-        _user = nextProfile;
-        _isLoading = false;
-      });
+      void applyProfile() {
+        final latest = Injection.dataCache.profileNotifier.value;
+        if (!mounted || latest == null || isPlaceholderUserId(latest.id)) {
+          return;
+        }
+        setState(() {
+          _user = latest;
+          _isLoading = false;
+        });
+      }
+
+      if (SchedulerBinding.instance.schedulerPhase ==
+          SchedulerPhase.persistentCallbacks) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => applyProfile());
+      } else {
+        applyProfile();
+      }
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
+      if (!widget.isTabActive) return;
+      if (_pendingEnableAfterSettings) {
+        _pendingEnableAfterSettings = false;
+        unawaited(_handleToggleMasterNotifications(true, fromSettingsReturn: true));
+        return;
+      }
       final prefs = Injection.dataCache.cachedNotificationPreferences;
       unawaited(
         _syncPushStatus(
@@ -152,7 +171,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
               NotificationPreferenceModel(
                 userId: _user?.id ?? '',
                 pushConfigured: _pushConfigured,
-                pushEnabled: _pushNotifications,
+                pushEnabled: _notificationsEnabled,
               ),
         ),
       );
@@ -175,6 +194,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
   Future<void> _syncPushStatus(
     NotificationPreferenceModel prefs, {
     bool requestPermissionIfNeeded = false,
+    bool? backendStatusKnown,
   }) async {
     final snap = await PushNotificationService.evaluateAndSync(
       backendPushConfigured: prefs.pushConfigured,
@@ -182,61 +202,167 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
       requestPermissionIfNeeded: requestPermissionIfNeeded,
       currentUserId: _user?.id,
       backendActiveDevicesCount: _pushActiveDevicesCount,
+      backendDeviceCountKnown: _hasSyncedPushStatus,
+      backendStatusKnown: backendStatusKnown ?? _hasSyncedPushStatus,
       backendFcmAuthInitialized: _pushFcmAuthInitialized,
-      backendInitError: _pushBackendError,
     );
     if (!mounted) return;
     setState(() {
       _pushSnapshot = snap;
       _pushConfigured = snap.clientConfigured && snap.backendConfigured;
-      _pushNotifications = snap.pushEnabled;
+      _notificationsEnabled = snap.pushEnabled;
+      if (snap.hasPermission) {
+        _osPermissionDeclined = false;
+      } else if (snap.osPermanentlyDenied) {
+        _osPermissionDeclined = true;
+      }
     });
   }
 
-  Future<void> _handleEnablePushWithPermission() async {
-    var currentPrefs = Injection.dataCache.cachedNotificationPreferences;
-    if (currentPrefs == null) {
+  Future<void> _handleToggleMasterNotifications(
+    bool enable, {
+    bool fromSettingsReturn = false,
+  }) async {
+    if (_isUpdatingNotifications) return;
+
+    if (!enable) {
+      final prev = _notificationsEnabled;
+      setState(() => _isUpdatingNotifications = true);
       try {
-        final fresh = await Injection.notificationRepository
-            .getPreferences()
-            .timeout(const Duration(seconds: 6));
-        Injection.dataCache.setNotificationPreferences(fresh);
-        currentPrefs = fresh;
-      } catch (_) {}
-    }
-    final prefs =
-        currentPrefs ??
-        NotificationPreferenceModel(
-          userId: _user?.id ?? '',
-          pushConfigured: _pushConfigured,
-          pushEnabled: false,
+        await _updateNotificationPref(
+          applyOptimistic: () => _notificationsEnabled = false,
+          rollback: () => _notificationsEnabled = prev,
+          request: () => Injection.notificationRepository.updatePreferences(
+            pushEnabled: false,
+          ),
+          successMessage: 'Notifications disabled',
         );
-    final snap = await PushNotificationService.evaluateAndSync(
-      backendPushConfigured: prefs.pushConfigured,
-      pushEnabled: prefs.pushConfigured,
-      requestPermissionIfNeeded: true,
-      currentUserId: _user?.id,
-    );
-    if (!mounted) return;
-    setState(() => _pushSnapshot = snap);
-    if (snap.status == PushNotificationStatus.pushDeliveryActive ||
-        snap.status == PushNotificationStatus.deviceRegistered) {
+      } finally {
+        if (mounted) {
+          setState(() => _isUpdatingNotifications = false);
+        }
+      }
+      return;
+    }
+
+    setState(() => _isUpdatingNotifications = true);
+    try {
+      var currentPrefs = Injection.dataCache.cachedNotificationPreferences;
+      try {
+        final pushStatus = await Injection.notificationRepository
+            .getPushStatus()
+            .timeout(const Duration(seconds: 8));
+        final backendConfigured =
+            pushStatus['push_configured'] as bool? ??
+            currentPrefs?.pushConfigured ??
+            _pushConfigured;
+        final activeCount =
+            (pushStatus['active_devices_count'] as num?)?.toInt() ?? 0;
+        final fcmInit = pushStatus['fcm_auth_initialized'] as bool?;
+        _pushActiveDevicesCount = activeCount;
+        _pushFcmAuthInitialized = fcmInit;
+        _pushConfigured = backendConfigured;
+        _hasSyncedPushStatus = true;
+        currentPrefs = (currentPrefs ??
+                NotificationPreferenceModel(
+                  userId: _user?.id ?? '',
+                  pushEnabled: false,
+                ))
+            .copyWith(pushConfigured: backendConfigured);
+        Injection.dataCache.setNotificationPreferences(currentPrefs);
+      } catch (_) {}
+
+      final alreadyPrompted =
+          await Injection.tokenStorage.hasPromptedPushPermission();
+      final canPrompt =
+          !fromSettingsReturn &&
+          !_osPermissionDeclined &&
+          !_pushSnapshot.osPermanentlyDenied &&
+          !alreadyPrompted;
+
+      final prefs =
+          currentPrefs ??
+          NotificationPreferenceModel(
+            userId: _user?.id ?? '',
+            pushConfigured: _pushConfigured,
+            pushEnabled: true,
+          );
+
+      if (canPrompt) {
+        await Injection.tokenStorage.markPushPermissionPrompted();
+      }
+
+      final snap = await PushNotificationService.evaluateAndSync(
+        backendPushConfigured: prefs.pushConfigured,
+        pushEnabled: true,
+        requestPermissionIfNeeded: canPrompt,
+        currentUserId: _user?.id,
+        backendActiveDevicesCount: _pushActiveDevicesCount,
+        backendDeviceCountKnown: _hasSyncedPushStatus,
+        backendStatusKnown: _hasSyncedPushStatus,
+        backendFcmAuthInitialized: _pushFcmAuthInitialized,
+      );
+      if (!mounted) return;
+
+      if (!snap.hasPermission) {
+        _osPermissionDeclined = true;
+        setState(() {
+          _pushSnapshot = snap;
+          _notificationsEnabled = false;
+        });
+        AppSnackbar.showInfo(
+          context,
+          'Allow notifications in device settings to enable alerts.',
+        );
+        return;
+      }
+
+      if (!snap.clientConfigured || !snap.backendConfigured) {
+        setState(() {
+          _pushSnapshot = snap;
+          _notificationsEnabled = false;
+        });
+        AppSnackbar.showInfo(
+          context,
+          'Notifications are currently unavailable on this device. In-app alerts remain active.',
+        );
+        return;
+      }
+
+      if (snap.status == PushNotificationStatus.temporarilyUnavailable ||
+          !snap.deviceRegistered) {
+        setState(() {
+          _pushSnapshot = snap;
+          _notificationsEnabled = false;
+        });
+        AppSnackbar.showError(
+          context,
+          'Could not enable notifications right now. Please try again shortly.',
+        );
+        return;
+      }
+
+      final prev = _notificationsEnabled;
       await _updateNotificationPref(
-        applyOptimistic: () => _pushNotifications = true,
-        rollback: () => _pushNotifications = false,
+        applyOptimistic: () {
+          _pushSnapshot = snap;
+          _notificationsEnabled = true;
+        },
+        rollback: () => _notificationsEnabled = prev,
         request: () => Injection.notificationRepository.updatePreferences(
           pushEnabled: true,
+          emailEnabled: true,
+          expenseAdded: true,
+          settlementRecorded: true,
+          groupInvitations: true,
+          friendRequests: true,
         ),
-        successMessage: 'Push notifications enabled',
+        successMessage: 'Notifications enabled',
       );
-    } else if (snap.status == PushNotificationStatus.permissionDenied ||
-        snap.osPermanentlyDenied) {
-      AppSnackbar.showError(
-        context,
-        'Notification permission is disabled in system settings.',
-      );
-    } else {
-      AppSnackbar.showInfo(context, snap.detailMessage);
+    } finally {
+      if (mounted) {
+        setState(() => _isUpdatingNotifications = false);
+      }
     }
   }
 
@@ -248,7 +374,11 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
       final cachedEnt = Injection.dataCache.cachedEntitlement;
       if (cachedProfile != null &&
           !isPlaceholderUserId(cachedProfile.id) &&
-          _user?.id != cachedProfile.id) {
+          (_user?.id != cachedProfile.id ||
+              _user?.isPro != cachedProfile.isPro ||
+              (cachedEnt != null &&
+                  (_entitlement?.isPro != cachedEnt.isPro ||
+                      _entitlement?.plan != cachedEnt.plan)))) {
         setState(() {
           _user = cachedProfile;
           _entitlement = cachedEnt ?? _entitlement;
@@ -259,23 +389,37 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
     }
   }
 
-  void _applyPreferences(NotificationPreferenceModel prefs) {
+  void _applyPreferences(
+    NotificationPreferenceModel prefs, {
+    bool syncDevice = true,
+  }) {
     _pushConfigured = prefs.pushConfigured;
-    _pushNotifications = prefs.pushConfigured && prefs.pushEnabled;
-    _expenseNotifications = prefs.expenseAdded;
-    _settlementNotifications = prefs.settlementRecorded;
-    _groupInviteNotifications = prefs.groupInvitations;
-    _friendRequestNotifications = prefs.friendRequests;
-    _emailDigests = prefs.weeklyDigest;
-    unawaited(_syncPushStatus(prefs));
+    _notificationsEnabled = prefs.pushConfigured && prefs.pushEnabled;
+    if (syncDevice) {
+      unawaited(
+        _syncPushStatus(
+          prefs,
+          backendStatusKnown: _hasLoadedFullPreferences || _hasSyncedPushStatus,
+        ),
+      );
+    }
   }
 
   Future<void> _loadProfile({bool forceRefresh = true}) async {
     final hasCached = _user != null && !isPlaceholderUserId(_user!.id);
-    if (!forceRefresh &&
-        hasCached &&
-        Injection.dataCache.isProfileFresh() &&
-        Injection.dataCache.isNotificationPreferencesFresh()) {
+    final needProfile =
+        forceRefresh || !hasCached || !Injection.dataCache.isProfileFresh();
+    final needEntitlement =
+        forceRefresh ||
+        (_entitlement == null && Injection.dataCache.cachedEntitlement == null) ||
+        !Injection.dataCache.isProfileFresh();
+    final needPrefs =
+        forceRefresh ||
+        !_hasLoadedFullPreferences ||
+        !Injection.dataCache.isNotificationPreferencesFresh();
+    final needPushStatus = forceRefresh || !_hasSyncedPushStatus;
+
+    if (!needProfile && !needEntitlement && !needPrefs && !needPushStatus) {
       return;
     }
 
@@ -292,43 +436,63 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
     const timeout = Duration(seconds: 22);
     try {
       if (forceRefresh) {
-        await Injection.authRepository.refreshSupabaseIdentityMetadata();
+        await Injection.authRepository.refreshSupabaseIdentityMetadata(
+          force: true,
+        );
       }
       final results = await Future.wait([
-        Injection.dataCache.deduplicate(
-          'profile:me',
-          () => Injection.authRepository.getMe().timeout(timeout),
-        ),
-        Injection.dataCache.deduplicate(
-          'profile:entitlements',
-          () => Injection.subscriptionRepository
-              .getEntitlements()
-              .timeout(timeout)
-              .then<EntitlementModel?>((value) => value)
-              .catchError((_) => null),
-        ),
-        Injection.dataCache.deduplicate(
-          'profile:notification_prefs',
-          () => Injection.notificationRepository
-              .getPreferences()
-              .timeout(timeout)
-              .then<NotificationPreferenceModel?>((value) => value)
-              .catchError((_) => null),
-        ),
-        Injection.dataCache.deduplicate(
-          'profile:push_status',
-          () => Injection.notificationRepository
-              .getPushStatus()
-              .timeout(timeout)
-              .then<Map<String, dynamic>?>((value) => value)
-              .catchError((_) => null),
-        ),
+        needProfile
+            ? Injection.dataCache.deduplicate(
+                'profile:me',
+                () => Injection.authRepository.getMe().timeout(timeout),
+              )
+            : Future<UserModel>.value(_user!),
+        needEntitlement
+            ? Injection.dataCache.deduplicate(
+                'profile:entitlements',
+                () => Injection.subscriptionRepository
+                    .getEntitlements()
+                    .timeout(timeout)
+                    .then<EntitlementModel?>((value) => value)
+                    .catchError((_) => null),
+              )
+            : Future<EntitlementModel?>.value(
+                _entitlement ?? Injection.dataCache.cachedEntitlement,
+              ),
+        needPrefs
+            ? Injection.dataCache.deduplicate(
+                'profile:notification_prefs',
+                () => Injection.notificationRepository
+                    .getPreferences()
+                    .timeout(timeout)
+                    .then<NotificationPreferenceModel?>((value) => value)
+                    .catchError((_) => null),
+              )
+            : Future<NotificationPreferenceModel?>.value(
+                Injection.dataCache.cachedNotificationPreferences,
+              ),
+        needPushStatus
+            ? Injection.dataCache.deduplicate(
+                'profile:push_status',
+                () => Injection.notificationRepository
+                    .getPushStatus()
+                    .timeout(timeout)
+                    .then<Map<String, dynamic>?>((value) => value)
+                    .catchError((_) => null),
+              )
+            : Future<Map<String, dynamic>?>.value(null),
       ]);
 
       final user = results[0] as UserModel;
       final ent = results[1] as EntitlementModel?;
       var prefs = results[2] as NotificationPreferenceModel?;
       final pushStatus = results[3] as Map<String, dynamic>?;
+      if (needPrefs && prefs != null) {
+        _hasLoadedFullPreferences = true;
+      }
+      if (needPushStatus && pushStatus != null) {
+        _hasSyncedPushStatus = true;
+      }
       if (pushStatus != null) {
         final backendConfigured =
             pushStatus['push_configured'] as bool? ??
@@ -336,20 +500,11 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
             false;
         final backendPushEnabled =
             pushStatus['push_enabled'] as bool? ?? prefs?.pushEnabled ?? true;
-        final regCount =
-            (pushStatus['registered_devices_count'] as num?)?.toInt() ?? 0;
         final activeCount =
             (pushStatus['active_devices_count'] as num?)?.toInt() ?? 0;
-        final provider = pushStatus['provider']?.toString() ?? 'none';
         final fcmAuthInit = pushStatus['fcm_auth_initialized'] as bool?;
-        final initError = pushStatus['initialization_error']?.toString();
-        final operational = pushStatus['push_operational'] as bool?;
         _pushActiveDevicesCount = activeCount;
         _pushFcmAuthInitialized = fcmAuthInit;
-        _pushBackendError = initError;
-        debugPrint(
-          '[PushStatus] push_configured=$backendConfigured fcm_auth=$fcmAuthInit push_enabled=$backendPushEnabled registered=$regCount active=$activeCount operational=$operational provider=$provider issue=${initError ?? "none"}',
-        );
         if (prefs == null) {
           prefs = NotificationPreferenceModel(
             userId: user.id,
@@ -914,254 +1069,52 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
                     Card(
                       child: Column(
                         children: [
-                          _buildOsPermissionStatusBanner(
-                            context,
-                            isDark: isDark,
-                            accent: accent,
-                          ),
-                          const Divider(height: 1),
                           SwitchListTile(
-                            secondary: const Icon(
-                              Icons.notifications_active_outlined,
+                            key: const Key('master_notifications_switch'),
+                            secondary: Icon(
+                              _isMasterNotificationsActive()
+                                  ? Icons.notifications_active_outlined
+                                  : Icons.notifications_off_outlined,
                             ),
-                            title: Wrap(
-                              spacing: 8,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                const Text(
-                                  'Push Notifications',
-                                  style: TextStyle(fontWeight: FontWeight.w600),
-                                ),
-                                SettingsStatusPill(
-                                  label: _pushSnapshot.status.label,
-                                  color: _pushStatusColor(isDark, accent),
-                                ),
-                              ],
+                            title: const Text(
+                              'Notifications',
+                              style: TextStyle(fontWeight: FontWeight.w600),
                             ),
                             subtitle: Text(
-                              _pushSnapshot.detailMessage,
+                              _masterNotificationsSubtitle(),
                               style: const TextStyle(fontSize: 12),
                             ),
-                            value:
-                                _pushSnapshot.status ==
-                                    PushNotificationStatus.pushDeliveryActive
-                                ? _pushNotifications
-                                : false,
+                            value: _isMasterNotificationsActive(),
                             activeThumbColor: isDark
                                 ? AppColors.darkBackground
                                 : accent,
-                            onChanged:
-                                _pushSnapshot.status ==
-                                    PushNotificationStatus.permissionRequired
-                                ? (val) {
-                                    if (val) {
-                                      _handleEnablePushWithPermission();
-                                    }
-                                  }
-                                : (_pushSnapshot.status.canTogglePreference
-                                      ? (val) {
-                                          final prev = _pushNotifications;
-                                          _updateNotificationPref(
-                                            applyOptimistic: () =>
-                                                _pushNotifications = val,
-                                            rollback: () =>
-                                                _pushNotifications = prev,
-                                            request: () => Injection
-                                                .notificationRepository
-                                                .updatePreferences(
-                                                  pushEnabled: val,
-                                                ),
-                                            successMessage: val
-                                                ? 'Push notifications enabled'
-                                                : 'Push notifications paused',
-                                          );
-                                        }
-                                      : null),
+                            onChanged: _isUpdatingNotifications
+                                ? null
+                                : (val) =>
+                                    _handleToggleMasterNotifications(val),
                           ),
-                          if (_pushSnapshot.status ==
-                              PushNotificationStatus.temporarilyUnavailable)
+                          if (_shouldShowOpenNotificationSettingsButton())
                             Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                               child: Align(
                                 alignment: Alignment.centerRight,
                                 child: TextButton.icon(
+                                  key: const Key(
+                                    'open_notification_settings_button',
+                                  ),
                                   icon: const Icon(
-                                    Icons.refresh_rounded,
+                                    Icons.settings_outlined,
                                     size: 16,
                                   ),
-                                  label: const Text('Retry Push Registration'),
+                                  label: const Text('Open System Settings'),
                                   onPressed: () {
-                                    final prefs = Injection
-                                        .dataCache
-                                        .cachedNotificationPreferences;
-                                    if (prefs != null) {
-                                      _syncPushStatus(
-                                        prefs,
-                                        requestPermissionIfNeeded: true,
-                                      );
-                                    } else {
-                                      _loadProfile(forceRefresh: true);
-                                    }
+                                    _pendingEnableAfterSettings = true;
+                                    PushNotificationService
+                                        .openSystemNotificationSettings();
                                   },
                                 ),
                               ),
                             ),
-                          _buildPushReadinessChecklist(
-                            isDark: isDark,
-                            accent: accent,
-                          ),
-                          const Divider(height: 1),
-                          SwitchListTile(
-                            secondary: const Icon(Icons.groups_outlined),
-                            title: const Text(
-                              'Group Activity',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            subtitle: const Text(
-                              'Group additions, invitations & membership updates',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                            value: _groupInviteNotifications,
-                            activeThumbColor: isDark
-                                ? AppColors.darkBackground
-                                : accent,
-                            onChanged: (val) {
-                              final prev = _groupInviteNotifications;
-                              _updateNotificationPref(
-                                applyOptimistic: () =>
-                                    _groupInviteNotifications = val,
-                                rollback: () =>
-                                    _groupInviteNotifications = prev,
-                                request: () => Injection.notificationRepository
-                                    .updatePreferences(groupInvitations: val),
-                                successMessage: val
-                                    ? 'Group activity alerts enabled'
-                                    : 'Group activity alerts muted',
-                              );
-                            },
-                          ),
-                          const Divider(height: 1),
-                          SwitchListTile(
-                            secondary: const Icon(Icons.receipt_long_outlined),
-                            title: const Text(
-                              'Expense Updates',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            subtitle: const Text(
-                              'Alerts when shared expenses are added or updated',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                            value: _expenseNotifications,
-                            activeThumbColor: isDark
-                                ? AppColors.darkBackground
-                                : accent,
-                            onChanged: (val) {
-                              final prev = _expenseNotifications;
-                              _updateNotificationPref(
-                                applyOptimistic: () =>
-                                    _expenseNotifications = val,
-                                rollback: () => _expenseNotifications = prev,
-                                request: () => Injection.notificationRepository
-                                    .updatePreferences(expenseAdded: val),
-                                successMessage: val
-                                    ? 'Expense alerts enabled'
-                                    : 'Expense alerts muted',
-                              );
-                            },
-                          ),
-                          const Divider(height: 1),
-                          SwitchListTile(
-                            secondary: const Icon(Icons.handshake_outlined),
-                            title: const Text(
-                              'Settlement Updates',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            subtitle: const Text(
-                              'Alerts when someone records a settlement with you',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                            value: _settlementNotifications,
-                            activeThumbColor: isDark
-                                ? AppColors.darkBackground
-                                : accent,
-                            onChanged: (val) {
-                              final prev = _settlementNotifications;
-                              _updateNotificationPref(
-                                applyOptimistic: () =>
-                                    _settlementNotifications = val,
-                                rollback: () => _settlementNotifications = prev,
-                                request: () => Injection.notificationRepository
-                                    .updatePreferences(settlementRecorded: val),
-                                successMessage: val
-                                    ? 'Settlement alerts enabled'
-                                    : 'Settlement alerts muted',
-                              );
-                            },
-                          ),
-                          const Divider(height: 1),
-                          SwitchListTile(
-                            secondary: const Icon(Icons.person_add_outlined),
-                            title: const Text(
-                              'Friend Requests',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            subtitle: const Text(
-                              'Incoming friend requests and acceptances',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                            value: _friendRequestNotifications,
-                            activeThumbColor: isDark
-                                ? AppColors.darkBackground
-                                : accent,
-                            onChanged: (val) {
-                              final prev = _friendRequestNotifications;
-                              _updateNotificationPref(
-                                applyOptimistic: () =>
-                                    _friendRequestNotifications = val,
-                                rollback: () =>
-                                    _friendRequestNotifications = prev,
-                                request: () => Injection.notificationRepository
-                                    .updatePreferences(friendRequests: val),
-                                successMessage: val
-                                    ? 'Friend request alerts enabled'
-                                    : 'Friend request alerts muted',
-                              );
-                            },
-                          ),
-                          const Divider(height: 1),
-                          SwitchListTile(
-                            secondary: const Icon(
-                              Icons.mark_email_read_outlined,
-                            ),
-                            title: const Text(
-                              'Weekly Balance Digest',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            subtitle: const Text(
-                              'Weekly summary preference for your balance activity',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                            value: _emailDigests,
-                            activeThumbColor: isDark
-                                ? AppColors.darkBackground
-                                : accent,
-                            onChanged: (val) {
-                              final prev = _emailDigests;
-                              _updateNotificationPref(
-                                applyOptimistic: () => _emailDigests = val,
-                                rollback: () => _emailDigests = prev,
-                                request: () => Injection.notificationRepository
-                                    .updatePreferences(
-                                      weeklyDigest: val,
-                                      emailEnabled: val,
-                                    ),
-                                successMessage: val
-                                    ? 'Weekly balance digest enabled'
-                                    : 'Weekly balance digest muted',
-                              );
-                            },
-                          ),
                         ],
                       ),
                     ),
@@ -1486,213 +1439,31 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen>
     );
   }
 
-  Color _pushStatusColor(bool isDark, Color accent) {
-    switch (_pushSnapshot.status) {
-      case PushNotificationStatus.pushDeliveryActive:
-        return isDark ? AppColors.darkAccent : AppColors.positive(isDark);
-      case PushNotificationStatus.deviceRegistered:
-        return accent;
-      case PushNotificationStatus.permissionDenied:
-      case PushNotificationStatus.temporarilyUnavailable:
-        return AppColors.warningCol(isDark);
-      case PushNotificationStatus.permissionRequired:
-      case PushNotificationStatus.notConfigured:
-        return AppColors.textMutedCol(isDark);
+  bool _isMasterNotificationsActive() {
+    return _notificationsEnabled &&
+        _pushSnapshot.status == PushNotificationStatus.pushDeliveryActive;
+  }
+
+  bool _shouldShowOpenNotificationSettingsButton() {
+    return _pushSnapshot.osPermanentlyDenied ||
+        _pushSnapshot.status == PushNotificationStatus.permissionDenied ||
+        (_osPermissionDeclined && !_pushSnapshot.hasPermission);
+  }
+
+  String _masterNotificationsSubtitle() {
+    if (_shouldShowOpenNotificationSettingsButton()) {
+      return 'Notifications are blocked in device settings. Open System Settings to allow alerts.';
     }
-  }
-
-  Widget _buildPushReadinessChecklist({
-    required bool isDark,
-    required Color accent,
-  }) {
-    final posColor = isDark ? AppColors.darkAccent : AppColors.positive(isDark);
-    final warnColor = AppColors.warningCol(isDark);
-    final mutedColor = AppColors.textMutedCol(isDark);
-
-    final fcmReady = _pushSnapshot.fcmRegistrationSuccessful;
-    final fcmLabel = !_pushSnapshot.clientConfigured
-        ? 'No Firebase config'
-        : (fcmReady
-              ? 'Token ready'
-              : (_pushSnapshot.hasPermission
-                    ? 'Pending token'
-                    : 'Needs permission'));
-
-    final backendReady = _pushSnapshot.backendCredentialsConfigured;
-    final backendLabel = backendReady
-        ? 'Verified'
-        : (_pushSnapshot.backendFcmAuthInitialized == false
-              ? 'Auth inactive'
-              : 'Not active');
-
-    final tokenRegistered = _pushSnapshot.deviceTokenRegistered;
-    final tokenLabel = tokenRegistered ? 'Registered' : 'Not registered';
-
-    final operational = _pushSnapshot.pushDeliveryOperational;
-    final deliveryLabel = operational
-        ? 'Operational'
-        : (tokenRegistered && !_pushSnapshot.pushEnabled
-              ? 'Paused'
-              : 'Inactive');
-
-    final osLabel = _pushSnapshot.osPermissionGranted
-        ? 'Allowed'
-        : (_pushSnapshot.osPermanentlyDenied ? 'Blocked' : 'Not requested');
-
-    final rows = <(String title, String status, Color color)>[
-      (
-        'OS permission',
-        osLabel,
-        _pushSnapshot.osPermissionGranted ? posColor : warnColor,
-      ),
-      (
-        'FCM registration',
-        fcmLabel,
-        fcmReady
-            ? posColor
-            : (_pushSnapshot.clientConfigured ? warnColor : mutedColor),
-      ),
-      (
-        'Backend credentials',
-        backendLabel,
-        backendReady ? posColor : warnColor,
-      ),
-      ('Device token', tokenLabel, tokenRegistered ? posColor : mutedColor),
-      (
-        'Push delivery',
-        deliveryLabel,
-        operational
-            ? posColor
-            : (tokenRegistered && !_pushSnapshot.pushEnabled
-                  ? accent
-                  : mutedColor),
-      ),
-    ];
-
-    final initError = (_pushSnapshot.backendInitError ?? '').trim();
-
-    return Padding(
-      key: const Key('push_readiness_checklist'),
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (final item in rows) ...[
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(item.$1, style: AppTypography.bodySmall(isDark)),
-                ),
-                SettingsStatusPill(label: item.$2, color: item.$3),
-              ],
-            ),
-          ],
-          if (!backendReady && initError.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              'Server diagnostic: $initError',
-              style: AppTypography.bodySmall(isDark)
-                  .copyWith(fontSize: 11.5, color: mutedColor),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildOsPermissionStatusBanner(
-    BuildContext context, {
-    required bool isDark,
-    required Color accent,
-  }) {
-    final granted = _pushSnapshot.hasPermission;
-    final permanentlyDenied =
-        _pushSnapshot.osPermanentlyDenied ||
-        _pushSnapshot.status == PushNotificationStatus.permissionDenied;
-    final statusText = granted
-        ? 'Granted'
-        : (permanentlyDenied
-              ? 'Blocked in Settings'
-              : 'Disabled / Not Granted');
-    final explanation = !granted
-        ? (permanentlyDenied
-              ? 'OS notification permission is blocked. EvenBill cannot deliver push notifications until enabled in device settings.'
-              : 'OS notification permission has not been granted on this device yet.')
-        : (!_pushSnapshot.backendConfigured || !_pushSnapshot.clientConfigured
-              ? 'OS permission is granted, but Firebase/APNs credentials are not active for remote delivery yet.'
-              : 'OS permission is granted and device delivery is authorized.');
-
-    final statusColor = granted
-        ? (isDark ? AppColors.darkAccent : AppColors.positive(isDark))
-        : AppColors.warningCol(isDark);
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                granted
-                    ? Icons.notifications_on_outlined
-                    : Icons.notifications_off_outlined,
-                size: 20,
-                color: statusColor,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    const Text(
-                      'Device Notification Permission',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13.5,
-                      ),
-                    ),
-                    SettingsStatusPill(label: statusText, color: statusColor),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(explanation, style: AppTypography.bodySmall(isDark)),
-          if (!granted) ...[
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                key: const Key('open_notification_settings_button'),
-                icon: Icon(
-                  permanentlyDenied
-                      ? Icons.settings_outlined
-                      : Icons.notifications_active_outlined,
-                  size: 16,
-                ),
-                label: Text(
-                  permanentlyDenied
-                      ? 'Open System Settings'
-                      : 'Allow Notifications',
-                ),
-                onPressed: () {
-                  if (permanentlyDenied) {
-                    PushNotificationService.openSystemNotificationSettings();
-                  } else {
-                    _handleEnablePushWithPermission();
-                  }
-                },
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
+    if (!_pushSnapshot.clientConfigured || !_pushSnapshot.backendConfigured) {
+      return 'Push notifications are currently unavailable on this device. In-app alerts remain active.';
+    }
+    if (_pushSnapshot.status == PushNotificationStatus.temporarilyUnavailable) {
+      return 'Could not connect notification service right now. In-app alerts remain active.';
+    }
+    if (_isMasterNotificationsActive()) {
+      return 'Notifications enabled';
+    }
+    return 'Notifications disabled';
   }
 
   Widget _buildProfileHeaderCard({

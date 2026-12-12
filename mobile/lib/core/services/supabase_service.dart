@@ -1,15 +1,18 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../config/app_config.dart';
+import 'startup_perf.dart';
 
 /// Centralized service managing the lifecycle and connectivity of the Supabase Client
 class SupabaseService {
   static bool _initialized = false;
   static SupabaseClient? _testClientOverride;
   static Future<bool>? _pendingInit;
+  static final List<void Function(SupabaseClient)> _initListeners = [];
 
   /// Whether Supabase SDK has been successfully initialized
   static bool get isInitialized => _initialized || _testClientOverride != null;
@@ -25,6 +28,28 @@ class SupabaseService {
       return Supabase.instance.client;
     } catch (_) {
       return null;
+    }
+  }
+
+  /// Invokes [callback] once Supabase client is ready (immediately if already initialized).
+  static void whenInitialized(void Function(SupabaseClient) callback) {
+    final existing = client;
+    if (existing != null) {
+      callback(existing);
+      return;
+    }
+    _initListeners.add(callback);
+  }
+
+  static void _notifyInitListeners() {
+    final c = client;
+    if (c == null || _initListeners.isEmpty) return;
+    final listeners = List<void Function(SupabaseClient)>.from(_initListeners);
+    _initListeners.clear();
+    for (final cb in listeners) {
+      try {
+        cb(c);
+      } catch (_) {}
     }
   }
 
@@ -53,7 +78,17 @@ class SupabaseService {
       return false;
     }
 
+    var runningInTest = false;
+    try {
+      runningInTest = Platform.environment.containsKey('FLUTTER_TEST');
+    } catch (_) {}
+    if (runningInTest && url == null && publishableKey == null) {
+      return false;
+    }
+
     final future = () async {
+      StartupPerf.startSpan('supabase_init');
+      var ok = false;
       try {
         await Supabase.initialize(
           url: targetUrl,
@@ -61,6 +96,8 @@ class SupabaseService {
           debug: kDebugMode,
         );
         _initialized = true;
+        ok = true;
+        _notifyInitListeners();
         debugPrint(
           '[SupabaseService] Successfully initialized connected to $targetUrl',
         );
@@ -69,6 +106,7 @@ class SupabaseService {
         debugPrint('[SupabaseService] Initialization error: $e');
         return false;
       } finally {
+        StartupPerf.endSpan('supabase_init', detail: 'ok=$ok');
         _pendingInit = null;
       }
     }();
@@ -96,11 +134,15 @@ class SupabaseService {
   static void resetForTesting() {
     _initialized = false;
     _testClientOverride = null;
+    _initListeners.clear();
   }
 
   /// Inject a mock/local HTTP SupabaseClient instance in automated tests
   @visibleForTesting
   static void setClientForTesting(SupabaseClient? client) {
     _testClientOverride = client;
+    if (client != null) {
+      _notifyInitListeners();
+    }
   }
 }

@@ -1,11 +1,16 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../../core/di/injection.dart';
+import '../../core/network/api_client.dart';
 import '../../core/services/app_data_cache.dart';
 import '../../core/services/push_notification_service.dart';
 import '../../core/services/qr_scanner_controller.dart';
+import '../../core/services/startup_perf.dart';
+import '../../core/widgets/dialogs/group_invite_preview_sheet.dart';
+import '../../core/widgets/dialogs/join_group_dialog.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/widgets/feedback/app_snackbar.dart';
@@ -84,11 +89,14 @@ class _AppNavigationShellState extends State<AppNavigationShell>
   bool _backgroundStartupSynced = false;
   bool _isScanningAndPaying = false;
   bool _checkingProGrantPopup = false;
+  bool _isHandlingInviteDeepLink = false;
   String? _handledProNoticeId;
   late String _activeCurrency;
   late GroupLoadStatus _groupLoadStatus;
   int _unreadNotifications = 0;
   int _groupRefreshTrigger = 0;
+  DateTime? _lastEntitlementSyncAt;
+  DateTime? _lastUnreadSyncAt;
 
   // Settlement prefill
   FriendModel? _settlementFriend;
@@ -115,23 +123,42 @@ class _AppNavigationShellState extends State<AppNavigationShell>
     Injection.dataCache.unreadNotificationsNotifier.addListener(
       _onUnreadChanged,
     );
-    Injection.dataCache.notificationsVersion.addListener(_refreshUnreadCount);
+    Injection.dataCache.notificationsVersion.addListener(
+      _onNotificationsInvalidated,
+    );
     Injection.dataCache.initialOverviewSettledNotifier.addListener(
       _onInitialOverviewSettled,
     );
+    Injection.apiClient.backendReachableNotifier.addListener(
+      _onBackendReachabilityChanged,
+    );
+    Injection.deepLinkService.pendingInviteNotifier.addListener(
+      _onPendingInviteDeepLinkChanged,
+    );
     PushNotificationService.setOnNotificationTap(_handlePushNotificationTap);
+    if (Injection.deepLinkService.pendingInvite != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(_maybeHandlePendingGroupInvite());
+        }
+      });
+    }
     _loadUserCurrency();
     unawaited(_refreshEntitlementInBackground());
-    // Defer low-priority unread count and push sync until Groups settle (or 350ms fallback)
-    // so critical balance sync lands first without competing on cold starts.
-    if (Injection.dataCache.hasInitialOverviewSettled) {
-      _unreadInitTimer = Timer(const Duration(milliseconds: 250), () {
+    // Defer low-priority unread count and push sync until Overview/backend settles
+    // so primary balance sync never competes on cold starts.
+    if (Injection.dataCache.hasInitialOverviewSettled ||
+        Injection.apiClient.isBackendReachable) {
+      _unreadInitTimer = Timer(const Duration(milliseconds: 150), () {
         if (mounted) {
           _triggerBackgroundNotificationSync();
         }
       });
     } else {
-      _unreadInitTimer = Timer(const Duration(milliseconds: 350), () {
+      final fallbackDelay = ApiClient.isTestEnvironment
+          ? const Duration(milliseconds: 350)
+          : const Duration(seconds: 90);
+      _unreadInitTimer = Timer(fallbackDelay, () {
         if (mounted) {
           _triggerBackgroundNotificationSync();
         }
@@ -143,7 +170,7 @@ class _AppNavigationShellState extends State<AppNavigationShell>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
       _syncCachedUserProfile();
-      _refreshUnreadCount();
+      unawaited(_refreshUnreadCount());
       unawaited(_refreshEntitlementInBackground());
       unawaited(_syncPushRegistrationInBackground());
     }
@@ -160,6 +187,7 @@ class _AppNavigationShellState extends State<AppNavigationShell>
     final next = Injection.dataCache.cachedEntitlement;
     if (!mounted) return;
     if (next != null) {
+      _lastEntitlementSyncAt = DateTime.now();
       unawaited(_maybeShowProGrantNotice(next));
     }
     if (next == _entitlement) return;
@@ -175,14 +203,42 @@ class _AppNavigationShellState extends State<AppNavigationShell>
     });
   }
 
-  Future<void> _refreshEntitlementInBackground() async {
+  Future<void> _refreshEntitlementInBackground({
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh &&
+        _lastEntitlementSyncAt != null &&
+        DateTime.now().difference(_lastEntitlementSyncAt!) <
+            AppDataCache.defaultStaleDuration &&
+        (_entitlement != null ||
+            Injection.dataCache.cachedEntitlement != null)) {
+      StartupPerf.markEntitlementSettled();
+      return;
+    }
+    if (!forceRefresh &&
+        Injection.dataCache.overviewSnapshot != null &&
+        !Injection.apiClient.isBackendReachable) {
+      await Injection.apiClient.waitForBackendReachable(
+        timeout: ApiClient.isTestEnvironment
+            ? const Duration(seconds: 6)
+            : const Duration(seconds: 90),
+      );
+      if (!mounted) return;
+      if (!ApiClient.isTestEnvironment &&
+          !Injection.apiClient.isBackendReachable) {
+        StartupPerf.markEntitlementSettled();
+        return;
+      }
+    }
+    StartupPerf.startSpan('entitlement_sync');
     try {
       final ent = await Injection.dataCache.deduplicate<EntitlementModel>(
         'profile:entitlements',
         () => Injection.subscriptionRepository.getEntitlements().timeout(
-          const Duration(seconds: 35),
+          const Duration(seconds: 25),
         ),
       );
+      _lastEntitlementSyncAt = DateTime.now();
       Injection.dataCache.setEntitlement(ent);
       if (mounted && _entitlement != ent) {
         setState(() => _entitlement = ent);
@@ -190,7 +246,89 @@ class _AppNavigationShellState extends State<AppNavigationShell>
       if (mounted) {
         unawaited(_maybeShowProGrantNotice(ent));
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      StartupPerf.endSpan('entitlement_sync');
+      StartupPerf.markEntitlementSettled();
+    }
+  }
+
+  void _onPendingInviteDeepLinkChanged() {
+    if (!mounted) return;
+    if (Injection.deepLinkService.pendingInvite == null) return;
+    unawaited(_maybeHandlePendingGroupInvite());
+  }
+
+  Future<void> _maybeHandlePendingGroupInvite() async {
+    if (!mounted || _isHandlingInviteDeepLink) return;
+    final pending = Injection.deepLinkService.pendingInvite;
+    if (pending == null) return;
+
+    _isHandlingInviteDeepLink = true;
+    try {
+      await Injection.deepLinkService.clearPendingInvite();
+      if (!mounted) return;
+      final outcome = await showGroupInvitePreviewSheet(
+        context: context,
+        invite: pending,
+      );
+      if (!mounted || outcome == null) return;
+
+      final targetGroup = outcome.joinedOrExistingGroup;
+      if (targetGroup != null) {
+        Injection.dataCache.onGroupCreated(targetGroup);
+        setState(() {
+          _isOpenNotifications = false;
+          _isOpenPaywall = false;
+          _isOpenInsights = false;
+          _isOpenSearch = false;
+          _isScanningAndPaying = false;
+          _isAddingExpense = false;
+          _isRecordingSettlement = false;
+          _selectedExpense = null;
+          _selectedFriend = null;
+          _selectedGroup = targetGroup;
+          _currentIndex = 1;
+          _groupRefreshTrigger++;
+        });
+        AppSnackbar.showSuccess(context, 'Opened ${targetGroup.name}!');
+        return;
+      }
+
+      if (outcome.openManualEntry && mounted) {
+        await showJoinGroupDialog(
+          context: context,
+          onSubmit: (code) async {
+            final group = await Injection.groupRepository
+                .joinGroupByCode(code, idempotent: true)
+                .timeout(const Duration(seconds: 20));
+            Injection.dataCache.onGroupCreated(group);
+            if (!mounted) return;
+            setState(() {
+              _isOpenNotifications = false;
+              _selectedFriend = null;
+              _selectedExpense = null;
+              _selectedGroup = group;
+              _currentIndex = 1;
+              _groupRefreshTrigger++;
+            });
+            AppSnackbar.showSuccess(
+              context,
+              'Successfully joined ${group.name}!',
+            );
+          },
+          onAlreadyMember: () {
+            if (!mounted) return;
+            setState(() {
+              _currentIndex = 1;
+              _groupRefreshTrigger++;
+            });
+          },
+        );
+      }
+    } finally {
+      _isHandlingInviteDeepLink = false;
+    }
   }
 
   Future<void> _maybeShowProGrantNotice(EntitlementModel ent) async {
@@ -200,8 +338,17 @@ class _AppNavigationShellState extends State<AppNavigationShell>
     if (_checkingProGrantPopup || _handledProNoticeId == nid) return;
     _checkingProGrantPopup = true;
     try {
-      final uid =
-          _currentUser?.id ?? Injection.tokenStorage.getCachedUserSync()?.id;
+      var uid =
+          _currentUser?.id ??
+          Injection.dataCache.cachedProfile?.id ??
+          Injection.tokenStorage.getCachedUserSync()?.id;
+      if (uid == null || uid.trim().isEmpty) {
+        try {
+          uid =
+              (await Injection.tokenStorage.getCachedUser())?.id ??
+              (await Injection.authRepository.getCachedUser())?.id;
+        } catch (_) {}
+      }
       final alreadyShown = await Injection.tokenStorage.getShownProNoticeId(
         userId: uid,
       );
@@ -230,16 +377,18 @@ class _AppNavigationShellState extends State<AppNavigationShell>
               color: accent.withValues(alpha: 0.14),
               shape: BoxShape.circle,
             ),
-            child: Icon(Icons.workspace_premium_rounded, color: accent, size: 28),
+            child: Icon(
+              Icons.workspace_premium_rounded,
+              color: accent,
+              size: 28,
+            ),
           ),
           title: Text(
             notice.title.isNotEmpty ? notice.title : "You're now a Pro member!",
             textAlign: TextAlign.center,
           ),
           content: Text(
-            notice.body.isNotEmpty
-                ? notice.body
-                : 'Your EvenBill Pro membership is now active with Voice Assistant, Scan & Pay, Receipt OCR, and unlimited tracking.',
+            notice.body.isNotEmpty ? notice.body : 'Your EvenBill Pro membership is now active with Voice Assistant, Scan & Pay, Receipt OCR, and unlimited tracking.',
             textAlign: TextAlign.center,
           ),
           actionsAlignment: MainAxisAlignment.center,
@@ -274,7 +423,9 @@ class _AppNavigationShellState extends State<AppNavigationShell>
             latest.avatarUrl != _currentUser?.avatarUrl)) {
       setState(() => _currentUser = latest);
     }
-    if (mounted && _entitlement == null) {
+    if (mounted &&
+        _entitlement == null &&
+        Injection.dataCache.cachedEntitlement == null) {
       unawaited(_refreshEntitlementInBackground());
     }
   }
@@ -285,6 +436,11 @@ class _AppNavigationShellState extends State<AppNavigationShell>
         !Injection.dataCache.hasInitialOverviewSettled) {
       return;
     }
+    if (!ApiClient.isTestEnvironment &&
+        Injection.dataCache.overviewSnapshot != null &&
+        !Injection.apiClient.isBackendReachable) {
+      return;
+    }
     _unreadInitTimer?.cancel();
     _unreadInitTimer = Timer(const Duration(milliseconds: 150), () {
       if (mounted) {
@@ -293,12 +449,35 @@ class _AppNavigationShellState extends State<AppNavigationShell>
     });
   }
 
+  void _onBackendReachabilityChanged() {
+    if (!mounted || !Injection.apiClient.isBackendReachable) return;
+    if (!_backgroundStartupSynced) {
+      _unreadInitTimer?.cancel();
+      _unreadInitTimer = Timer(const Duration(milliseconds: 150), () {
+        if (mounted) {
+          _triggerBackgroundNotificationSync();
+        }
+      });
+    }
+    if (_lastEntitlementSyncAt == null) {
+      unawaited(_refreshEntitlementInBackground());
+    }
+  }
+
   void _triggerBackgroundNotificationSync() {
     if (_backgroundStartupSynced || !mounted) return;
     _backgroundStartupSynced = true;
-    _refreshUnreadCount();
-    unawaited(_refreshEntitlementInBackground());
-    unawaited(_syncPushRegistrationInBackground());
+    StartupPerf.startSpan('background_sync');
+    unawaited(
+      Future.wait<void>([
+        _refreshUnreadCount(),
+        _syncPushRegistrationInBackground(),
+      ]).whenComplete(() {
+        StartupPerf.endSpan('background_sync');
+        StartupPerf.markOnce('background_sync_done');
+        StartupPerf.logSummary();
+      }),
+    );
   }
 
   @override
@@ -321,10 +500,16 @@ class _AppNavigationShellState extends State<AppNavigationShell>
       _onUnreadChanged,
     );
     Injection.dataCache.notificationsVersion.removeListener(
-      _refreshUnreadCount,
+      _onNotificationsInvalidated,
     );
     Injection.dataCache.initialOverviewSettledNotifier.removeListener(
       _onInitialOverviewSettled,
+    );
+    Injection.apiClient.backendReachableNotifier.removeListener(
+      _onBackendReachabilityChanged,
+    );
+    Injection.deepLinkService.pendingInviteNotifier.removeListener(
+      _onPendingInviteDeepLinkChanged,
     );
     _ownedVoiceController?.dispose();
     _ownedVoiceController = null;
@@ -419,7 +604,18 @@ class _AppNavigationShellState extends State<AppNavigationShell>
     }
   }
 
-  Future<void> _refreshUnreadCount() async {
+  void _onNotificationsInvalidated() {
+    _lastUnreadSyncAt = null;
+    unawaited(_refreshUnreadCount(forceRefresh: true));
+  }
+
+  Future<void> _refreshUnreadCount({bool forceRefresh = false}) async {
+    if (!forceRefresh &&
+        _lastUnreadSyncAt != null &&
+        DateTime.now().difference(_lastUnreadSyncAt!) <
+            AppDataCache.defaultStaleDuration) {
+      return;
+    }
     try {
       final count = await Injection.dataCache.deduplicate(
         'notifications:unread_count',
@@ -427,29 +623,27 @@ class _AppNavigationShellState extends State<AppNavigationShell>
           const Duration(seconds: 12),
         ),
       );
+      _lastUnreadSyncAt = DateTime.now();
       Injection.dataCache.setUnreadNotificationsCount(count);
     } catch (_) {}
   }
 
-  Future<void> _syncPushRegistrationInBackground() async {
-    var prefs = Injection.dataCache.cachedNotificationPreferences;
-    if (prefs == null ||
-        !Injection.dataCache.isNotificationPreferencesFresh()) {
-      try {
-        final fresh = await Injection.dataCache
-            .deduplicate<NotificationPreferenceModel>(
-              'profile:notification_prefs',
-              () => Injection.notificationRepository.getPreferences().timeout(
-                const Duration(seconds: 12),
-              ),
-            );
-        Injection.dataCache.setNotificationPreferences(fresh);
-        prefs = fresh;
-      } catch (_) {}
+  Future<void> _syncPushRegistrationInBackground({
+    bool forceRefresh = false,
+  }) async {
+    final uid =
+        _currentUser?.id ??
+        Injection.dataCache.cachedProfile?.id ??
+        Injection.tokenStorage.getCachedUserSync()?.id;
+
+    if (!forceRefresh &&
+        await PushNotificationService.hasFreshPersistedSync(userId: uid)) {
+      return;
     }
 
     if (!mounted) return;
 
+    var prefs = Injection.dataCache.cachedNotificationPreferences;
     try {
       Map<String, dynamic>? pushStatus;
       try {
@@ -469,9 +663,22 @@ class _AppNavigationShellState extends State<AppNavigationShell>
           pushStatus?['push_enabled'] as bool? ?? prefs?.pushEnabled ?? false;
       final activeDevicesCount =
           (pushStatus?['active_devices_count'] as num?)?.toInt() ?? 0;
-      final fcmAuthInitialized =
-          pushStatus?['fcm_auth_initialized'] as bool?;
+      final fcmAuthInitialized = pushStatus?['fcm_auth_initialized'] as bool?;
       final initError = pushStatus?['initialization_error']?.toString();
+
+      if (pushStatus != null) {
+        final hydrated = prefs != null
+            ? prefs.copyWith(
+                pushConfigured: backendConfigured,
+                pushEnabled: backendPushEnabled,
+              )
+            : NotificationPreferenceModel(
+                userId: uid ?? '',
+                pushConfigured: backendConfigured,
+                pushEnabled: backendPushEnabled,
+              );
+        Injection.dataCache.setNotificationPreferences(hydrated);
+      }
 
       var shouldRequestPermission = false;
       if (backendConfigured && backendPushEnabled) {
@@ -488,9 +695,10 @@ class _AppNavigationShellState extends State<AppNavigationShell>
         backendPushConfigured: backendConfigured,
         pushEnabled: backendPushEnabled,
         requestPermissionIfNeeded: shouldRequestPermission,
-        currentUserId:
-            _currentUser?.id ?? Injection.dataCache.cachedProfile?.id,
+        currentUserId: uid,
         backendActiveDevicesCount: activeDevicesCount,
+        backendDeviceCountKnown: pushStatus != null,
+        backendStatusKnown: pushStatus != null,
         backendFcmAuthInitialized: fcmAuthInitialized,
         backendInitError: initError,
       );
@@ -622,16 +830,34 @@ class _AppNavigationShellState extends State<AppNavigationShell>
 
   void _onCurrencyPrefChanged() {
     final next = Injection.currencyPreference.current;
-    if (mounted && next != _activeCurrency) {
-      setState(() => _activeCurrency = next);
+    if (!mounted || next == _activeCurrency) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final latest = Injection.currencyPreference.current;
+        if (mounted && _activeCurrency != latest) {
+          setState(() => _activeCurrency = latest);
+        }
+      });
+      return;
     }
+    setState(() => _activeCurrency = next);
   }
 
   void _onGroupStatusChanged() {
     final next = Injection.dataCache.groupLoadStatus;
-    if (mounted && next != _groupLoadStatus) {
-      setState(() => _groupLoadStatus = next);
+    if (!mounted || next == _groupLoadStatus) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final latest = Injection.dataCache.groupLoadStatus;
+        if (mounted && _groupLoadStatus != latest) {
+          setState(() => _groupLoadStatus = latest);
+        }
+      });
+      return;
     }
+    setState(() => _groupLoadStatus = next);
   }
 
   Future<void> _loadUserCurrency() async {

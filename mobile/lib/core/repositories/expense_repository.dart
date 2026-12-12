@@ -1,8 +1,9 @@
 import 'package:uuid/uuid.dart';
 
-import '../network/api_client.dart';
-import '../models/expense_model.dart';
 import '../constants/api_constants.dart';
+import '../di/injection.dart';
+import '../models/expense_model.dart';
+import '../network/api_client.dart';
 import '../utils/identity_utils.dart';
 
 class ExpenseRepository {
@@ -167,6 +168,7 @@ class ExpenseRepository {
     }
 
     final res = await apiClient.post(ApiConstants.expenses, data: data);
+    Injection.dataCache.invalidateAfterMutation();
     return ExpenseModel.fromJson(res as Map<String, dynamic>);
   }
 
@@ -227,12 +229,17 @@ class ExpenseRepository {
       '${ApiConstants.expenses}$expenseId',
       data: data,
     );
+    Injection.dataCache.invalidateAfterMutation();
     return ExpenseModel.fromJson(res as Map<String, dynamic>);
   }
 
   Future<bool> deleteExpense(String expenseId) async {
     final res = await apiClient.delete('${ApiConstants.expenses}$expenseId');
-    return res is Map<String, dynamic> && res['deleted'] == true;
+    final deleted = res is Map<String, dynamic> && res['deleted'] == true;
+    if (deleted) {
+      Injection.dataCache.invalidateAfterMutation();
+    }
+    return deleted;
   }
 
   Future<ExpenseModel> getExpense(String expenseId) async {

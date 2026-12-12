@@ -47,6 +47,21 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="com.evenbill.evenbill" android:host="login-callback"/>
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="com.evenbill.evenbill" android:host="join"/>
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https" android:host="evenbill-api.onrender.com" android:pathPrefix="/join"/>
+            </intent-filter>
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="false"/>
         </activity>
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"

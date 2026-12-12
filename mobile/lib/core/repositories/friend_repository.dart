@@ -1,5 +1,6 @@
-import '../network/api_client.dart';
+import '../di/injection.dart';
 import '../models/friend_model.dart';
+import '../network/api_client.dart';
 
 class FriendRepository {
   final ApiClient apiClient;
@@ -25,6 +26,8 @@ class FriendRepository {
       '/friends/',
       data: {'email': email.trim().toLowerCase()},
     );
+    Injection.dataCache.invalidateAfterMutation();
+    Injection.dataCache.invalidateNotifications();
     return FriendModel.fromJson(res as Map<String, dynamic>);
   }
 
@@ -39,10 +42,14 @@ class FriendRepository {
 
   Future<FriendModel> acceptFriendRequest(String friendshipId) async {
     final res = await apiClient.post('/friends/requests/$friendshipId/accept');
+    Injection.dataCache.invalidateAfterMutation();
+    Injection.dataCache.invalidateNotifications();
     return FriendModel.fromJson(res as Map<String, dynamic>);
   }
 
   Future<void> declineFriendRequest(String friendshipId) async {
     await apiClient.post('/friends/requests/$friendshipId/decline');
+    Injection.dataCache.invalidateAfterMutation();
+    Injection.dataCache.invalidateNotifications();
   }
 }

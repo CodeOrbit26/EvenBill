@@ -11,6 +11,9 @@ class SettlementModel {
   final String paymentMethod;
   final String? transactionReference;
   final String? notes;
+  final String? importBatchId;
+  final String? reconstructionMode;
+  final bool isHistoricalImport;
   final DateTime settledAt;
 
   const SettlementModel({
@@ -26,6 +29,9 @@ class SettlementModel {
     this.paymentMethod = 'CASH',
     this.transactionReference,
     this.notes,
+    this.importBatchId,
+    this.reconstructionMode,
+    this.isHistoricalImport = false,
     required this.settledAt,
   });
 
@@ -43,6 +49,11 @@ class SettlementModel {
       paymentMethod: json['payment_method'] as String? ?? 'CASH',
       transactionReference: json['transaction_reference'] as String?,
       notes: json['notes'] as String?,
+      importBatchId: json['import_batch_id'] as String?,
+      reconstructionMode: json['reconstruction_mode'] as String?,
+      isHistoricalImport:
+          (json['is_historical_import'] as bool?) ??
+          (json['import_batch_id'] != null),
       settledAt: json['settled_at'] != null
           ? DateTime.parse(json['settled_at'] as String)
           : DateTime.now(),

@@ -111,79 +111,23 @@ class AuthNotifier extends Notifier<AuthState> {
       }
     };
 
-    // Listen to Supabase auth state change events if active.
-    // Record any pre-existing token so BehaviorSubject's replay on listen()
-    // never cancels an active cold-start restoreSession().
-    final client = SupabaseService.client;
-    _initialSupabaseAccessToken = client?.auth.currentSession?.accessToken;
-    if (client != null) {
-      _authStateSubscription?.cancel();
-      _authStateSubscription = client.auth.onAuthStateChange.listen((data) {
-        final AuthChangeEvent event = data.event;
-        final Session? session = data.session;
-        if (!ref.mounted) return;
-
-        if (event == AuthChangeEvent.signedOut) {
-          _authEpoch++;
-          _pendingExternalOAuthSignIn = false;
-          _initialSupabaseAccessToken = null;
-          Injection.dataCache.clear();
-          Injection.currencyPreference.clear();
-          PushNotificationService.resetSessionBinding();
-          _tokenStorage.clearAll();
-          if (state.status != AuthStatus.expired) {
-            state = const AuthState.unauthenticated();
-          }
-        } else if ((event == AuthChangeEvent.tokenRefreshed ||
-                event == AuthChangeEvent.signedIn ||
-                event == AuthChangeEvent.userUpdated ||
-                event == AuthChangeEvent.passwordRecovery) &&
-            session != null) {
-          _tokenStorage.saveTokens(
-            accessToken: session.accessToken,
-            refreshToken: session.refreshToken ?? '',
-          );
-          if ((event == AuthChangeEvent.userUpdated ||
-                  event == AuthChangeEvent.tokenRefreshed) &&
-              state.isAuthenticated &&
-              state.user != null &&
-              state.user!.id == session.user.id) {
-            final updatedUser = _authRepository.enrichUserWithSupabaseIdentity(
-              state.user!,
-            );
-            if (updatedUser.googleAvatarUrl != state.user!.googleAvatarUrl ||
-                updatedUser.avatarUrl != state.user!.avatarUrl) {
-              Injection.dataCache.setProfile(updatedUser);
-              unawaited(_tokenStorage.saveUser(updatedUser));
-              state = AuthState.authenticated(
-                updatedUser,
-                setupSkipped: state.setupSkipped,
-              );
-            }
-          }
-          final isFreshExternalOAuth =
-              event == AuthChangeEvent.signedIn &&
-              _foregroundAuthDepth == 0 &&
-              !_isRestoringSession &&
-              state.status != AuthStatus.initializing &&
-              (!state.isAuthenticated || state.user?.id != session.user.id) &&
-              (_pendingExternalOAuthSignIn ||
-                  session.accessToken != _initialSupabaseAccessToken);
-          if (isFreshExternalOAuth) {
-            _pendingExternalOAuthSignIn = false;
-            unawaited(_finalizeExternalOAuthSignIn(session));
-          }
-        }
-      });
-    }
+    // Listen to Supabase auth state change events once SDK initializes (either
+    // synchronously in tests or asynchronously post-frame in production).
+    _initialSupabaseAccessToken =
+        SupabaseService.client?.auth.currentSession?.accessToken;
+    SupabaseService.whenInitialized((sbClient) {
+      if (!ref.mounted) return;
+      _attachSupabaseAuthListener(sbClient);
+    });
 
     ref.onDispose(() {
       _authStateSubscription?.cancel();
       _authStateSubscription = null;
     });
 
-    // Synchronous cached-session fast path when main() already warmed TokenStorage,
-    // transitioning directly to the authenticated shell on Frame 1 without showing a launch screen.
+    final client = SupabaseService.client;
+    // Synchronous cached-session fast path when TokenStorage is already warmed
+    // (e.g. unit tests or warm rebuilds), transitioning directly to shell on Frame 1.
     if (_tokenStorage.isWarmedUp) {
       final syncCached = _tokenStorage.getCachedUserSync();
       final syncAccess = _tokenStorage.getCachedAccessTokenSync() ?? '';
@@ -205,14 +149,18 @@ class AuthNotifier extends Notifier<AuthState> {
         Injection.currencyPreference.syncFromUser(enriched);
         _initialRestoreScheduled = true;
         StartupPerf.mark('auth_stage_b_cached', detail: 'uid=${enriched.id}');
+        Injection.dataCache.restorePersistedOverviewSync(
+          _tokenStorage,
+          enriched.id,
+        );
         Future.microtask(() async {
           if (!ref.mounted || _authEpoch != 0) return;
-          await Injection.dataCache
-              .restorePersistedOverview(_tokenStorage, enriched.id)
-              .timeout(
-                const Duration(milliseconds: 400),
-                onTimeout: () => null,
-              );
+          if (Injection.dataCache.overviewSnapshot == null) {
+            await Injection.dataCache.restorePersistedOverview(
+              _tokenStorage,
+              enriched.id,
+            );
+          }
           unawaited(_revalidateSessionInBackground(_authEpoch, client));
         });
         return AuthState.authenticated(enriched);
@@ -229,6 +177,68 @@ class AuthNotifier extends Notifier<AuthState> {
     return const AuthState.initializing();
   }
 
+  void _attachSupabaseAuthListener(dynamic client) {
+    if (_authStateSubscription != null) return;
+    _initialSupabaseAccessToken ??= client.auth.currentSession?.accessToken;
+    _authStateSubscription = client.auth.onAuthStateChange.listen((data) {
+      final AuthChangeEvent event = data.event;
+      final Session? session = data.session;
+      if (!ref.mounted) return;
+
+      if (event == AuthChangeEvent.signedOut) {
+        _authEpoch++;
+        _pendingExternalOAuthSignIn = false;
+        _initialSupabaseAccessToken = null;
+        Injection.dataCache.clear();
+        Injection.currencyPreference.clear();
+        PushNotificationService.resetSessionBinding();
+        _tokenStorage.clearAll();
+        if (state.status != AuthStatus.expired) {
+          state = const AuthState.unauthenticated();
+        }
+      } else if ((event == AuthChangeEvent.tokenRefreshed ||
+              event == AuthChangeEvent.signedIn ||
+              event == AuthChangeEvent.userUpdated ||
+              event == AuthChangeEvent.passwordRecovery) &&
+          session != null) {
+        _tokenStorage.saveTokens(
+          accessToken: session.accessToken,
+          refreshToken: session.refreshToken ?? '',
+        );
+        if ((event == AuthChangeEvent.userUpdated ||
+                event == AuthChangeEvent.tokenRefreshed) &&
+            state.isAuthenticated &&
+            state.user != null &&
+            state.user!.id == session.user.id) {
+          final updatedUser = _authRepository.enrichUserWithSupabaseIdentity(
+            state.user!,
+          );
+          if (updatedUser.googleAvatarUrl != state.user!.googleAvatarUrl ||
+              updatedUser.avatarUrl != state.user!.avatarUrl) {
+            Injection.dataCache.setProfile(updatedUser);
+            unawaited(_tokenStorage.saveUser(updatedUser));
+            state = AuthState.authenticated(
+              updatedUser,
+              setupSkipped: state.setupSkipped,
+            );
+          }
+        }
+        final isFreshExternalOAuth =
+            event == AuthChangeEvent.signedIn &&
+            _foregroundAuthDepth == 0 &&
+            !_isRestoringSession &&
+            state.status != AuthStatus.initializing &&
+            (!state.isAuthenticated || state.user?.id != session.user.id) &&
+            (_pendingExternalOAuthSignIn ||
+                session.accessToken != _initialSupabaseAccessToken);
+        if (isFreshExternalOAuth) {
+          _pendingExternalOAuthSignIn = false;
+          unawaited(_finalizeExternalOAuthSignIn(session));
+        }
+      }
+    });
+  }
+
   /// Restores session from secure storage, validating credentials against backend
   Future<void> restoreSession() async {
     if (!ref.mounted) return;
@@ -243,17 +253,30 @@ class AuthNotifier extends Notifier<AuthState> {
 
   Future<void> _performRestoreSession() async {
     if (!ref.mounted) return;
+    StartupPerf.startSpan('auth_session_restore');
     final epoch = _authEpoch;
     if (!state.isAuthenticated) {
       state = const AuthState.initializing();
     }
+    StartupPerf.startSpan('token_storage_warmup');
     await _tokenStorage.warmUp();
+    StartupPerf.endSpan('token_storage_warmup');
 
-    final hasAccess = await _tokenStorage.hasAccessToken();
-    final refreshToken = await _tokenStorage.getRefreshToken();
-    final cachedUser = await _tokenStorage.getCachedUser();
+    var hasAccess = await _tokenStorage.hasAccessToken();
+    var refreshToken = await _tokenStorage.getRefreshToken();
+    var cachedUser = await _tokenStorage.getCachedUser();
     var client = SupabaseService.client;
     var activeSbId = client?.auth.currentSession?.user.id;
+
+    // Never treat a slow/timed-out secure-storage read as logged out: retry once.
+    if (!hasAccess &&
+        (refreshToken == null || refreshToken.isEmpty) &&
+        _tokenStorage.hadCredentialReadFailure) {
+      await _tokenStorage.warmUp(retryTimedOut: true);
+      hasAccess = await _tokenStorage.hasAccessToken();
+      refreshToken = await _tokenStorage.getRefreshToken();
+      cachedUser ??= await _tokenStorage.getCachedUser();
+    }
 
     // Stage B (Instant Local Session Restoration before waiting on Supabase SDK init):
     // If verified non-placeholder cached profile + local credentials exist,
@@ -276,10 +299,18 @@ class AuthNotifier extends Notifier<AuthState> {
       Injection.dataCache.bindOwner(enriched.id);
       Injection.dataCache.setProfile(enriched);
       Injection.currencyPreference.syncFromUser(enriched);
-      await Injection.dataCache
-          .restorePersistedOverview(_tokenStorage, enriched.id)
-          .timeout(const Duration(milliseconds: 400), onTimeout: () => null);
+      Injection.dataCache.restorePersistedOverviewSync(
+        _tokenStorage,
+        enriched.id,
+      );
+      if (Injection.dataCache.overviewSnapshot == null) {
+        await Injection.dataCache.restorePersistedOverview(
+          _tokenStorage,
+          enriched.id,
+        );
+      }
       if (ref.mounted && epoch == _authEpoch) {
+        StartupPerf.endSpan('auth_session_restore', detail: 'mode=cached');
         StartupPerf.mark('auth_stage_b_cached', detail: 'uid=${enriched.id}');
         state = AuthState.authenticated(enriched);
       }
@@ -287,8 +318,11 @@ class AuthNotifier extends Notifier<AuthState> {
       return;
     }
 
-    // No fast cached profile available: wait briefly for Supabase init to check native session
-    final pendingSb = SupabaseService.pendingInitialization;
+    // No fast cached profile available: wait briefly for Supabase init (starting
+    // if deferred post-frame) to inspect native session cleanly.
+    final pendingSb =
+        SupabaseService.pendingInitialization ??
+        (SupabaseService.isInitialized ? null : SupabaseService.initialize());
     if (pendingSb != null) {
       await pendingSb.timeout(
         const Duration(milliseconds: 1200),
@@ -321,7 +355,28 @@ class AuthNotifier extends Notifier<AuthState> {
 
     if (!effectiveHasAccess &&
         (effectiveRefreshToken == null || effectiveRefreshToken.isEmpty)) {
+      if (_tokenStorage.hadCredentialReadFailure) {
+        StartupPerf.endSpan(
+          'auth_session_restore',
+          detail: 'mode=storage_unavailable',
+        );
+        if (ref.mounted && epoch == _authEpoch) {
+          if (cachedUser != null) {
+            state = AuthState.authenticated(cachedUser);
+          } else {
+            state = const AuthState.error(
+              'Secure device storage took too long to respond. Please retry.',
+            );
+          }
+        }
+        return;
+      }
+      StartupPerf.endSpan(
+        'auth_session_restore',
+        detail: 'mode=unauthenticated',
+      );
       StartupPerf.mark('auth_stage_b_unauthenticated');
+      unawaited(Injection.apiClient.warmUpBackend());
       if (ref.mounted && epoch == _authEpoch) {
         state = const AuthState.unauthenticated();
       }
@@ -349,7 +404,12 @@ class AuthNotifier extends Notifier<AuthState> {
         Injection.currencyPreference.syncFromUser(user);
         Injection.dataCache.bindOwner(user.id);
         if (ref.mounted && epoch == _authEpoch) {
+          StartupPerf.endSpan(
+            'auth_session_restore',
+            detail: 'mode=verified_live',
+          );
           StartupPerf.mark('auth_stage_b_verified');
+          StartupPerf.markAuthCompleted(detail: 'mode=verified_live');
           state = AuthState.authenticated(user);
         }
         return;
@@ -466,12 +526,30 @@ class AuthNotifier extends Notifier<AuthState> {
         }
       }
       if (!ref.mounted || epoch != _authEpoch) return;
+      if (Injection.dataCache.overviewSnapshot != null &&
+          !Injection.apiClient.isBackendReachable) {
+        await Injection.apiClient.waitForBackendReachable(
+          timeout: ApiClient.isTestEnvironment
+              ? const Duration(seconds: 6)
+              : const Duration(seconds: 90),
+        );
+        if (!ref.mounted || epoch != _authEpoch) return;
+        if (!ApiClient.isTestEnvironment &&
+            !Injection.apiClient.isBackendReachable) {
+          StartupPerf.markAuthCompleted(detail: 'mode=cached_deferred');
+          return;
+        }
+      }
+      if (!ref.mounted || epoch != _authEpoch) return;
+      StartupPerf.startSpan('auth_stage_c_me');
       final freshUser = await Injection.dataCache.deduplicate(
         'profile:me',
-        () => _authRepository.getMe().timeout(const Duration(seconds: 60)),
+        () => _authRepository.getMe().timeout(const Duration(seconds: 35)),
       );
       if (!ref.mounted || epoch != _authEpoch) return;
+      StartupPerf.endSpan('auth_stage_c_me');
       StartupPerf.mark('auth_stage_c_revalidated');
+      StartupPerf.markAuthCompleted(detail: 'mode=stage_c');
       state = AuthState.authenticated(
         freshUser,
         setupSkipped: state.setupSkipped,
@@ -487,6 +565,8 @@ class AuthNotifier extends Notifier<AuthState> {
       }
     } catch (_) {
       // Transient timeout / offline keeps Stage B cached authenticated session cleanly
+    } finally {
+      StartupPerf.markAuthCompleted(detail: 'mode=settled');
     }
   }
 

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/providers/theme_provider.dart';
 import '../core/providers/auth_provider.dart';
 import '../core/di/injection.dart';
+import '../core/services/deep_link_service.dart';
 import '../screens/splash/startup_transition_screen.dart';
 import '../screens/onboarding/onboarding_screen.dart';
 import '../screens/auth/sign_in_screen.dart';
@@ -49,10 +50,31 @@ GoRouter createAppRouter({
   return GoRouter(
     initialLocation: initialLocation,
     refreshListenable: refreshListenable,
+    onException: (context, state, router) {
+      final uri = state.uri;
+      if (DeepLinkService.parseGroupInviteUri(uri) != null) {
+        Injection.deepLinkService.handleIncomingUri(uri);
+      }
+      final auth = getAuthState?.call();
+      if (auth != null && auth.isAuthenticated) {
+        router.go(AppRoutes.shell);
+      } else {
+        router.go(AppRoutes.signIn);
+      }
+    },
     redirect: (context, state) {
+      final parsedInvite = DeepLinkService.parseGroupInviteUri(state.uri);
+      if (parsedInvite != null) {
+        Injection.deepLinkService.handleIncomingUri(state.uri);
+      }
+
       if (getAuthState == null) return null;
       final auth = getAuthState();
       final path = state.uri.path;
+      final isOAuthCallbackUri =
+          state.uri.scheme == 'com.evenbill.evenbill' &&
+          state.uri.host == 'login-callback';
+      final isJoinDeepLink = parsedInvite != null || path.startsWith('/join/');
 
       final isPublicAuthPath =
           path == AppRoutes.onboarding ||
@@ -66,7 +88,13 @@ GoRouter createAppRouter({
 
         case AuthStatus.unauthenticated:
         case AuthStatus.error:
-          if (isSplash) return AppRoutes.onboarding;
+          if (isJoinDeepLink) return AppRoutes.signIn;
+          if (isOAuthCallbackUri) return AppRoutes.signIn;
+          if (isSplash) {
+            return Injection.deepLinkService.pendingInvite != null
+                ? AppRoutes.signIn
+                : AppRoutes.onboarding;
+          }
           if (isPublicAuthPath) return null;
           return AppRoutes.onboarding;
 
@@ -74,7 +102,11 @@ GoRouter createAppRouter({
           return path == AppRoutes.signIn ? null : AppRoutes.signIn;
 
         case AuthStatus.authenticated:
-          if (isPublicAuthPath || isSplash || path == AppRoutes.completeSetup) {
+          if (isJoinDeepLink ||
+              isOAuthCallbackUri ||
+              isPublicAuthPath ||
+              isSplash ||
+              path == AppRoutes.completeSetup) {
             return AppRoutes.shell;
           }
           if (path == AppRoutes.voice) {

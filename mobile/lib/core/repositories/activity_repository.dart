@@ -1,6 +1,9 @@
+import 'package:dio/dio.dart';
+
 import '../network/api_client.dart';
 import '../models/activity_model.dart';
 import '../models/group_model.dart';
+import '../services/startup_perf.dart';
 import 'group_repository.dart';
 
 class ActivityOverviewBundle {
@@ -18,6 +21,8 @@ class ActivityOverviewBundle {
 class ActivityRepository {
   final ApiClient apiClient;
   static bool _compositeEndpointUnavailable = false;
+  CancelToken? _pendingCancelToken;
+  Duration? _pendingReceiveTimeout;
 
   ActivityRepository({required this.apiClient});
 
@@ -54,6 +59,28 @@ class ActivityRepository {
     return ActivitySummaryModel.fromJson(res as Map<String, dynamic>);
   }
 
+  /// Cancellable wrapper that preserves exact [getActivityOverview] overrides in test mocks.
+  Future<ActivityOverviewBundle> fetchActivityOverview({
+    required GroupRepository groupRepository,
+    String? currency,
+    int limit = 20,
+    CancelToken? cancelToken,
+    Duration? receiveTimeout,
+  }) {
+    _pendingCancelToken = cancelToken;
+    _pendingReceiveTimeout = receiveTimeout;
+    try {
+      return getActivityOverview(
+        groupRepository: groupRepository,
+        currency: currency,
+        limit: limit,
+      );
+    } finally {
+      _pendingCancelToken = null;
+      _pendingReceiveTimeout = null;
+    }
+  }
+
   /// Fetches summary balances, active groups, and recent activities in one
   /// backend round trip when available, falling back cleanly if an older server
   /// deployment returns 404.
@@ -62,7 +89,14 @@ class ActivityRepository {
     String? currency,
     int limit = 20,
   }) async {
+    final cancelToken = _pendingCancelToken;
+    final receiveTimeout = _pendingReceiveTimeout;
+    _pendingCancelToken = null;
+    _pendingReceiveTimeout = null;
+
     if (!_compositeEndpointUnavailable) {
+      StartupPerf.startSpan('dashboard_api_overview');
+      var ok = false;
       try {
         final params = <String, dynamic>{
           'limit': limit,
@@ -71,6 +105,8 @@ class ActivityRepository {
         final res = await apiClient.get(
           '/activity/overview',
           queryParameters: params,
+          cancelToken: cancelToken,
+          receiveTimeout: receiveTimeout,
         );
         if (res is Map<String, dynamic> &&
             res['summary'] is Map<String, dynamic>) {
@@ -79,6 +115,7 @@ class ActivityRepository {
           );
           final groupsRaw = res['groups'] as List<dynamic>? ?? const [];
           final activitiesRaw = res['activities'] as List<dynamic>? ?? const [];
+          ok = true;
           return ActivityOverviewBundle(
             summary: summary,
             groups: groupsRaw
@@ -100,14 +137,18 @@ class ActivityRepository {
         } else {
           rethrow;
         }
+      } finally {
+        StartupPerf.endSpan('dashboard_api_overview', detail: 'ok=$ok');
       }
     }
 
+    StartupPerf.startSpan('dashboard_fallback_parallel');
     final results = await Future.wait([
       getActivitySummary(currency: currency),
       listActivity(limit: limit),
       groupRepository.listGroups(),
     ]);
+    StartupPerf.endSpan('dashboard_fallback_parallel');
     return ActivityOverviewBundle(
       summary: results[0] as ActivitySummaryModel,
       activities: results[1] as List<ActivityItemModel>,

@@ -84,6 +84,43 @@ class ExpenseDetailsScreen extends StatelessWidget {
                       color: AppColors.accent(isDark),
                     ),
                   ),
+                  if (expense.isHistoricalImport) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.accent(isDark).withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: AppColors.accent(
+                            isDark,
+                          ).withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.history_rounded,
+                            size: 14,
+                            color: AppColors.accent(isDark),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Historical Splitwise Import',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.accent(isDark),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -122,9 +159,57 @@ class ExpenseDetailsScreen extends StatelessWidget {
                   const Divider(),
                   const SizedBox(height: AppSpacing.sm),
 
-                  if (expense.splits.isEmpty)
+                  if (expense.splits.isEmpty && expense.payers.isEmpty)
                     const Text('Equal split between group members.')
-                  else
+                  else ...[
+                    ...expense.payers
+                        .where(
+                          (p) => !expense.splits.any(
+                            (s) => s.userId == p.userId,
+                          ),
+                        )
+                        .map(
+                          (payer) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8.0),
+                            child: Row(
+                              children: [
+                                UserAvatar(name: payer.fullName, size: 36),
+                                const SizedBox(width: AppSpacing.sm),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        payer.fullName,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      Text(
+                                        'Paid ${AmountDisplay.format(payer.amountPaid, expense.currency)}',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: AppColors.accent(isDark),
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Text(
+                                  'paid only',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: isDark
+                                        ? AppColors.darkTextMuted
+                                        : AppColors.lightTextMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                     ...expense.splits.map((split) {
                       final isPayer = expense.payers.any(
                         (p) => p.userId == split.userId,
@@ -154,7 +239,7 @@ class ExpenseDetailsScreen extends StatelessWidget {
                                   ),
                                   if (isPayer && paidAmount > 0)
                                     Text(
-                                      'Paid ${expense.currency} ${paidAmount.toStringAsFixed(2)}',
+                                      'Paid ${AmountDisplay.format(paidAmount, expense.currency)}',
                                       style: TextStyle(
                                         fontSize: 11,
                                         color: AppColors.accent(isDark),
@@ -186,6 +271,7 @@ class ExpenseDetailsScreen extends StatelessWidget {
                         ),
                       );
                     }),
+                  ],
                 ],
               ),
             ),

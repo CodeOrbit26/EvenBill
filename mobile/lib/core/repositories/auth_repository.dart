@@ -15,6 +15,7 @@ import '../services/avatar_cache_service.dart';
 import '../services/avatar_resolver.dart';
 import '../services/google_auth_service.dart';
 import '../services/push_notification_service.dart';
+import '../services/startup_perf.dart';
 import '../services/supabase_service.dart';
 
 /// Result returned when triggering external browser OAuth fallback.
@@ -574,12 +575,41 @@ class AuthRepository {
     return access;
   }
 
-  Future<void> refreshSupabaseIdentityMetadata() async {
+  Future<void> refreshSupabaseIdentityMetadata({bool force = false}) async {
     final client = SupabaseService.client;
     if (client == null || client.auth.currentSession == null) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    const syncKey = 'last_sb_meta_sync_ms';
+    if (!force) {
+      final rawLast = Injection.nonSecretStorage.getStringSync(syncKey);
+      final lastMs = rawLast != null ? int.tryParse(rawLast) : null;
+      if (lastMs != null &&
+          nowMs - lastMs < const Duration(hours: 6).inMilliseconds) {
+        return;
+      }
+      // Run non-blocking on background startup checks so Supabase TLS never
+      // delays Stage C / profile verification.
+      unawaited(
+        _performSupabaseMetadataRefresh(client, syncKey, nowMs),
+      );
+      return;
+    }
+    await _performSupabaseMetadataRefresh(client, syncKey, nowMs);
+  }
+
+  Future<void> _performSupabaseMetadataRefresh(
+    dynamic client,
+    String syncKey,
+    int nowMs,
+  ) async {
+    StartupPerf.startSpan('supabase_get_user');
     try {
       await client.auth.getUser().timeout(const Duration(seconds: 4));
-    } catch (_) {}
+      await Injection.nonSecretStorage.setString(syncKey, nowMs.toString());
+    } catch (_) {
+    } finally {
+      StartupPerf.endSpan('supabase_get_user');
+    }
   }
 
   Future<UserModel> getMe() async {
@@ -627,6 +657,9 @@ class AuthRepository {
     );
     await tokenStorage.saveUser(user);
     Injection.dataCache.bindOwner(user.id);
+    if (defaultCurrency != null) {
+      Injection.dataCache.invalidateAfterMutation();
+    }
     Injection.dataCache.setProfile(user);
     Injection.currencyPreference.syncFromUser(user);
     return user;

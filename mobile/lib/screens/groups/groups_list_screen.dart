@@ -8,6 +8,7 @@ import '../../core/models/activity_model.dart';
 import '../../core/models/friend_model.dart';
 import '../../core/models/group_invitation_model.dart';
 import '../../core/models/group_model.dart';
+import '../../core/services/startup_perf.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -21,6 +22,7 @@ import '../../core/widgets/inputs/currency_picker_sheet.dart';
 import '../../core/widgets/logo/evenbill_logo.dart';
 import '../friends/friend_details_screen.dart';
 import 'create_group_bottom_sheet.dart';
+import 'splitwise_import_screen.dart';
 import 'widgets/people_groups_widgets.dart';
 
 class GroupsListScreen extends StatefulWidget {
@@ -77,6 +79,7 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
   List<FriendRequestModel> _friendRequests = [];
   String? _currentUserId;
   bool _showAllFriends = false;
+  bool _hasResolvedFriendRequests = false;
   final Set<String> _processingInvites = <String>{};
   final Set<String> _processingFriendReqs = <String>{};
   Future<void>? _activeLoadFuture;
@@ -149,13 +152,15 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
   }
 
   void _onCacheInvalidated() {
-    if (!mounted || !widget.isTabActive) return;
+    if (!mounted) return;
+    _hasResolvedFriendRequests = false;
+    if (!widget.isTabActive) return;
     if (Injection.dataCache.isGroupsFresh() &&
         Injection.dataCache.isFriendsFresh() &&
         Injection.dataCache.isPendingInvitationsFresh()) {
       return;
     }
-    _loadGroups(forceRefresh: true);
+    _loadGroups(forceRefresh: false);
   }
 
   Future<void> _restoreFromCacheAndLoad() async {
@@ -202,8 +207,9 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
     if (!Injection.dataCache.isGroupsFresh() ||
         !Injection.dataCache.isPendingInvitationsFresh() ||
         (!widget.hideInlineFriendsSection &&
-            !Injection.dataCache.isFriendsFresh())) {
-      await _loadGroups(forceRefresh: !_hasCachedContent);
+            (!Injection.dataCache.isFriendsFresh() ||
+                !_hasResolvedFriendRequests))) {
+      await _loadGroups(forceRefresh: false);
     }
   }
 
@@ -222,6 +228,60 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
 
   Future<void> _executeLoadGroups({required bool forceRefresh}) async {
     if (!mounted) return;
+    final cachedGroups = Injection.dataCache.cachedGroups;
+    final cachedPending = Injection.dataCache.cachedPendingInvitations;
+    final cachedFriends = Injection.dataCache.cachedFriends;
+    final needGroups =
+        forceRefresh ||
+        cachedGroups == null ||
+        !Injection.dataCache.hasResolvedGroups ||
+        !Injection.dataCache.isGroupsFresh();
+    final needPending =
+        forceRefresh ||
+        cachedPending == null ||
+        !Injection.dataCache.isPendingInvitationsFresh();
+    final needFriends =
+        !widget.hideInlineFriendsSection &&
+        (forceRefresh ||
+            cachedFriends == null ||
+            !Injection.dataCache.isFriendsFresh());
+    final needRequests =
+        !widget.hideInlineFriendsSection &&
+        (forceRefresh ||
+            !_hasResolvedFriendRequests ||
+            !Injection.dataCache.isFriendsFresh());
+    final needSummary =
+        widget.showBalanceSummary &&
+        (forceRefresh ||
+            !Injection.dataCache.isOverviewFresh(
+              currency: widget.defaultCurrency,
+            ));
+
+    if (!needGroups &&
+        !needPending &&
+        !needFriends &&
+        !needRequests &&
+        !needSummary) {
+      if (mounted) {
+        setState(() {
+          _groups = cachedGroups;
+          _pendingInvitations = cachedPending;
+          if (cachedFriends != null) {
+            _friends = _dedupeFriends(
+              cachedFriends,
+              currentUserId: _currentUserId,
+            );
+          }
+          _hasCachedContent = true;
+          _isLoading = false;
+          _isFriendsLoading = false;
+          _isRefreshing = false;
+          _errorMessage = null;
+        });
+      }
+      return;
+    }
+
     final hasData = _hasCachedContent;
 
     setState(() {
@@ -229,55 +289,64 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
         _isRefreshing = true;
         _refreshErrorMessage = null;
       } else {
-        _isLoading = true;
+        _isLoading = needGroups;
         _errorMessage = null;
       }
-      if (Injection.dataCache.cachedFriends == null && _friends.isEmpty) {
+      if (needFriends && cachedFriends == null && _friends.isEmpty) {
         _isFriendsLoading = true;
       }
     });
 
-    if (!hasData) {
+    if (!hasData && needGroups) {
       Injection.dataCache.markGroupsLoading();
     }
 
+    StartupPerf.startSpan('groups_tab_sync');
     try {
-      final groupsFuture = forceRefresh
-          ? Injection.groupRepository.listGroups().timeout(_loadTimeout)
-          : Injection.dataCache
+      final groupsFuture = needGroups
+          ? (forceRefresh
+                ? Injection.groupRepository.listGroups().timeout(_loadTimeout)
+                : Injection.dataCache
+                      .deduplicate(
+                        'list_groups',
+                        () => Injection.groupRepository.listGroups(),
+                      )
+                      .timeout(_loadTimeout))
+          : Future<List<GroupModel>>.value(cachedGroups);
+      final pendingFuture = needPending
+          ? Injection.dataCache
                 .deduplicate(
-                  'list_groups',
-                  () => Injection.groupRepository.listGroups(),
+                  'pending_invitations',
+                  () => Injection.groupRepository.listMyPendingInvitations(),
                 )
-                .timeout(_loadTimeout);
-      final pendingFuture = Injection.dataCache
-          .deduplicate(
-            'pending_invitations',
-            () => Injection.groupRepository.listMyPendingInvitations(),
-          )
-          .timeout(_loadTimeout)
-          .catchError((_) => <GroupInvitationModel>[]);
-      final friendsFuture = widget.hideInlineFriendsSection
-          ? Future<List<FriendModel>>.value(_friends)
+                .timeout(_loadTimeout)
+                .catchError((_) => cachedPending ?? <GroupInvitationModel>[])
+          : Future<List<GroupInvitationModel>>.value(cachedPending);
+      final friendsFuture = !needFriends
+          ? Future<List<FriendModel>>.value(
+              widget.hideInlineFriendsSection
+                  ? _friends
+                  : (cachedFriends ?? _friends),
+            )
           : (forceRefresh
                 ? Injection.friendRepository
                       .listFriends()
                       .timeout(_loadTimeout)
-                      .catchError((_) => _friends)
+                      .catchError((_) => cachedFriends ?? _friends)
                 : Injection.dataCache
                       .deduplicate(
                         'list_friends',
                         () => Injection.friendRepository.listFriends(),
                       )
                       .timeout(_loadTimeout)
-                      .catchError((_) => _friends));
+                      .catchError((_) => cachedFriends ?? _friends));
 
-      final requestsFuture = widget.hideInlineFriendsSection
+      final requestsFuture = !needRequests
           ? Future<List<FriendRequestModel>>.value(_friendRequests)
           : Injection.friendRepository
                 .listFriendRequests()
                 .timeout(_loadTimeout)
-                .catchError((_) => <FriendRequestModel>[]);
+                .catchError((_) => _friendRequests);
 
       final results = await Future.wait([
         groupsFuture,
@@ -285,14 +354,18 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
         friendsFuture,
         requestsFuture,
         if (widget.showBalanceSummary)
-          Injection.activityRepository
-              .getActivitySummary()
-              .timeout(_loadTimeout)
-              .catchError(
-                (_) =>
-                    Injection.dataCache.overviewSnapshot?.summary ??
-                    ActivitySummaryModel.empty(),
-              ),
+          needSummary
+              ? Injection.activityRepository
+                    .getActivitySummary()
+                    .timeout(_loadTimeout)
+                    .catchError(
+                      (_) =>
+                          Injection.dataCache.overviewSnapshot?.summary ??
+                          ActivitySummaryModel.empty(),
+                    )
+              : Future<ActivitySummaryModel>.value(
+                  Injection.dataCache.overviewSnapshot?.summary ?? _summary,
+                ),
       ]);
       final groups = results[0] as List<GroupModel>;
       final pending = results[1] as List<GroupInvitationModel>;
@@ -308,12 +381,24 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
       final summary = widget.showBalanceSummary && results.length > 4
           ? results[4] as ActivitySummaryModel
           : _summary;
-      Injection.dataCache.setGroups(groups);
-      Injection.dataCache.setPendingInvitations(pending);
-      if (!widget.hideInlineFriendsSection) {
+      if (needGroups) {
+        Injection.dataCache.setGroups(groups);
+      }
+      if (needPending) {
+        Injection.dataCache.setPendingInvitations(pending);
+      }
+      if (needFriends && !widget.hideInlineFriendsSection) {
         Injection.dataCache.setFriends(friends);
       }
+      if (needRequests && !widget.hideInlineFriendsSection) {
+        _hasResolvedFriendRequests = true;
+      }
       Injection.dataCache.markInitialOverviewSettled();
+      StartupPerf.endSpan(
+        'groups_tab_sync',
+        detail:
+            'groups=${groups.length} friends=${friends.length} pending=${pending.length} net_groups=$needGroups net_friends=$needFriends',
+      );
       if (mounted) {
         setState(() {
           _groups = groups;
@@ -334,6 +419,7 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
         'Request timed out while loading groups. Tap Retry to try again.',
       );
     } catch (e) {
+      StartupPerf.endSpan('groups_tab_sync', detail: 'error=${e.runtimeType}');
       _handleGroupsFailure(e.toString());
     }
   }
@@ -616,6 +702,11 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
               tooltip: 'Create Group',
               onPressed: () => _showCreateGroupModal(context),
             ),
+          IconButton(
+            icon: const Icon(Icons.upload_file_outlined),
+            tooltip: 'Import Splitwise CSV',
+            onPressed: () => _openSplitwiseImport(context),
+          ),
           const SizedBox(width: 6),
         ],
       ),
@@ -804,7 +895,58 @@ class _GroupsListScreenState extends State<GroupsListScreen> {
 
         const SizedBox(height: 4),
         InlineInviteCodeBar(onJoinTap: () => _showJoinGroupDialog(context)),
+        const SizedBox(height: 8),
+        PeopleGroupsSurfaceCard(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Row(
+            children: [
+              Icon(Icons.upload_file_rounded, size: 18, color: accent),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Import Splitwise CSV history',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.bodySmall(isDark).copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: isDark
+                        ? AppColors.darkTextPrimary
+                        : AppColors.lightTextPrimary,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () => _openSplitwiseImport(context),
+                style: TextButton.styleFrom(
+                  foregroundColor: accent,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text(
+                  'Import CSV',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                ),
+              ),
+            ],
+          ),
+        ),
       ],
     );
+  }
+
+  Future<void> _openSplitwiseImport(BuildContext context) async {
+    final imported = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => const SplitwiseImportScreen(),
+      ),
+    );
+    if (imported == true && mounted) {
+      Injection.dataCache.invalidateAfterMutation();
+      await _loadGroups(forceRefresh: true);
+    }
   }
 }

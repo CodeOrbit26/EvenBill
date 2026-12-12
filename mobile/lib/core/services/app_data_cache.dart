@@ -10,6 +10,7 @@ import '../models/friend_model.dart';
 import '../models/group_invitation_model.dart';
 import '../models/group_model.dart';
 import '../models/notification_model.dart';
+import '../models/settlement_model.dart';
 import '../models/user_model.dart';
 import '../network/token_storage.dart';
 
@@ -18,6 +19,8 @@ class GroupDashboardSnapshot {
   final List<ExpenseModel> firstPageExpenses;
   final bool hasMoreExpenses;
   final List<GroupInvitationModel> pendingInvitations;
+  final List<SettlementModel> settlements;
+  final List<HistoricalAdjustmentModel> historicalAdjustments;
   final DateTime fetchedAt;
 
   const GroupDashboardSnapshot({
@@ -25,6 +28,8 @@ class GroupDashboardSnapshot {
     required this.firstPageExpenses,
     bool? hasMoreExpenses,
     required this.pendingInvitations,
+    this.settlements = const [],
+    this.historicalAdjustments = const [],
     required this.fetchedAt,
   }) : hasMoreExpenses = hasMoreExpenses ?? (firstPageExpenses.length >= 20);
 }
@@ -52,7 +57,7 @@ class OverviewCacheSnapshot {
 
 /// Shared user-scoped cache and in-flight request deduplicator for mobile UI tabs.
 class AppDataCache {
-  static const Duration defaultStaleDuration = Duration(seconds: 4);
+  static const Duration defaultStaleDuration = Duration(seconds: 50);
 
   String? _ownerKey;
 
@@ -153,19 +158,9 @@ class AppDataCache {
     return DateTime.now().difference(ov.fetchedAt) <= defaultStaleDuration;
   }
 
-  /// Restores a previously persisted user-scoped Overview snapshot so cold starts
-  /// render balances and groups immediately before background sync finishes.
-  Future<OverviewCacheSnapshot?> restorePersistedOverview(
-    TokenStorage storage,
-    String? userId,
-  ) async {
-    final uid = userId?.trim() ?? '';
-    if (uid.isEmpty) return null;
-    bindOwner(uid);
-    if (_overview != null) return _overview;
+  OverviewCacheSnapshot? _decodePersistedOverview(String? raw, String uid) {
+    if (raw == null || raw.isEmpty) return null;
     try {
-      final raw = await storage.getOverviewSnapshotJson(uid);
-      if (raw == null || raw.isEmpty) return null;
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) return null;
       if (decoded['owner_id']?.toString() != uid) return null;
@@ -201,6 +196,40 @@ class AppDataCache {
       _groupsHasError = false;
       _syncGroupStatus();
       return snap;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Restores a previously persisted snapshot synchronously from already-loaded
+  /// SharedPreferences so cached dashboards render immediately with zero wait.
+  OverviewCacheSnapshot? restorePersistedOverviewSync(
+    TokenStorage storage,
+    String? userId,
+  ) {
+    final uid = userId?.trim() ?? '';
+    if (uid.isEmpty) return null;
+    bindOwner(uid);
+    if (_overview != null) return _overview;
+    return _decodePersistedOverview(
+      storage.getCachedOverviewSnapshotJsonSync(uid),
+      uid,
+    );
+  }
+
+  /// Restores a previously persisted user-scoped Overview snapshot so cold starts
+  /// render balances and groups immediately before background sync finishes.
+  Future<OverviewCacheSnapshot?> restorePersistedOverview(
+    TokenStorage storage,
+    String? userId,
+  ) async {
+    final uid = userId?.trim() ?? '';
+    if (uid.isEmpty) return null;
+    bindOwner(uid);
+    if (_overview != null) return _overview;
+    try {
+      final raw = await storage.getOverviewSnapshotJson(uid);
+      return _decodePersistedOverview(raw, uid);
     } catch (_) {
       return null;
     }
@@ -461,6 +490,8 @@ class AppDataCache {
         firstPageExpenses: snap.firstPageExpenses,
         hasMoreExpenses: snap.hasMoreExpenses,
         pendingInvitations: snap.pendingInvitations,
+        settlements: snap.settlements,
+        historicalAdjustments: snap.historicalAdjustments,
         fetchedAt: DateTime.fromMillisecondsSinceEpoch(0),
       ),
     );

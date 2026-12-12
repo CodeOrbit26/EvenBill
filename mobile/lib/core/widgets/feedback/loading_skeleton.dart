@@ -173,8 +173,15 @@ class _LoadingSkeletonState extends State<LoadingSkeleton>
 /// Subtle progress indicator shown during cold-start loads and non-blocking refreshes.
 class SyncingProgressStrip extends StatelessWidget {
   final String label;
+  final String? actionLabel;
+  final VoidCallback? onActionTap;
 
-  const SyncingProgressStrip({super.key, this.label = 'Updating balances...'});
+  const SyncingProgressStrip({
+    super.key,
+    this.label = 'Updating balances...',
+    this.actionLabel,
+    this.onActionTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -222,6 +229,28 @@ class SyncingProgressStrip extends StatelessWidget {
                   ),
                 ),
               ),
+              if (onActionTap != null && actionLabel != null) ...[
+                const SizedBox(width: 8),
+                InkWell(
+                  key: const Key('overview_sync_retry_inline'),
+                  onTap: onActionTap,
+                  borderRadius: BorderRadius.circular(6),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    child: Text(
+                      actionLabel!,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: accent,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ],
@@ -233,11 +262,13 @@ class SyncingProgressStrip extends StatelessWidget {
 /// Non-blocking inline banner used when cached data is displayed and a refresh failed.
 class InlineRefreshErrorBanner extends StatelessWidget {
   final String message;
+  final String? subtitle;
   final VoidCallback onRetry;
 
   const InlineRefreshErrorBanner({
     super.key,
     required this.message,
+    this.subtitle,
     required this.onRetry,
   });
 
@@ -262,15 +293,34 @@ class InlineRefreshErrorBanner extends StatelessWidget {
           Icon(Icons.wifi_off_rounded, size: 16, color: warningColor),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              message,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textPrimaryCol(isDark),
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  message,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textPrimaryCol(isDark),
+                  ),
+                ),
+                if (subtitle != null && subtitle!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.textMutedCol(isDark),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
           TextButton(

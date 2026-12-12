@@ -176,6 +176,7 @@ class PushNotificationService {
   static const String androidChannelName = 'EvenBill Alerts';
   static const String androidChannelDescription =
       'Expense, group invitation, and settlement alerts';
+  static const String _pushSyncMetaKeyPrefix = 'push_sync_meta_';
 
   static final ValueNotifier<PushNotificationSnapshot> statusNotifier =
       ValueNotifier<PushNotificationSnapshot>(PushNotificationSnapshot.initial);
@@ -491,6 +492,57 @@ class PushNotificationService {
     }
   }
 
+  static Future<void> _restorePersistedBindingIfNeeded() async {
+    if (_registeredToken != null &&
+        _registeredToken!.isNotEmpty &&
+        _registeredUserId != null &&
+        _registeredUserId!.isNotEmpty) {
+      return;
+    }
+    try {
+      final (persistedToken, persistedUser) = await Injection.tokenStorage
+          .getRegisteredFcmBinding();
+      if ((_registeredToken == null || _registeredToken!.isEmpty) &&
+          persistedToken != null &&
+          persistedToken.isNotEmpty) {
+        _registeredToken = persistedToken;
+      }
+      if ((_registeredUserId == null || _registeredUserId!.isEmpty) &&
+          persistedUser != null &&
+          persistedUser.isNotEmpty) {
+        _registeredUserId = persistedUser;
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> _persistSyncMetadata({
+    required String userId,
+    required bool backendConfigured,
+    required bool pushEnabled,
+    required bool hasPermission,
+    required int activeDevicesCount,
+    bool? backendFcmAuthInitialized,
+    String? backendInitError,
+  }) async {
+    if (userId.trim().isEmpty) return;
+    try {
+      await Injection.nonSecretStorage.setString(
+        '$_pushSyncMetaKeyPrefix${userId.trim()}',
+        jsonEncode({
+          'user_id': userId.trim(),
+          'token': _registeredToken ?? '',
+          'push_configured': backendConfigured,
+          'push_enabled': pushEnabled,
+          'has_permission': hasPermission,
+          'active_devices_count': activeDevicesCount,
+          'fcm_auth_initialized': backendFcmAuthInitialized,
+          'init_error': backendInitError,
+          'synced_at_ms': DateTime.now().millisecondsSinceEpoch,
+        }),
+      );
+    } catch (_) {}
+  }
+
   static Future<bool> _registerTokenWithBackend(
     String token, {
     String? userId,
@@ -523,6 +575,14 @@ class PushNotificationService {
           .timeout(const Duration(seconds: 20));
       _registeredToken = clean;
       _registeredUserId = currentUserId;
+      if (currentUserId != null && currentUserId.isNotEmpty) {
+        try {
+          await Injection.tokenStorage.saveRegisteredFcmBinding(
+            token: clean,
+            userId: currentUserId,
+          );
+        } catch (_) {}
+      }
       return true;
     }();
     _registeringTokenFuture = future;
@@ -548,6 +608,7 @@ class PushNotificationService {
     required Future<String?> Function() fetchToken,
     required Future<bool> Function(String token) registerToken,
     bool requestPermissionIfNeeded = false,
+    bool forceRegister = false,
     String? currentUserId,
     int backendActiveDevicesCount = 0,
     bool? backendFcmAuthInitialized,
@@ -650,7 +711,7 @@ class PushNotificationService {
           currentUserId != null &&
           currentUserId.isNotEmpty &&
           currentUserId != _registeredUserId;
-      if (cleanToken != _registeredToken || userChanged) {
+      if (forceRegister || cleanToken != _registeredToken || userChanged) {
         final registered = await registerToken(cleanToken);
         if (!registered) {
           final snap = PushNotificationSnapshot(
@@ -737,6 +798,8 @@ class PushNotificationService {
     bool requestPermissionIfNeeded = false,
     String? currentUserId,
     int backendActiveDevicesCount = 0,
+    bool backendDeviceCountKnown = false,
+    bool backendStatusKnown = false,
     bool? backendFcmAuthInitialized,
     String? backendInitError,
   }) async {
@@ -744,14 +807,16 @@ class PushNotificationService {
       return _testOverride!;
     }
 
+    await _restorePersistedBindingIfNeeded();
     final clientReady = await initializeClient();
     final effectiveUserId =
         currentUserId ?? Injection.dataCache.cachedProfile?.id;
-    return resolveFromProbe(
+    final snap = await resolveFromProbe(
       clientConfigured: clientReady,
       backendPushConfigured: backendPushConfigured,
       pushEnabled: pushEnabled,
       requestPermissionIfNeeded: requestPermissionIfNeeded,
+      forceRegister: backendDeviceCountKnown && backendActiveDevicesCount == 0,
       currentUserId: effectiveUserId,
       backendActiveDevicesCount: backendActiveDevicesCount,
       backendFcmAuthInitialized: backendFcmAuthInitialized,
@@ -774,14 +839,171 @@ class PushNotificationService {
       registerToken: (tok) =>
           _registerTokenWithBackend(tok, userId: effectiveUserId),
     );
+    if ((backendStatusKnown || backendDeviceCountKnown || backendPushConfigured) &&
+        effectiveUserId != null &&
+        effectiveUserId.isNotEmpty &&
+        snap.status != PushNotificationStatus.temporarilyUnavailable) {
+      unawaited(
+        _persistSyncMetadata(
+          userId: effectiveUserId,
+          backendConfigured: snap.backendConfigured,
+          pushEnabled: snap.pushEnabled,
+          hasPermission: snap.hasPermission,
+          activeDevicesCount: snap.backendActiveDevicesCount,
+          backendFcmAuthInitialized: snap.backendFcmAuthInitialized,
+          backendInitError: snap.backendInitError,
+        ),
+      );
+    }
+    return snap;
+  }
+
+  /// Checks whether a recent push-registration snapshot is already persisted for
+  /// [userId] and still matches local permission + FCM token state, avoiding
+  /// redundant startup calls to `/notifications/preferences`, `/push-status`,
+  /// and `/notifications/devices`.
+  static Future<bool> hasFreshPersistedSync({
+    required String? userId,
+    Duration syncCooldown = const Duration(hours: 6),
+  }) async {
+    final cleanUid = userId?.trim();
+    if (cleanUid == null || cleanUid.isEmpty) return false;
+    final raw = Injection.nonSecretStorage.getStringSync(
+      '$_pushSyncMetaKeyPrefix$cleanUid',
+    );
+    if (raw == null || raw.isEmpty) return false;
+    try {
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      if (decoded['user_id']?.toString() != cleanUid) return false;
+      final syncedAtMs = (decoded['synced_at_ms'] as num?)?.toInt();
+      if (syncedAtMs == null) return false;
+      final ageMs = DateTime.now().millisecondsSinceEpoch - syncedAtMs;
+      if (ageMs < 0 || ageMs >= syncCooldown.inMilliseconds) return false;
+
+      await _restorePersistedBindingIfNeeded();
+      final clientReady = await initializeClient();
+      final savedBackendConfigured =
+          decoded['push_configured'] as bool? ?? false;
+      final savedPushEnabled = decoded['push_enabled'] as bool? ?? false;
+      final savedPermission = decoded['has_permission'] as bool? ?? false;
+      final savedActiveCount =
+          (decoded['active_devices_count'] as num?)?.toInt() ?? 0;
+      final savedToken = decoded['token']?.toString() ?? '';
+
+      if (!clientReady) {
+        if (!savedBackendConfigured) {
+          statusNotifier.value = PushNotificationSnapshot(
+            status: PushNotificationStatus.notConfigured,
+            detailMessage:
+                'Not configured: Firebase mobile push configuration is not included in this build.',
+            clientConfigured: false,
+            backendConfigured: false,
+            hasPermission: savedPermission,
+            pushEnabled: false,
+            backendActiveDevicesCount: savedActiveCount,
+            backendFcmAuthInitialized:
+                decoded['fcm_auth_initialized'] as bool?,
+            backendInitError: decoded['init_error']?.toString(),
+          );
+          return true;
+        }
+        return false;
+      }
+
+      if (!savedBackendConfigured) {
+        statusNotifier.value = PushNotificationSnapshot(
+          status: PushNotificationStatus.notConfigured,
+          detailMessage:
+              'Not configured: backend push delivery credentials are not active on this server. In-app alerts remain active.',
+          clientConfigured: true,
+          backendConfigured: false,
+          hasPermission: savedPermission,
+          pushEnabled: false,
+          backendActiveDevicesCount: savedActiveCount,
+          backendFcmAuthInitialized: decoded['fcm_auth_initialized'] as bool?,
+          backendInitError: decoded['init_error']?.toString(),
+        );
+        return true;
+      }
+
+      final (granted, _) = await _checkPermissionState();
+      if (granted != savedPermission) return false;
+      if (!granted) {
+        return true;
+      }
+
+      if (savedToken.isEmpty ||
+          _registeredToken != savedToken ||
+          _registeredUserId != cleanUid ||
+          savedActiveCount <= 0) {
+        return false;
+      }
+
+      String? localToken;
+      try {
+        // ignore: deprecated_member_use
+        localToken = await FirebaseMessaging.instance.getToken().timeout(
+          const Duration(seconds: 4),
+        );
+      } catch (_) {
+        localToken = savedToken;
+      }
+      if (localToken == null || localToken.trim() != savedToken) {
+        return false;
+      }
+
+      statusNotifier.value = savedPushEnabled
+          ? PushNotificationSnapshot(
+              status: PushNotificationStatus.pushDeliveryActive,
+              detailMessage: 'Push delivery active on this device.',
+              clientConfigured: true,
+              backendConfigured: true,
+              hasPermission: true,
+              deviceRegistered: true,
+              pushEnabled: true,
+              fcmTokenObtained: true,
+              backendActiveDevicesCount: savedActiveCount,
+              backendFcmAuthInitialized:
+                  decoded['fcm_auth_initialized'] as bool?,
+              backendInitError: decoded['init_error']?.toString(),
+            )
+          : PushNotificationSnapshot(
+              status: PushNotificationStatus.deviceRegistered,
+              detailMessage:
+                  'Device registered, push alerts paused by your preference.',
+              clientConfigured: true,
+              backendConfigured: true,
+              hasPermission: true,
+              deviceRegistered: true,
+              pushEnabled: false,
+              fcmTokenObtained: true,
+              backendActiveDevicesCount: savedActiveCount,
+              backendFcmAuthInitialized:
+                  decoded['fcm_auth_initialized'] as bool?,
+              backendInitError: decoded['init_error']?.toString(),
+            );
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Deactivates the device token on the backend before local credentials are cleared.
   static Future<void> unregisterOnLogout() async {
+    await _restorePersistedBindingIfNeeded();
     var token = _registeredToken;
+    final previousUid = _registeredUserId;
     _registeredToken = null;
     _registeredUserId = null;
     _pendingNotificationTap = null;
+    try {
+      await Injection.tokenStorage.clearRegisteredFcmBinding();
+      if (previousUid != null && previousUid.isNotEmpty) {
+        await Injection.nonSecretStorage.remove(
+          '$_pushSyncMetaKeyPrefix$previousUid',
+        );
+      }
+    } catch (_) {}
     if ((token == null || token.isEmpty) && _clientConfigured) {
       try {
         // ignore: deprecated_member_use
@@ -826,11 +1048,20 @@ class PushNotificationService {
   /// Clears cached registration binding when switching or expiring accounts so
   /// the next authenticated user always re-registers their device token cleanly.
   static void resetSessionBinding() {
+    final previousUid = _registeredUserId;
     _registeredToken = null;
     _registeredUserId = null;
     _registeringTokenFuture = null;
     _registeringTokenValue = null;
     _registeringUserId = null;
+    unawaited(Injection.tokenStorage.clearRegisteredFcmBinding());
+    if (previousUid != null && previousUid.isNotEmpty) {
+      unawaited(
+        Injection.nonSecretStorage.remove(
+          '$_pushSyncMetaKeyPrefix$previousUid',
+        ),
+      );
+    }
   }
 
   @visibleForTesting

@@ -26,6 +26,7 @@ Future<void> showGroupSettingsSheet({
   required VoidCallback onEditGroup,
   required VoidCallback onInviteMembers,
   required VoidCallback onOpenSplitPresets,
+  VoidCallback? onImportCsv,
   required VoidCallback onLeaveGroup,
   required VoidCallback onDeleteGroup,
 }) {
@@ -266,6 +267,23 @@ Future<void> showGroupSettingsSheet({
                     onInviteMembers();
                   },
                 ),
+                if (onImportCsv != null)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.upload_file_rounded, color: accent),
+                    title: const Text(
+                      'Import Splitwise CSV',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text(
+                      'Import historical expenses, payments & balances',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      onImportCsv();
+                    },
+                  ),
               ] else ...[
                 Container(
                   width: double.infinity,

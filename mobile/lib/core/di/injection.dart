@@ -1,7 +1,9 @@
 import '../network/api_client.dart';
+import '../network/non_secret_storage.dart';
 import '../network/token_storage.dart';
 import '../services/app_data_cache.dart';
 import '../services/currency_preference.dart';
+import '../services/deep_link_service.dart';
 import '../repositories/auth_repository.dart';
 import '../repositories/group_repository.dart';
 import '../repositories/expense_repository.dart';
@@ -15,10 +17,12 @@ import '../repositories/admin_repository.dart';
 import '../repositories/support_repository.dart';
 
 class Injection {
+  static NonSecretStorage? _nonSecretStorage;
   static TokenStorage? _tokenStorage;
   static ApiClient? _apiClient;
   static CurrencyPreference? _currencyPreference;
   static AppDataCache? _dataCache;
+  static DeepLinkService? _deepLinkService;
   static AuthRepository? _authRepository;
   static GroupRepository? _groupRepository;
   static ExpenseRepository? _expenseRepository;
@@ -31,12 +35,17 @@ class Injection {
   static AdminRepository? _adminRepository;
   static SupportRepository? _supportRepository;
 
-  static TokenStorage get tokenStorage => _tokenStorage ??= TokenStorage();
+  static NonSecretStorage get nonSecretStorage =>
+      _nonSecretStorage ??= NonSecretStorage();
+  static TokenStorage get tokenStorage =>
+      _tokenStorage ??= TokenStorage(nonSecretStorage: nonSecretStorage);
   static ApiClient get apiClient =>
       _apiClient ??= ApiClient(customTokenStorage: tokenStorage);
   static CurrencyPreference get currencyPreference =>
       _currencyPreference ??= CurrencyPreference(tokenStorage: tokenStorage);
   static AppDataCache get dataCache => _dataCache ??= AppDataCache();
+  static DeepLinkService get deepLinkService =>
+      _deepLinkService ??= DeepLinkService(storage: nonSecretStorage);
 
   static AuthRepository get authRepository => _authRepository ??=
       AuthRepository(apiClient: apiClient, tokenStorage: tokenStorage);
@@ -103,15 +112,18 @@ class Injection {
     _currencyPreference = CurrencyPreference(tokenStorage: tokenStorage);
     _dataCache?.clear();
     _dataCache = AppDataCache();
+    _deepLinkService = DeepLinkService(storage: nonSecretStorage);
   }
 
   static void reset() {
     _dataCache?.clear();
     _currencyPreference?.clear();
+    _nonSecretStorage = null;
     _tokenStorage = null;
     _apiClient = null;
     _currencyPreference = null;
     _dataCache = null;
+    _deepLinkService = null;
     _authRepository = null;
     _groupRepository = null;
     _expenseRepository = null;

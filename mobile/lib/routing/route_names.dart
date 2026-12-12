@@ -20,4 +20,5 @@ class AppRoutes {
   static const String spendingInsights = '/analytics/spending';
   static const String proPaywall = '/subscription/pro';
   static const String voice = '/voice';
+  static const String joinGroup = '/join/:code';
 }

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../models/user_model.dart';
+import 'non_secret_storage.dart';
 
 class TokenStorage {
   static const _keyAccessToken = 'evenbill_access_token';
@@ -18,113 +19,218 @@ class TokenStorage {
   static const _keyOverviewSnapshotPrefix = 'evenbill_overview_snapshot_';
   static const _keyPushPermissionPrompted = 'evenbill_push_permission_prompted';
   static const _keyShownProNoticePrefix = 'evenbill_shown_pro_notice_';
+  static const _keyRegisteredFcmToken = 'evenbill_registered_fcm_token';
+  static const _keyRegisteredFcmUserId = 'evenbill_registered_fcm_user_id';
+  static const _keyNonSecretMigrationDone = 'evenbill_non_secret_migrated_v1';
 
   final FlutterSecureStorage _storage;
+  final NonSecretStorage _nonSecretStorage;
   final Map<String, String> _fallback = {};
+  final Map<String, Future<String?>> _inFlightSecretReads = {};
+  final Set<String> _timedOutKeys = {};
+  final Set<String> _legacyCheckedKeys = {};
   bool _initializedFreshInstall = false;
+  Future<void>? _freshInstallFuture;
   bool _warmedUp = false;
-  bool _readAllSucceeded = false;
   Future<void>? _warmUpFuture;
 
   bool get _isTest {
     try {
       if (Platform.environment.containsKey('FLUTTER_TEST')) return true;
       final script = Platform.script.toString();
-      if (script.contains('_test.dart') || script.contains('flutter_test'))
+      if (script.contains('_test.dart') || script.contains('flutter_test')) {
         return true;
+      }
       return false;
     } catch (_) {
       return false;
     }
   }
 
-  TokenStorage({FlutterSecureStorage? storage})
-    : _storage =
-          storage ??
-          const FlutterSecureStorage(
-            aOptions: AndroidOptions(encryptedSharedPreferences: true),
-          );
+  TokenStorage({
+    FlutterSecureStorage? storage,
+    NonSecretStorage? nonSecretStorage,
+  }) : _storage =
+           storage ??
+           const FlutterSecureStorage(
+             aOptions: AndroidOptions(encryptedSharedPreferences: true),
+           ),
+       _nonSecretStorage = nonSecretStorage ?? NonSecretStorage();
 
-  Future<void> ensureFreshInstallCheck() async {
-    if (_isTest || _initializedFreshInstall) return;
-    _initializedFreshInstall = true;
+  bool get hadCredentialReadFailure => _timedOutKeys.isNotEmpty;
+
+  Future<void> ensureFreshInstallCheck() {
+    if (_isTest || _initializedFreshInstall) {
+      _initializedFreshInstall = true;
+      return Future<void>.value();
+    }
+    return _freshInstallFuture ??= _performFreshInstallCheck();
+  }
+
+  Future<void> _performFreshInstallCheck() async {
     try {
+      await _nonSecretStorage.init();
       if (Platform.isAndroid) {
         final marker = File(
           '/data/user/0/com.evenbill.evenbill/no_backup/.evenbill_installed',
         );
         if (!await marker.exists()) {
-          // Fresh installation or re-install: wipe any stale backed-up secure storage
+          // Fresh installation or re-install: wipe any stale backed-up storage.
           await _storage.deleteAll();
+          await _nonSecretStorage.clearAll();
           await marker.create(recursive: true);
         }
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _initializedFreshInstall = true;
+      _freshInstallFuture = null;
+    }
   }
 
-  Future<void> warmUp() {
-    if (_warmedUp || _isTest) {
+  Future<void> warmUp({bool retryTimedOut = false}) {
+    if (_isTest) {
       _warmedUp = true;
+      return Future<void>.value();
+    }
+    if (retryTimedOut && _timedOutKeys.isNotEmpty) {
+      _warmedUp = false;
+    }
+    if (_warmedUp) {
       return Future<void>.value();
     }
     return _warmUpFuture ??= _performWarmUp();
   }
 
-  Future<void> _readKeyIntoFallback(
+  Future<String?> _readSecretOnce(String key, Duration timeout) async {
+    final val = await _storage.read(key: key).timeout(timeout);
+    _timedOutKeys.remove(key);
+    if (val != null) {
+      _fallback[key] = val;
+    }
+    return val ?? _fallback[key];
+  }
+
+  Future<String?> _readSecret(
     String key, {
-    Duration timeout = const Duration(milliseconds: 2500),
-  }) async {
-    try {
-      final val = await _storage.read(key: key).timeout(timeout);
-      if (val != null) {
-        _fallback[key] = val;
+    Duration timeout = const Duration(seconds: 3),
+  }) {
+    if (_fallback.containsKey(key)) {
+      return Future<String?>.value(_fallback[key]);
+    }
+    if (_isTest) {
+      return Future<String?>.value(_fallback[key]);
+    }
+    final existing = _inFlightSecretReads[key];
+    if (existing != null) {
+      return existing;
+    }
+    final future = () async {
+      await ensureFreshInstallCheck();
+      if (_fallback.containsKey(key)) return _fallback[key];
+      try {
+        return await _readSecretOnce(key, timeout);
+      } catch (_) {
+        // Retry once after brief yield before flagging storage as unavailable so
+        // slow Android KeyStore initialization never prematurely drops sessions.
+        try {
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          return await _readSecretOnce(key, const Duration(milliseconds: 2500));
+        } catch (_) {
+          _timedOutKeys.add(key);
+          return _fallback[key];
+        }
+      } finally {
+        _inFlightSecretReads.remove(key);
       }
-    } catch (_) {}
+    }();
+    _inFlightSecretReads[key] = future;
+    return future;
   }
 
   Future<void> _performWarmUp() async {
     try {
-      await ensureFreshInstallCheck();
+      await Future.wait([ensureFreshInstallCheck(), _nonSecretStorage.init()]);
+      // Only warm secrets & profile from FlutterSecureStorage; non-secret caches
+      // (overview snapshots, theme, prefs) live in SharedPreferences.
       await Future.wait([
-        _readKeyIntoFallback(_keyAccessToken),
-        _readKeyIntoFallback(_keyRefreshToken),
-        _readKeyIntoFallback(_keyUser),
-        _readKeyIntoFallback(_keyThemeMode),
+        _readSecret(_keyAccessToken),
+        _readSecret(_keyRefreshToken),
+        _readSecret(_keyUser),
       ]);
-      final cachedUser = getCachedUserSync();
-      if (cachedUser != null && cachedUser.id.trim().isNotEmpty) {
-        await _readKeyIntoFallback(
-          '$_keyOverviewSnapshotPrefix${cachedUser.id.trim()}',
-        );
-      }
-      _readAllSucceeded = false;
+      // Run legacy KeyStore cleanup asynchronously so it never delays initial dashboard render.
+      unawaited(_migrateLegacyOverviewFlagCleanup());
     } catch (_) {
-      _readAllSucceeded = false;
     } finally {
       _warmedUp = true;
       _warmUpFuture = null;
     }
   }
 
-  Future<String?> _readCachedOrStore(String key) async {
-    if (_fallback.containsKey(key)) {
-      return _fallback[key];
+  Future<void> _migrateLegacyOverviewFlagCleanup() async {
+    if (_isTest) return;
+    if (_nonSecretStorage.getStringSync(_keyNonSecretMigrationDone) == 'true') {
+      return;
     }
-    if (_isTest || _readAllSucceeded) {
-      return _fallback[key];
-    }
-    await ensureFreshInstallCheck();
-    if (_fallback.containsKey(key)) return _fallback[key];
     try {
-      final val = await _storage
+      final cachedUser = getCachedUserSync();
+      if (cachedUser != null && cachedUser.id.trim().isNotEmpty) {
+        final ovKey = '$_keyOverviewSnapshotPrefix${cachedUser.id.trim()}';
+        if (_nonSecretStorage.getStringSync(ovKey) == null) {
+          final legacyOv = await _storage
+              .read(key: ovKey)
+              .timeout(const Duration(milliseconds: 800));
+          if (legacyOv != null && legacyOv.isNotEmpty) {
+            await _nonSecretStorage.setString(ovKey, legacyOv);
+          }
+        }
+        unawaited(_storage.delete(key: ovKey).catchError((_) {}));
+      }
+      if (_nonSecretStorage.getStringSync(_keyThemeMode) == null) {
+        final legacyTheme = await _storage
+            .read(key: _keyThemeMode)
+            .timeout(const Duration(milliseconds: 600));
+        if (legacyTheme != null && legacyTheme.isNotEmpty) {
+          await _nonSecretStorage.setString(_keyThemeMode, legacyTheme);
+        }
+      }
+      unawaited(_storage.delete(key: _keyThemeMode).catchError((_) {}));
+      await _nonSecretStorage.setString(_keyNonSecretMigrationDone, 'true');
+    } catch (_) {}
+  }
+
+  Future<String?> _readNonSecretOrMigrate(String key) async {
+    await ensureFreshInstallCheck();
+    final direct = await _nonSecretStorage.getString(key);
+    if (direct != null) return direct;
+    if (_isTest || _legacyCheckedKeys.contains(key)) {
+      return null;
+    }
+    _legacyCheckedKeys.add(key);
+    try {
+      final legacy = await _storage
           .read(key: key)
           .timeout(const Duration(milliseconds: 1200));
-      if (val != null) {
-        _fallback[key] = val;
+      if (legacy != null) {
+        await _nonSecretStorage.setString(key, legacy);
+        unawaited(_storage.delete(key: key).catchError((_) {}));
       }
-      return val ?? _fallback[key];
+      return legacy;
     } catch (_) {
-      return _fallback[key];
+      return null;
+    }
+  }
+
+  Future<void> _writeNonSecret(String key, String value) async {
+    await ensureFreshInstallCheck();
+    await _nonSecretStorage.setString(key, value);
+  }
+
+  Future<void> _deleteNonSecret(String key) async {
+    await ensureFreshInstallCheck();
+    await _nonSecretStorage.remove(key);
+    if (!_isTest) {
+      unawaited(_storage.delete(key: key).catchError((_) {}));
     }
   }
 
@@ -135,6 +241,8 @@ class TokenStorage {
     await ensureFreshInstallCheck();
     _fallback[_keyAccessToken] = accessToken;
     _fallback[_keyRefreshToken] = refreshToken;
+    _timedOutKeys.remove(_keyAccessToken);
+    _timedOutKeys.remove(_keyRefreshToken);
     if (_isTest) return;
     try {
       await Future.wait([
@@ -144,28 +252,24 @@ class TokenStorage {
     } catch (_) {}
   }
 
-  Future<String?> getAccessToken() => _readCachedOrStore(_keyAccessToken);
+  Future<String?> getAccessToken() => _readSecret(_keyAccessToken);
 
-  Future<String?> getRefreshToken() => _readCachedOrStore(_keyRefreshToken);
+  Future<String?> getRefreshToken() => _readSecret(_keyRefreshToken);
 
   Future<void> saveUser(UserModel user) async {
     await ensureFreshInstallCheck();
     final str = jsonEncode(user.toJson());
     _fallback[_keyUser] = str;
+    _timedOutKeys.remove(_keyUser);
     if (user.defaultCurrency.trim().isNotEmpty) {
-      _fallback[_currencyKeyForUser(user.id)] = user.defaultCurrency
-          .trim()
-          .toUpperCase();
+      await _writeNonSecret(
+        _currencyKeyForUser(user.id),
+        user.defaultCurrency.trim().toUpperCase(),
+      );
     }
     if (_isTest) return;
     try {
       await _storage.write(key: _keyUser, value: str);
-      if (user.defaultCurrency.trim().isNotEmpty) {
-        await _storage.write(
-          key: _currencyKeyForUser(user.id),
-          value: user.defaultCurrency.trim().toUpperCase(),
-        );
-      }
     } catch (_) {}
   }
 
@@ -178,56 +282,28 @@ class TokenStorage {
   }
 
   Future<void> saveDefaultCurrency(String currency, {String? userId}) async {
-    await ensureFreshInstallCheck();
     final normalized = currency.trim().toUpperCase();
-    final key = _currencyKeyForUser(userId);
-    _fallback[key] = normalized;
-    if (_isTest) return;
-    try {
-      await _storage.write(key: key, value: normalized);
-    } catch (_) {}
+    await _writeNonSecret(_currencyKeyForUser(userId), normalized);
   }
 
   Future<String?> getDefaultCurrency({String? userId}) =>
-      _readCachedOrStore(_currencyKeyForUser(userId));
+      _readNonSecretOrMigrate(_currencyKeyForUser(userId));
 
-  Future<void> saveLastEmail(String email) async {
-    await ensureFreshInstallCheck();
-    _fallback[_keyLastEmail] = email;
-    if (_isTest) return;
-    try {
-      await _storage.write(key: _keyLastEmail, value: email);
-    } catch (_) {}
-  }
+  Future<void> saveLastEmail(String email) =>
+      _writeNonSecret(_keyLastEmail, email);
 
-  Future<void> clearLastEmail() async {
-    await ensureFreshInstallCheck();
-    _fallback.remove(_keyLastEmail);
-    if (_isTest) return;
-    try {
-      await _storage.delete(key: _keyLastEmail);
-    } catch (_) {}
-  }
+  Future<void> clearLastEmail() => _deleteNonSecret(_keyLastEmail);
 
-  Future<String?> getLastEmail() => _readCachedOrStore(_keyLastEmail);
+  Future<String?> getLastEmail() => _readNonSecretOrMigrate(_keyLastEmail);
 
   Future<bool> isRememberEmailEnabled() async =>
-      (await _readCachedOrStore(_keyRememberEmail)) == 'true';
+      (await _readNonSecretOrMigrate(_keyRememberEmail)) == 'true';
 
-  Future<void> setRememberEmailEnabled(bool enabled) async {
-    await ensureFreshInstallCheck();
-    _fallback[_keyRememberEmail] = enabled ? 'true' : 'false';
-    if (_isTest) return;
-    try {
-      await _storage.write(
-        key: _keyRememberEmail,
-        value: enabled ? 'true' : 'false',
-      );
-    } catch (_) {}
-  }
+  Future<void> setRememberEmailEnabled(bool enabled) =>
+      _writeNonSecret(_keyRememberEmail, enabled ? 'true' : 'false');
 
   Future<UserModel?> getCachedUser() async {
-    final str = await _readCachedOrStore(_keyUser);
+    final str = await _readSecret(_keyUser);
     if (str == null) return null;
     try {
       final map = jsonDecode(str) as Map<String, dynamic>;
@@ -237,48 +313,50 @@ class TokenStorage {
     }
   }
 
+  String? getCachedOverviewSnapshotJsonSync(String userId) {
+    final cleanUid = userId.trim();
+    if (cleanUid.isEmpty) return null;
+    return _nonSecretStorage.getStringSync(
+      '$_keyOverviewSnapshotPrefix$cleanUid',
+    );
+  }
+
   Future<void> saveOverviewSnapshotJson(String userId, String jsonStr) async {
     final cleanUid = userId.trim();
     if (cleanUid.isEmpty) return;
-    await ensureFreshInstallCheck();
     final key = '$_keyOverviewSnapshotPrefix$cleanUid';
-    _fallback[key] = jsonStr;
-    if (_isTest) return;
-    try {
-      await _storage.write(key: key, value: jsonStr);
-    } catch (_) {}
+    await _writeNonSecret(key, jsonStr);
+    if (!_isTest) {
+      // Remove any pre-migration duplicate stored in FlutterSecureStorage.
+      unawaited(_storage.delete(key: key).catchError((_) {}));
+    }
   }
 
   Future<String?> getOverviewSnapshotJson(String userId) async {
     final cleanUid = userId.trim();
     if (cleanUid.isEmpty) return null;
-    return _readCachedOrStore('$_keyOverviewSnapshotPrefix$cleanUid');
+    return _readNonSecretOrMigrate('$_keyOverviewSnapshotPrefix$cleanUid');
   }
 
   Future<void> clearAll({bool clearRememberedEmail = false}) async {
-    final overviewKeys = _fallback.keys
-        .where((k) => k.startsWith(_keyOverviewSnapshotPrefix))
-        .toList();
     _fallback.remove(_keyAccessToken);
     _fallback.remove(_keyRefreshToken);
     _fallback.remove(_keyUser);
-    _fallback.remove(_keyDefaultCurrency);
-    for (final ok in overviewKeys) {
-      _fallback.remove(ok);
-    }
+    _timedOutKeys.clear();
+    await _nonSecretStorage.removeWherePrefix(_keyOverviewSnapshotPrefix);
+    await _nonSecretStorage.removeWherePrefix(_keyDefaultCurrency);
+    await _nonSecretStorage.removeWherePrefix(_keySetupSkippedPrefix);
+    await _nonSecretStorage.remove(_keyRegisteredFcmToken);
+    await _nonSecretStorage.remove(_keyRegisteredFcmUserId);
     if (clearRememberedEmail) {
-      _fallback.remove(_keyLastEmail);
-      _fallback.remove(_keyRememberEmail);
+      await _nonSecretStorage.remove(_keyLastEmail);
+      await _nonSecretStorage.remove(_keyRememberEmail);
     }
     if (_isTest) return;
     try {
       await _storage.delete(key: _keyAccessToken);
       await _storage.delete(key: _keyRefreshToken);
       await _storage.delete(key: _keyUser);
-      await _storage.delete(key: _keyDefaultCurrency);
-      for (final ok in overviewKeys) {
-        await _storage.delete(key: ok);
-      }
       if (clearRememberedEmail) {
         await _storage.delete(key: _keyLastEmail);
         await _storage.delete(key: _keyRememberEmail);
@@ -291,28 +369,17 @@ class TokenStorage {
     return token != null && token.isNotEmpty;
   }
 
-  Future<void> saveSetupSkipped(String userId, bool skipped) async {
-    await ensureFreshInstallCheck();
-    final key = '$_keySetupSkippedPrefix$userId';
-    _fallback[key] = skipped ? 'true' : 'false';
-    if (_isTest) return;
-    try {
-      await _storage.write(key: key, value: skipped ? 'true' : 'false');
-    } catch (_) {}
-  }
+  Future<void> saveSetupSkipped(String userId, bool skipped) => _writeNonSecret(
+    '$_keySetupSkippedPrefix$userId',
+    skipped ? 'true' : 'false',
+  );
 
   Future<bool> isSetupSkipped(String userId) async =>
-      (await _readCachedOrStore('$_keySetupSkippedPrefix$userId')) == 'true';
+      (await _readNonSecretOrMigrate('$_keySetupSkippedPrefix$userId')) ==
+      'true';
 
-  Future<void> saveThemeMode(String modeName) async {
-    await ensureFreshInstallCheck();
-    final clean = modeName.trim().toLowerCase();
-    _fallback[_keyThemeMode] = clean;
-    if (_isTest) return;
-    try {
-      await _storage.write(key: _keyThemeMode, value: clean);
-    } catch (_) {}
-  }
+  Future<void> saveThemeMode(String modeName) =>
+      _writeNonSecret(_keyThemeMode, modeName.trim().toLowerCase());
 
   bool get isWarmedUp => _warmedUp || _isTest;
 
@@ -331,21 +398,16 @@ class TokenStorage {
     }
   }
 
-  String? getCachedThemeModeSync() => _fallback[_keyThemeMode];
+  String? getCachedThemeModeSync() =>
+      _nonSecretStorage.getStringSync(_keyThemeMode);
 
-  Future<String?> getThemeMode() => _readCachedOrStore(_keyThemeMode);
+  Future<String?> getThemeMode() => _readNonSecretOrMigrate(_keyThemeMode);
 
   Future<bool> hasPromptedPushPermission() async =>
-      (await _readCachedOrStore(_keyPushPermissionPrompted)) == 'true';
+      (await _readNonSecretOrMigrate(_keyPushPermissionPrompted)) == 'true';
 
-  Future<void> markPushPermissionPrompted() async {
-    await ensureFreshInstallCheck();
-    _fallback[_keyPushPermissionPrompted] = 'true';
-    if (_isTest) return;
-    try {
-      await _storage.write(key: _keyPushPermissionPrompted, value: 'true');
-    } catch (_) {}
-  }
+  Future<void> markPushPermissionPrompted() =>
+      _writeNonSecret(_keyPushPermissionPrompted, 'true');
 
   static String _proNoticeKeyForUser(String? userId) {
     final clean = (userId ?? '').trim();
@@ -355,17 +417,28 @@ class TokenStorage {
   }
 
   Future<String?> getShownProNoticeId({String? userId}) =>
-      _readCachedOrStore(_proNoticeKeyForUser(userId));
+      _readNonSecretOrMigrate(_proNoticeKeyForUser(userId));
 
-  Future<void> markProNoticeShown(String notificationId, {String? userId}) async {
-    await ensureFreshInstallCheck();
-    final key = _proNoticeKeyForUser(userId);
-    final clean = notificationId.trim();
-    _fallback[key] = clean;
-    if (_isTest) return;
-    try {
-      await _storage.write(key: key, value: clean);
-    } catch (_) {}
+  Future<void> markProNoticeShown(String notificationId, {String? userId}) =>
+      _writeNonSecret(_proNoticeKeyForUser(userId), notificationId.trim());
+
+  Future<void> saveRegisteredFcmBinding({
+    required String token,
+    required String userId,
+  }) async {
+    await _writeNonSecret(_keyRegisteredFcmToken, token.trim());
+    await _writeNonSecret(_keyRegisteredFcmUserId, userId.trim());
+  }
+
+  Future<(String? token, String? userId)> getRegisteredFcmBinding() async {
+    final tok = await _nonSecretStorage.getString(_keyRegisteredFcmToken);
+    final uid = await _nonSecretStorage.getString(_keyRegisteredFcmUserId);
+    return (tok, uid);
+  }
+
+  Future<void> clearRegisteredFcmBinding() async {
+    await _nonSecretStorage.remove(_keyRegisteredFcmToken);
+    await _nonSecretStorage.remove(_keyRegisteredFcmUserId);
   }
 }
 
@@ -375,7 +448,14 @@ class InMemoryTokenStorage extends TokenStorage {
   InMemoryTokenStorage() : super();
 
   @override
-  Future<void> warmUp() async {}
+  bool get hadCredentialReadFailure => false;
+
+  @override
+  Future<void> warmUp({bool retryTimedOut = false}) async {}
+
+  @override
+  String? getCachedOverviewSnapshotJsonSync(String userId) =>
+      _memory['overview_snapshot_${userId.trim()}'];
 
   @override
   Future<void> ensureFreshInstallCheck() async {}
@@ -524,8 +604,31 @@ class InMemoryTokenStorage extends TokenStorage {
       _memory[TokenStorage._proNoticeKeyForUser(userId)];
 
   @override
-  Future<void> markProNoticeShown(String notificationId, {String? userId}) async {
-    _memory[TokenStorage._proNoticeKeyForUser(userId)] =
-        notificationId.trim();
+  Future<void> markProNoticeShown(
+    String notificationId, {
+    String? userId,
+  }) async {
+    _memory[TokenStorage._proNoticeKeyForUser(userId)] = notificationId.trim();
+  }
+
+  @override
+  Future<void> saveRegisteredFcmBinding({
+    required String token,
+    required String userId,
+  }) async {
+    _memory[TokenStorage._keyRegisteredFcmToken] = token.trim();
+    _memory[TokenStorage._keyRegisteredFcmUserId] = userId.trim();
+  }
+
+  @override
+  Future<(String? token, String? userId)> getRegisteredFcmBinding() async => (
+    _memory[TokenStorage._keyRegisteredFcmToken],
+    _memory[TokenStorage._keyRegisteredFcmUserId],
+  );
+
+  @override
+  Future<void> clearRegisteredFcmBinding() async {
+    _memory.remove(TokenStorage._keyRegisteredFcmToken);
+    _memory.remove(TokenStorage._keyRegisteredFcmUserId);
   }
 }

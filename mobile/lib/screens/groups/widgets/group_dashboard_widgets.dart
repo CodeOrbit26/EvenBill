@@ -232,16 +232,40 @@ class GroupFinancialSummaryCard extends StatelessWidget {
         ),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      child: _SummaryMetricTile(
-        label: 'Your Net Balance',
-        value: isLoading
-            ? '—'
-            : (netBalance.abs() < 0.005
-                  ? AmountDisplay.format(0, currency)
-                  : '${netBalance >= 0 ? '+' : '-'}${AmountDisplay.format(netBalance.abs(), currency)}'),
-        subtitle: isLoading ? 'Calculating...' : netSubtitle,
-        valueColor: isLoading ? neutralColor : netColor,
-        isDark: isDark,
+      child: Row(
+        children: [
+          Expanded(
+            child: _SummaryMetricTile(
+              label: 'Your Net Balance',
+              value: isLoading
+                  ? '—'
+                  : (netBalance.abs() < 0.005
+                        ? AmountDisplay.format(0, currency)
+                        : '${netBalance >= 0 ? '+' : '-'}${AmountDisplay.format(netBalance.abs(), currency)}'),
+              subtitle: isLoading ? 'Calculating...' : netSubtitle,
+              valueColor: isLoading ? neutralColor : netColor,
+              isDark: isDark,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _SummaryMetricTile(
+              label: 'Total Group Spend',
+              value: isLoading
+                  ? '—'
+                  : '${AmountDisplay.format(totalExpenses, currency)}${totalIsPartial ? '+' : ''}',
+              subtitle: isLoading
+                  ? 'Loading...'
+                  : (hasUnconvertedCurrencies
+                        ? '$expenseCount expenses (partial FX)'
+                        : '$expenseCount ${expenseCount == 1 ? 'expense' : 'expenses'}'),
+              valueColor: isDark
+                  ? AppColors.darkTextPrimary
+                  : AppColors.lightTextPrimary,
+              isDark: isDark,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -514,7 +538,7 @@ class GroupMemberBalanceSection extends StatelessWidget {
             .compareTo(_overallNetForMember(a.userId).abs());
       });
 
-    final visibleMembers = sortedMembers.take(3).toList();
+    final visibleMembers = sortedMembers.take(4).toList();
     final headerCount = members.isNotEmpty ? members.length : group.memberCount;
 
     return Container(
@@ -611,8 +635,8 @@ class GroupMemberBalanceSection extends StatelessWidget {
                 statusText = isOverallSettled
                     ? 'Settled'
                     : (overallNet > 0
-                          ? '+${AmountDisplay.format(overallNet, group.currency)}'
-                          : '-${AmountDisplay.format(-overallNet, group.currency)}');
+                          ? 'Gets back ${AmountDisplay.format(overallNet, group.currency)}'
+                          : 'Owes ${AmountDisplay.format(-overallNet, group.currency)}');
               } else if (!isRelSettled) {
                 statusColor = relNet > 0 ? positiveColor : negativeColor;
                 statusText = relNet > 0
@@ -621,8 +645,8 @@ class GroupMemberBalanceSection extends StatelessWidget {
               } else if (!isOverallSettled) {
                 statusColor = overallNet > 0 ? positiveColor : negativeColor;
                 statusText = overallNet > 0
-                    ? 'Net +${AmountDisplay.format(overallNet, group.currency)}'
-                    : 'Net -${AmountDisplay.format(-overallNet, group.currency)}';
+                    ? 'Gets back ${AmountDisplay.format(overallNet, group.currency)}'
+                    : 'Owes ${AmountDisplay.format(-overallNet, group.currency)}';
               } else {
                 statusColor = isDark
                     ? AppColors.darkTextMuted
@@ -750,6 +774,8 @@ class GroupMembersActionRow extends StatelessWidget {
   final int memberCount;
   final int pendingInviteCount;
   final bool isLoading;
+  final double? userNetBalance;
+  final String currency;
   final VoidCallback onTap;
 
   const GroupMembersActionRow({
@@ -757,6 +783,8 @@ class GroupMembersActionRow extends StatelessWidget {
     required this.memberCount,
     this.pendingInviteCount = 0,
     this.isLoading = false,
+    this.userNetBalance,
+    this.currency = 'INR',
     required this.onTap,
   });
 
@@ -768,6 +796,17 @@ class GroupMembersActionRow extends StatelessWidget {
     final subtitleText = pendingInviteCount > 0
         ? '$memberCount active • $pendingInviteCount pending invite${pendingInviteCount == 1 ? '' : 's'}'
         : '$memberCount ${memberCount == 1 ? 'member' : 'members'} • View balances & roles';
+    final hasNet = userNetBalance != null;
+    final netVal = userNetBalance ?? 0.0;
+    final isSettled = netVal.abs() < 0.01;
+    final netColor = isSettled
+        ? muted
+        : (netVal > 0 ? AppColors.positive(isDark) : AppColors.negative(isDark));
+    final netLabel = isSettled
+        ? 'Settled'
+        : (netVal > 0
+              ? 'Gets back ${AmountDisplay.format(netVal, currency)}'
+              : 'Owes ${AmountDisplay.format(-netVal, currency)}');
 
     return Material(
       color: isDark ? AppColors.darkCard : Colors.white,
@@ -805,14 +844,16 @@ class GroupMembersActionRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
                           'Members',
                           style: AppTypography.titleSmall(isDark)
                               .copyWith(fontWeight: FontWeight.w700),
                         ),
-                        const SizedBox(width: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 7,
@@ -833,6 +874,31 @@ class GroupMembersActionRow extends StatelessWidget {
                             ),
                           ),
                         ),
+                        if (hasNet && !isLoading)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isSettled
+                                  ? (isDark
+                                        ? AppColors.darkElevated
+                                        : AppColors.lightCardSubtle)
+                                  : netColor.withValues(
+                                      alpha: isDark ? 0.16 : 0.1,
+                                    ),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              netLabel,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: netColor,
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                     const SizedBox(height: 1),

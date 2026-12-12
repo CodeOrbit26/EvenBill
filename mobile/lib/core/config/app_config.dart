@@ -12,6 +12,15 @@ class AppConfig {
   static const String productionApiBaseUrl =
       'https://evenbill-api.onrender.com/api/v1';
 
+  /// Authoritative public web base URL used for group invitation links (`/join/{code}`).
+  static const String productionPublicBaseUrl =
+      'https://evenbill-api.onrender.com';
+
+  /// Optional compile-time public web base override via `--dart-define=APP_PUBLIC_BASE_URL=...`.
+  static const String _definedPublicBaseUrl = String.fromEnvironment(
+    'APP_PUBLIC_BASE_URL',
+  );
+
   /// Explicit environment flag passed via `--dart-define=EVENBILL_ENV=development`.
   /// Defaults to `production` so normal runs never silently fall back to localhost.
   static const String _definedEnvironment = String.fromEnvironment(
@@ -52,6 +61,26 @@ class AppConfig {
         host == '0.0.0.0' ||
         host == '10.0.2.2' ||
         host.endsWith('.local');
+  }
+
+  /// Dynamically resolved public web base URL for group invite links (`/join/{code}`).
+  static String get publicBaseUrl {
+    final trimmed = _definedPublicBaseUrl.trim().replaceFirst(
+      RegExp(r'/+$'),
+      '',
+    );
+    if (kReleaseMode || kProfileMode) {
+      if (trimmed.isNotEmpty &&
+          !_isLoopbackOrLocalUrl(trimmed) &&
+          trimmed.startsWith('https://')) {
+        return trimmed;
+      }
+      return productionPublicBaseUrl;
+    }
+    if (trimmed.isNotEmpty) {
+      return trimmed;
+    }
+    return productionPublicBaseUrl;
   }
 
   /// Dynamically resolved API Base URL.
