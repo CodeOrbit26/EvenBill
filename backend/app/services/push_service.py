@@ -71,9 +71,11 @@ class PushService:
     _cached_oauth_token: Optional[str] = None
     _cached_oauth_expiry: float = 0.0
     _oauth_lock: Optional[asyncio.Lock] = None
+    _init_lock: Optional[asyncio.Lock] = None
     _last_load_source: Optional[str] = None
     _last_load_issue: Optional[str] = None
     _last_project_id: Optional[str] = None
+    _initialized_fingerprint: Optional[str] = None
 
     _active_tasks: set[asyncio.Task[Any]] = set()
     _test_configured_override: Optional[bool] = None
@@ -93,15 +95,23 @@ class PushService:
         return cls._oauth_lock
 
     @classmethod
+    def _get_init_lock(cls) -> asyncio.Lock:
+        if cls._init_lock is None:
+            cls._init_lock = asyncio.Lock()
+        return cls._init_lock
+
+    @classmethod
     def reset_for_testing(cls) -> None:
         cls._cached_creds_fingerprint = None
         cls._cached_creds = None
         cls._cached_oauth_token = None
         cls._cached_oauth_expiry = 0.0
         cls._oauth_lock = None
+        cls._init_lock = None
         cls._last_load_source = None
         cls._last_load_issue = None
         cls._last_project_id = None
+        cls._initialized_fingerprint = None
         cls._test_configured_override = None
         cls._test_sender = None
         cls._session_factory = None
@@ -284,7 +294,7 @@ class PushService:
                 False,
             )
 
-        if cred_type and cred_type != "service_account":
+        if cred_type != "service_account" and cred_type:
             return (
                 None,
                 f"{source_label}: credential type '{cred_type}' is not 'service_account'.",
@@ -319,6 +329,13 @@ class PushService:
                     f"(has_type={bool(cred_type)}, has_client_email={has_client_email}, "
                     f"has_private_key={has_private_key}, has_project_id={has_cred_project_id})."
                 ),
+                False,
+            )
+
+        if "@" not in client_email or "." not in client_email.split("@", 1)[1]:
+            return (
+                None,
+                f"{source_label}: client_email is not a valid service-account address.",
                 False,
             )
 
@@ -726,7 +743,7 @@ class PushService:
 
     @classmethod
     async def ensure_fcm_auth_verified(cls) -> bool:
-        """Ensures loaded credentials have verified Google OAuth2 authentication."""
+        """Ensures loaded credentials have verified Google OAuth2 authentication (single-flight)."""
         if settings.PUSH_NOTIFICATIONS_ENABLED is False:
             return False
         if cls._test_configured_override is not None:
@@ -736,16 +753,31 @@ class PushService:
             return False
         if creds.get("_oauth_verified"):
             return True
-        return await cls.verify_fcm_auth(creds=creds)
+        async with cls._get_init_lock():
+            creds = cls._load_credentials()
+            if not creds or not cls._is_project_id_matching(creds):
+                return False
+            if creds.get("_oauth_verified"):
+                return True
+            return await cls.verify_fcm_auth(creds=creds)
 
     @classmethod
     async def initialize_on_startup(cls, *, client: Optional[httpx.AsyncClient] = None) -> Dict[str, Any]:
-        """Initializes push service at application startup and verifies live FCM OAuth auth."""
-        if settings.PUSH_NOTIFICATIONS_ENABLED is not False:
+        """Initializes push service at application startup (single-flight, idempotent for unchanged credentials)."""
+        if settings.PUSH_NOTIFICATIONS_ENABLED is False:
+            return cls.diagnose_configuration()
+        async with cls._get_init_lock():
             creds = cls._load_credentials()
             if creds is not None and cls._is_project_id_matching(creds):
-                await cls.verify_fcm_auth(creds=creds, client=client, force=True)
-        return cls.diagnose_configuration()
+                fp = cls._cached_creds_fingerprint
+                already_verified = bool(
+                    creds.get("_oauth_verified") and cls._initialized_fingerprint == fp
+                )
+                if not already_verified:
+                    ok = await cls.verify_fcm_auth(creds=creds, client=client, force=True)
+                    if ok:
+                        cls._initialized_fingerprint = fp
+            return cls.diagnose_configuration()
 
     @classmethod
     def is_push_configured(cls) -> bool:
@@ -859,6 +891,12 @@ class PushService:
         diag = cls.diagnose_configuration()
         configured = cls.is_push_configured()
         device_registered = active_count > 0
+        # Never expose internal file paths, env var names, or raw Firebase JSON errors to regular users.
+        safe_user_error = (
+            None
+            if configured
+            else "Push notifications are currently unavailable on this server."
+        )
         return {
             "push_configured": configured,
             "registered_devices_count": registered_count,
@@ -868,11 +906,36 @@ class PushService:
             "device_token_registered": device_registered,
             "push_operational": bool(configured and user_push_enabled and device_registered),
             "push_enabled_on_server": bool(diag["push_enabled"]),
-            "credential_source": diag["credential_source"],
-            "credential_file_readable": bool(diag["credential_file_readable"]),
+            "credential_source": None,
+            "credential_file_readable": bool(configured),
             "project_id_match": bool(diag["project_id_match"]),
             "fcm_auth_initialized": bool(diag["fcm_auth_initialized"]),
-            "initialization_error": diag["initialization_error"],
+            "initialization_error": safe_user_error,
+        }
+
+    @classmethod
+    async def get_admin_push_diagnostics(cls, db: AsyncSession) -> Dict[str, Any]:
+        """Returns zero-secret Firebase Admin SDK diagnostics strictly for Super Admins."""
+        await cls.ensure_fcm_auth_verified()
+        diag = cls.diagnose_configuration()
+        total_devices = int(
+            (await db.execute(select(func.count()).select_from(PushDeviceToken))).scalar() or 0
+        )
+        active_devices = int(
+            (
+                await db.execute(
+                    select(func.count())
+                    .select_from(PushDeviceToken)
+                    .where(PushDeviceToken.is_active == True)
+                )
+            ).scalar()
+            or 0
+        )
+        return {
+            **diag,
+            "expected_project_id": (settings.FCM_PROJECT_ID or "").strip() or "evenbill-5728f",
+            "total_registered_devices": total_devices,
+            "total_active_devices": active_devices,
         }
 
     @classmethod

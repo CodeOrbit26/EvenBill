@@ -81,8 +81,12 @@ class Settings(BaseSettings):
         default="sqlite+aiosqlite:///./evenbill.db",
         validation_alias="DATABASE_URL"
     )
-    DB_POOL_SIZE: int = Field(default=3, validation_alias="DB_POOL_SIZE")
+    DB_POOL_SIZE: int = Field(default=4, validation_alias="DB_POOL_SIZE")
     DB_MAX_OVERFLOW: int = Field(default=4, validation_alias="DB_MAX_OVERFLOW")
+    DB_POOL_PRE_PING: bool = Field(default=True, validation_alias="DB_POOL_PRE_PING")
+    DB_POOL_RECYCLE_SECONDS: int = Field(default=300, validation_alias="DB_POOL_RECYCLE_SECONDS")
+    DB_POOL_TIMEOUT_SECONDS: float = Field(default=15.0, validation_alias="DB_POOL_TIMEOUT_SECONDS")
+    SYNC_CACHE_TTL_SECONDS: int = Field(default=30, validation_alias="SYNC_CACHE_TTL_SECONDS")
 
     # Redis Cache, Voice Session Metadata, Quotas & Rate Limiting
     REDIS_URL: str = Field(default="redis://localhost:6379/0", validation_alias="REDIS_URL")
@@ -114,14 +118,43 @@ class Settings(BaseSettings):
         validation_alias="ACCOUNT_DELETION_REAUTH_MAX_AGE_SECONDS",
     )
 
-    # Email Delivery (Mailpit / SES)
-    EMAIL_PROVIDER: str = "MAILPIT"  # MAILPIT, SES, MOCK
-    SMTP_HOST: str = "localhost"
-    SMTP_PORT: int = 1025
-    SMTP_USER: Optional[str] = None
-    SMTP_PASSWORD: Optional[str] = None
-    EMAILS_FROM_EMAIL: str = "noreply@evenbill.local"
-    EMAILS_FROM_NAME: str = "EvenBill Team"
+    # Email Delivery (SMTP / RESEND / MAILPIT / SES / MOCK)
+    EMAIL_PROVIDER: str = Field(default="MAILPIT", validation_alias="EMAIL_PROVIDER")
+    SMTP_HOST: str = Field(default="localhost", validation_alias="SMTP_HOST")
+    SMTP_PORT: int = Field(default=1025, validation_alias="SMTP_PORT")
+    SMTP_USER: Optional[str] = Field(default=None, validation_alias="SMTP_USER")
+    SMTP_PASSWORD: Optional[str] = Field(default=None, validation_alias="SMTP_PASSWORD")
+    SMTP_USE_TLS: bool = Field(default=True, validation_alias="SMTP_USE_TLS")
+    SMTP_USE_SSL: bool = Field(default=False, validation_alias="SMTP_USE_SSL")
+    RESEND_API_KEY: Optional[str] = Field(default=None, validation_alias="RESEND_API_KEY")
+    EMAILS_FROM_EMAIL: str = Field(default="noreply@evenbill.local", validation_alias="EMAILS_FROM_EMAIL")
+    EMAILS_FROM_NAME: str = Field(default="EvenBill Team", validation_alias="EMAILS_FROM_NAME")
+
+    # Deep Links / App Links / Universal Links (hosted on the Render backend domain)
+    APP_PUBLIC_BASE_URL: str = Field(
+        default="https://evenbill-api.onrender.com",
+        validation_alias="APP_PUBLIC_BASE_URL",
+    )
+    ANDROID_PACKAGE_NAME: str = Field(
+        default="com.evenbill.evenbill",
+        validation_alias="ANDROID_PACKAGE_NAME",
+    )
+    ANDROID_APP_LINK_SHA256_FINGERPRINTS: Annotated[List[str], NoDecode] = Field(
+        default=[
+            "04:02:C0:C6:54:FD:EA:1B:E3:03:73:7A:5B:74:02:D5:57:77:12:3B:D8:C9:4C:C2:5B:8A:58:84:1A:77:6D:1C"
+        ],
+        validation_alias="ANDROID_APP_LINK_SHA256_FINGERPRINTS",
+    )
+    APPLE_TEAM_ID: Optional[str] = Field(default=None, validation_alias="APPLE_TEAM_ID")
+    APPLE_BUNDLE_ID: str = Field(
+        default="com.evenbill.evenbill",
+        validation_alias="APPLE_BUNDLE_ID",
+    )
+    PLAY_STORE_URL: str = Field(
+        default="https://play.google.com/store/apps/details?id=com.evenbill.evenbill",
+        validation_alias="PLAY_STORE_URL",
+    )
+    APP_STORE_URL: Optional[str] = Field(default=None, validation_alias="APP_STORE_URL")
 
     # Foreign Exchange Rate Provider
     FX_PROVIDER: str = "ECB"  # ECB, FIXTURE
@@ -251,7 +284,7 @@ class Settings(BaseSettings):
         extra="ignore"
     )
 
-    @field_validator("CORS_ORIGINS", "SUPER_ADMIN_EMAILS", mode="before")
+    @field_validator("CORS_ORIGINS", "SUPER_ADMIN_EMAILS", "ANDROID_APP_LINK_SHA256_FINGERPRINTS", mode="before")
     @classmethod
     def _parse_cors_origins(cls, v: Any) -> Any:
         if isinstance(v, list):
@@ -280,6 +313,9 @@ class Settings(BaseSettings):
         "SUPABASE_JWT_SECRET",
         "GOOGLE_CLIENT_ID",
         "GOOGLE_CLIENT_SECRET",
+        "RESEND_API_KEY",
+        "APPLE_TEAM_ID",
+        "APP_STORE_URL",
         mode="before",
     )
     @classmethod
@@ -325,6 +361,9 @@ class Settings(BaseSettings):
 
         if self.DATABASE_URL:
             self.DATABASE_URL = normalize_async_database_url(self.DATABASE_URL)
+
+        cleaned_public_url = (self.APP_PUBLIC_BASE_URL or "").strip().rstrip("/")
+        self.APP_PUBLIC_BASE_URL = cleaned_public_url or "https://evenbill-api.onrender.com"
 
         env = self.ENVIRONMENT.lower()
         if env in ("production", "staging"):

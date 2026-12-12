@@ -26,6 +26,7 @@ from app.models.pending_participant import GroupPendingParticipant
 from app.models.friendship import Friendship
 from app.models.comment import ExpenseComment
 from app.models.expense import Expense, ExpensePayer, ExpenseSplit, ExpenseParticipant, Receipt
+from app.models.historical_import import HistoricalBalanceAdjustment
 from app.models.settlement import Settlement
 from app.models.audit import FinancialAuditLog
 from app.models.activity_event import ActivityEvent
@@ -694,8 +695,15 @@ class PrivacyService:
                 has_settlement = (
                     await db.execute(select(Settlement.id).where(Settlement.group_id == group_id).limit(1))
                 ).scalar_one_or_none() is not None
+                has_hist_adj = (
+                    await db.execute(
+                        select(HistoricalBalanceAdjustment.id)
+                        .where(HistoricalBalanceAdjustment.group_id == group_id)
+                        .limit(1)
+                    )
+                ).scalar_one_or_none() is not None
 
-                if not has_expense and not has_settlement:
+                if not has_expense and not has_settlement and not has_hist_adj:
                     await db.execute(delete(GroupSplitTemplate).where(GroupSplitTemplate.group_id == group_id))
                     await db.execute(delete(GroupInvitation).where(GroupInvitation.group_id == group_id))
                     await db.execute(delete(GroupPendingParticipant).where(GroupPendingParticipant.group_id == group_id))
@@ -960,6 +968,18 @@ class PrivacyService:
         )
 
         await db.commit()
+        from app.core.redis_store import shared_store
+        affected_cache_uids = {user_id}
+        co_member_res = await db.execute(
+            select(GroupMember.user_id).where(
+                GroupMember.group_id.in_(
+                    select(GroupMember.group_id).where(GroupMember.user_id == user_id)
+                )
+            )
+        )
+        affected_cache_uids.update(r[0] for r in co_member_res.fetchall() if r[0])
+        await shared_store.bump_cache_version("sync", affected_cache_uids)
+        await shared_store.bump_cache_version("notif", affected_cache_uids)
 
         # 6. Execute external cleanups (storage objects + Supabase Auth user delete)
         deleted_storage_count = 0

@@ -2,19 +2,22 @@
 EvenBill Activity Feed & Dashboard Summary REST Endpoints
 """
 
-from typing import List, Optional
+from typing import Dict, List, Optional, Set
 from datetime import datetime, date, timezone
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, select, or_, and_
+from sqlalchemy import func, select, or_, and_, union_all, literal
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.api.deps import get_current_user
+from app.core.config import settings
+from app.core.redis_store import shared_store
 from app.models.user import User
 from app.models.group import Group, GroupMember
 from app.models.expense import Expense, ExpensePayer, ExpenseSplit
+from app.models.historical_import import HistoricalBalanceAdjustment
 from app.models.settlement import Settlement
 from app.schemas.common import APIResponse
 from app.schemas.group import GroupResponse
@@ -70,18 +73,14 @@ async def _fetch_user_activity_items(
     limit: int = 50,
     offset: int = 0,
     preloaded_group_ids: Optional[List[str]] = None,
+    preloaded_groups: Optional[Dict[str, Group]] = None,
+    preloaded_groups_with_adjustments: Optional[Set[str]] = None,
 ) -> List[ActivityItem]:
     fetch_window = limit + offset
 
     exp_stmt = (
         select(Expense)
         .where(Expense.is_deleted == False)
-        .options(
-            selectinload(Expense.payers).selectinload(ExpensePayer.user),
-            selectinload(Expense.splits).selectinload(ExpenseSplit.user),
-            selectinload(Expense.creator),
-            selectinload(Expense.group)
-        )
         .order_by(Expense.expense_date.desc(), Expense.created_at.desc())
     )
 
@@ -131,16 +130,11 @@ async def _fetch_user_activity_items(
         )
 
     exp_res = await db.execute(exp_stmt.limit(fetch_window))
-    user_expenses = exp_res.scalars().all()
+    user_expenses = list(exp_res.scalars().all())
 
     settle_stmt = (
         select(Settlement)
         .where(Settlement.is_deleted == False)
-        .options(
-            selectinload(Settlement.payer),
-            selectinload(Settlement.recipient),
-            selectinload(Settlement.group)
-        )
         .order_by(Settlement.settled_at.desc())
     )
     if group_id:
@@ -160,24 +154,132 @@ async def _fetch_user_activity_items(
             )
 
     settle_res = await db.execute(settle_stmt.limit(fetch_window))
-    all_settlements = settle_res.scalars().all()
+    all_settlements = list(settle_res.scalars().all())
+
+    should_query_adjustments = (
+        preloaded_groups_with_adjustments is None
+        or (group_id is not None and group_id in preloaded_groups_with_adjustments)
+        or (group_id is None and len(preloaded_groups_with_adjustments) > 0)
+    )
+    all_adjustments: List[HistoricalBalanceAdjustment] = []
+    if should_query_adjustments:
+        adj_stmt = (
+            select(HistoricalBalanceAdjustment)
+            .where(HistoricalBalanceAdjustment.is_deleted == False)
+            .options(selectinload(HistoricalBalanceAdjustment.entries))
+            .order_by(
+                HistoricalBalanceAdjustment.adjustment_date.desc(),
+                HistoricalBalanceAdjustment.created_at.desc(),
+            )
+        )
+        if group_id:
+            adj_stmt = adj_stmt.where(HistoricalBalanceAdjustment.group_id == group_id)
+        elif user_group_ids:
+            adj_stmt = adj_stmt.where(HistoricalBalanceAdjustment.group_id.in_(user_group_ids))
+        else:
+            adj_stmt = adj_stmt.where(HistoricalBalanceAdjustment.created_by == current_user.id)
+
+        if category:
+            adj_stmt = adj_stmt.where(HistoricalBalanceAdjustment.category == category.upper().strip())
+        if search:
+            adj_stmt = adj_stmt.where(
+                or_(
+                    HistoricalBalanceAdjustment.description.ilike(f"%{search}%"),
+                    HistoricalBalanceAdjustment.notes.ilike(f"%{search}%"),
+                )
+            )
+        all_adjustments = list((await db.execute(adj_stmt.limit(fetch_window))).scalars().all())
+
+    payers_by_exp: Dict[str, List[tuple[str, Decimal]]] = {}
+    splits_by_exp: Dict[str, List[tuple[str, Decimal]]] = {}
+    needed_user_ids: Set[str] = set()
+    needed_group_ids: Set[str] = set()
+
+    exp_ids = [exp.id for exp in user_expenses]
+    if exp_ids:
+        p_sel = select(
+            literal("P").label("kind"),
+            ExpensePayer.expense_id.label("expense_id"),
+            ExpensePayer.user_id.label("user_id"),
+            ExpensePayer.amount_paid.label("amount"),
+        ).where(ExpensePayer.expense_id.in_(exp_ids))
+        s_sel = select(
+            literal("S").label("kind"),
+            ExpenseSplit.expense_id.label("expense_id"),
+            ExpenseSplit.user_id.label("user_id"),
+            ExpenseSplit.owed_amount.label("amount"),
+        ).where(ExpenseSplit.expense_id.in_(exp_ids))
+        alloc_rows = (await db.execute(union_all(p_sel, s_sel))).fetchall()
+        for kind, eid, uid, amt in alloc_rows:
+            dec_amt = LedgerService._coerce_sql_decimal(amt)
+            if kind == "P":
+                payers_by_exp.setdefault(eid, []).append((uid, dec_amt))
+                needed_user_ids.add(uid)
+            else:
+                splits_by_exp.setdefault(eid, []).append((uid, dec_amt))
+
+    for exp in user_expenses:
+        if exp.created_by:
+            needed_user_ids.add(exp.created_by)
+        if exp.group_id:
+            needed_group_ids.add(exp.group_id)
+
+    for s in all_settlements:
+        if s.payer_id:
+            needed_user_ids.add(s.payer_id)
+        if s.recipient_id:
+            needed_user_ids.add(s.recipient_id)
+        if s.group_id:
+            needed_group_ids.add(s.group_id)
+
+    for adj in all_adjustments:
+        if adj.created_by:
+            needed_user_ids.add(adj.created_by)
+        if adj.group_id:
+            needed_group_ids.add(adj.group_id)
+
+    user_names: Dict[str, str] = {}
+    if needed_user_ids:
+        u_rows = (
+            await db.execute(
+                select(User.id, User.full_name).where(User.id.in_(list(needed_user_ids)))
+            )
+        ).fetchall()
+        user_names = {uid: (fname or "User") for uid, fname in u_rows}
+
+    group_names: Dict[str, str] = (
+        {gid: g.name for gid, g in preloaded_groups.items()}
+        if preloaded_groups
+        else {}
+    )
+    missing_group_ids = needed_group_ids - set(group_names.keys())
+    if missing_group_ids:
+        g_rows = (
+            await db.execute(
+                select(Group.id, Group.name).where(Group.id.in_(list(missing_group_ids)))
+            )
+        ).fetchall()
+        for gid, gname in g_rows:
+            group_names[gid] = gname
 
     items: List[ActivityItem] = []
 
     for exp in user_expenses:
-        paid_by_me = sum((p.amount_paid for p in exp.payers if p.user_id == current_user.id), Decimal("0"))
-        owed_by_me = sum((s.owed_amount for s in exp.splits if s.user_id == current_user.id), Decimal("0"))
+        exp_payers = payers_by_exp.get(exp.id, [])
+        exp_splits = splits_by_exp.get(exp.id, [])
+        paid_by_me = sum((amt for uid, amt in exp_payers if uid == current_user.id), Decimal("0"))
+        owed_by_me = sum((amt for uid, amt in exp_splits if uid == current_user.id), Decimal("0"))
         user_net = paid_by_me - owed_by_me
         is_involved = (
             paid_by_me > Decimal("0")
             or owed_by_me > Decimal("0")
-            or any(p.user_id == current_user.id for p in exp.payers)
-            or any(s.user_id == current_user.id for s in exp.splits)
+            or any(uid == current_user.id for uid, _ in exp_payers)
+            or any(uid == current_user.id for uid, _ in exp_splits)
         )
 
-        creator_name = exp.creator.full_name if exp.creator else "User"
-        group_name = exp.group.name if exp.group else None
-        payer_names = [p.user.full_name for p in exp.payers if p.user]
+        creator_name = user_names.get(exp.created_by, "User")
+        group_name = group_names.get(exp.group_id) if exp.group_id else None
+        payer_names = [user_names[uid] for uid, _ in exp_payers if uid in user_names]
         if len(payer_names) > 1:
             other_word = "other" if len(payer_names) == 2 else "others"
             payer_desc = f"Paid by {payer_names[0]} (+{len(payer_names) - 1} {other_word})"
@@ -205,8 +307,8 @@ async def _fetch_user_activity_items(
         ))
 
     for s in all_settlements:
-        payer_name = s.payer.full_name if s.payer else "Someone"
-        recipient_name = s.recipient.full_name if s.recipient else "Someone"
+        payer_name = user_names.get(s.payer_id, "Someone")
+        recipient_name = user_names.get(s.recipient_id, "Someone")
 
         if s.payer_id == current_user.id:
             user_net = s.amount
@@ -240,12 +342,42 @@ async def _fetch_user_activity_items(
             user_owed_amount=user_owed,
             is_user_involved=is_involved,
             group_id=s.group_id,
-            group_name=s.group.name if s.group else None,
+            group_name=group_names.get(s.group_id) if s.group_id else None,
             created_by_name=payer_name,
             timestamp=s.settled_at
         ))
 
-    items.sort(key=lambda x: x.timestamp, reverse=True)
+    for adj in all_adjustments:
+        user_net = Decimal("0")
+        involved = False
+        for entry in adj.entries or ():
+            if entry.user_id == current_user.id:
+                user_net += entry.net_amount
+                involved = True
+        items.append(ActivityItem(
+            id=adj.id,
+            item_type="HISTORICAL_ADJUSTMENT",
+            title=adj.description,
+            description="Historical balance adjustment (Splitwise import)",
+            category=adj.category,
+            total_amount=adj.original_amount,
+            currency=adj.currency,
+            user_net_share=user_net,
+            user_paid_amount=max(Decimal("0"), user_net),
+            user_owed_amount=max(Decimal("0"), -user_net),
+            is_user_involved=involved,
+            group_id=adj.group_id,
+            group_name=group_names.get(adj.group_id) if adj.group_id else None,
+            created_by_name=user_names.get(adj.created_by, "User"),
+            timestamp=adj.created_at,
+        ))
+
+    items.sort(
+        key=lambda x: x.timestamp.replace(tzinfo=timezone.utc)
+        if x.timestamp.tzinfo is None
+        else x.timestamp,
+        reverse=True,
+    )
     return items[offset : offset + limit]
 
 
@@ -271,6 +403,38 @@ async def list_activity(
     return APIResponse(data=items)
 
 
+async def _load_active_groups_with_member_ids(
+    db: AsyncSession,
+    user_id: str,
+) -> tuple[List[Group], Dict[str, Set[str]], Dict[str, Group]]:
+    """
+    Loads all active non-archived groups for [user_id] together with active member user IDs
+    in a single SQL JOIN instead of nested ORM selectinload passes.
+    """
+    my_group_ids_sq = select(GroupMember.group_id).where(
+        GroupMember.user_id == user_id,
+        GroupMember.is_active == True,
+    )
+    stmt = (
+        select(Group, GroupMember.user_id)
+        .join(
+            GroupMember,
+            and_(GroupMember.group_id == Group.id, GroupMember.is_active == True),
+        )
+        .where(Group.id.in_(my_group_ids_sq), Group.is_archived == False)
+        .order_by(Group.created_at.desc())
+    )
+    groups_by_id: Dict[str, Group] = {}
+    ordered_groups: List[Group] = []
+    member_ids_by_group: Dict[str, Set[str]] = {}
+    for g, mem_uid in (await db.execute(stmt)).fetchall():
+        if g.id not in groups_by_id:
+            groups_by_id[g.id] = g
+            ordered_groups.append(g)
+        member_ids_by_group.setdefault(g.id, set()).add(mem_uid)
+    return ordered_groups, member_ids_by_group, groups_by_id
+
+
 @router.get("/summary", response_model=APIResponse[ActivitySummaryResponse])
 async def get_activity_summary(
     currency: Optional[str] = Query(None, description="Preferred currency code"),
@@ -278,24 +442,29 @@ async def get_activity_summary(
     db: AsyncSession = Depends(get_db)
 ):
     selected_currency = currency.upper().strip() if currency else (current_user.default_currency or "USD")
-
-    # Active groups count & group balances
-    group_memberships_stmt = (
-        select(GroupMember)
-        .where(
-            GroupMember.user_id == current_user.id,
-            GroupMember.is_active == True,
-        )
-        .options(selectinload(GroupMember.group).selectinload(Group.members))
+    cache_subkey = f"summary:{selected_currency}"
+    cache_ver, cached_raw = (
+        await shared_store.get_versioned_json("sync", current_user.id, cache_subkey)
+        if settings.SYNC_CACHE_TTL_SECONDS > 0
+        else ("0", None)
     )
-    gm_res = await db.execute(group_memberships_stmt)
-    memberships = gm_res.scalars().all()
-    active_groups = [m.group for m in memberships if m.group and not m.group.is_archived]
+    if cached_raw:
+        return APIResponse(data=ActivitySummaryResponse.model_validate_json(cached_raw))
+
+    active_groups, member_ids_by_group, _ = await _load_active_groups_with_member_ids(
+        db, current_user.id
+    )
 
     total_owed_to_user = Decimal("0")
     total_owed_by_user = Decimal("0")
 
-    batch_group_balances = await LedgerService.get_groups_net_balances_batch(db, active_groups)
+    groups_with_adjustments: Set[str] = set()
+    batch_group_balances = await LedgerService.get_groups_net_balances_batch(
+        db,
+        active_groups,
+        preloaded_member_ids=member_ids_by_group,
+        out_groups_with_adjustments=groups_with_adjustments,
+    )
     for g in active_groups:
         net_bals, group_currency = batch_group_balances.get(g.id, ({}, g.base_currency))
         bal = net_bals.get(current_user.id, Decimal("0"))
@@ -305,14 +474,12 @@ async def get_activity_summary(
         elif converted_bal < Decimal("0"):
             total_owed_by_user += abs(converted_bal)
 
-    # Direct (non-group) expenses & settlements, converted and netted per counterparty
     _, direct_owed_to, direct_owed_by, direct_friends = (
         await LedgerService.get_direct_bilateral_overview(db, current_user.id, selected_currency)
     )
     total_owed_to_user += direct_owed_to
     total_owed_by_user += direct_owed_by
 
-    # Monthly spending calculation aggregated per currency in SQL to avoid transferring all rows
     today = date.today()
     start_of_month = date(today.year, today.month, 1)
 
@@ -332,18 +499,19 @@ async def get_activity_summary(
     spend_res = await db.execute(spending_stmt)
     monthly_spending = sum(
         (
-            LedgerService._convert_amount(Decimal(str(amt or 0)), exp_curr, selected_currency)
+            LedgerService._convert_amount(
+                LedgerService._coerce_sql_decimal(amt), exp_curr, selected_currency
+            )
             for amt, exp_curr in spend_res.fetchall()
         ),
         Decimal("0"),
     )
 
-    # Friends count (distinct active group co-members and direct expense/settlement counterparties)
     friend_ids = set(direct_friends)
     for g in active_groups:
-        for m in g.members:
-            if m.is_active and m.user_id != current_user.id:
-                friend_ids.add(m.user_id)
+        for mem_uid in member_ids_by_group.get(g.id, ()):
+            if mem_uid != current_user.id:
+                friend_ids.add(mem_uid)
 
     net_total = total_owed_to_user - total_owed_by_user
 
@@ -356,6 +524,15 @@ async def get_activity_summary(
         active_groups_count=len(active_groups),
         active_friends_count=len(friend_ids)
     )
+    if settings.SYNC_CACHE_TTL_SECONDS > 0:
+        await shared_store.set_versioned_json(
+            "sync",
+            current_user.id,
+            cache_ver,
+            cache_subkey,
+            summary.model_dump_json(),
+            ttl_seconds=settings.SYNC_CACHE_TTL_SECONDS,
+        )
     return APIResponse(data=summary)
 
 
@@ -371,24 +548,26 @@ async def get_activity_overview(
     with net balances (sharing a single batch ledger pass), and recent activity in one request.
     """
     selected_currency = currency.upper().strip() if currency else (current_user.default_currency or "USD")
-
-    group_memberships_stmt = (
-        select(GroupMember)
-        .where(
-            GroupMember.user_id == current_user.id,
-            GroupMember.is_active == True,
-        )
-        .options(selectinload(GroupMember.group).selectinload(Group.members))
+    cache_subkey = f"overview:{selected_currency}:{limit}"
+    cache_ver, cached_raw = (
+        await shared_store.get_versioned_json("sync", current_user.id, cache_subkey)
+        if settings.SYNC_CACHE_TTL_SECONDS > 0
+        else ("0", None)
     )
-    gm_res = await db.execute(group_memberships_stmt)
-    memberships = gm_res.scalars().all()
-    active_groups = sorted(
-        [m.group for m in memberships if m.group and not m.group.is_archived],
-        key=lambda g: g.created_at,
-        reverse=True,
+    if cached_raw:
+        return APIResponse(data=ActivityOverviewResponse.model_validate_json(cached_raw))
+
+    active_groups, member_ids_by_group, preloaded_groups = await _load_active_groups_with_member_ids(
+        db, current_user.id
     )
 
-    batch_group_balances = await LedgerService.get_groups_net_balances_batch(db, active_groups)
+    groups_with_adjustments: Set[str] = set()
+    batch_group_balances = await LedgerService.get_groups_net_balances_batch(
+        db,
+        active_groups,
+        preloaded_member_ids=member_ids_by_group,
+        out_groups_with_adjustments=groups_with_adjustments,
+    )
 
     total_owed_to_user = Decimal("0")
     total_owed_by_user = Decimal("0")
@@ -406,10 +585,10 @@ async def get_activity_overview(
         elif converted_bal < Decimal("0"):
             total_owed_by_user += abs(converted_bal)
 
-        active_members = [m for m in g.members if m.is_active]
-        for m in active_members:
-            if m.user_id != current_user.id:
-                friend_ids.add(m.user_id)
+        active_member_uids = member_ids_by_group.get(g.id, set())
+        for mem_uid in active_member_uids:
+            if mem_uid != current_user.id:
+                friend_ids.add(mem_uid)
 
         group_responses.append(
             GroupResponse(
@@ -425,7 +604,7 @@ async def get_activity_overview(
                 created_by=g.created_by,
                 is_archived=g.is_archived,
                 created_at=g.created_at,
-                member_count=len(active_members),
+                member_count=len(active_member_uids),
                 net_balance=bal,
             )
         )
@@ -455,7 +634,9 @@ async def get_activity_overview(
     spend_res = await db.execute(spending_stmt)
     monthly_spending = sum(
         (
-            LedgerService._convert_amount(Decimal(str(amt or 0)), exp_curr, selected_currency)
+            LedgerService._convert_amount(
+                LedgerService._coerce_sql_decimal(amt), exp_curr, selected_currency
+            )
             for amt, exp_curr in spend_res.fetchall()
         ),
         Decimal("0"),
@@ -467,6 +648,8 @@ async def get_activity_overview(
         limit=limit,
         offset=0,
         preloaded_group_ids=active_group_ids,
+        preloaded_groups=preloaded_groups,
+        preloaded_groups_with_adjustments=groups_with_adjustments,
     )
 
     net_total = total_owed_to_user - total_owed_by_user
@@ -479,10 +662,18 @@ async def get_activity_overview(
         active_groups_count=len(active_groups),
         active_friends_count=len(friend_ids),
     )
-    return APIResponse(
-        data=ActivityOverviewResponse(
-            summary=summary,
-            groups=group_responses,
-            activities=activities,
-        )
+    overview_payload = ActivityOverviewResponse(
+        summary=summary,
+        groups=group_responses,
+        activities=activities,
     )
+    if settings.SYNC_CACHE_TTL_SECONDS > 0:
+        await shared_store.set_versioned_json(
+            "sync",
+            current_user.id,
+            cache_ver,
+            cache_subkey,
+            overview_payload.model_dump_json(),
+            ttl_seconds=settings.SYNC_CACHE_TTL_SECONDS,
+        )
+    return APIResponse(data=overview_payload)

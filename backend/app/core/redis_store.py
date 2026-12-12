@@ -20,7 +20,7 @@ import json
 import math
 import os
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlparse
 import uuid
 
@@ -153,12 +153,16 @@ class DevInMemorySharedBackend:
         self._quotas: Dict[str, List[Tuple[str, int]]] = defaultdict(list)
         self._sessions: Dict[str, Tuple[str, float]] = {}
         self._drafts: Dict[str, Tuple[str, float]] = {}
+        self._cache_versions: Dict[str, int] = defaultdict(int)
+        self._cache_entries: Dict[str, Tuple[str, float]] = {}
 
     def reset(self) -> None:
         self._rate_windows.clear()
         self._quotas.clear()
         self._sessions.clear()
         self._drafts.clear()
+        self._cache_versions.clear()
+        self._cache_entries.clear()
 
     def reset_rate_limits(self) -> None:
         self._rate_windows.clear()
@@ -644,6 +648,98 @@ class RedisSharedStore:
                 exc, strict=self.is_production_like(), operation="delete_voice_draft"
             )
             self._dev_fallback.delete_draft(full_key)
+
+    async def get_cache_version(self, namespace: str, user_id: str) -> str:
+        """Reads a user-scoped monotonic cache version without failing API reads on cache errors."""
+        ver_key = self._key("cv", namespace, str(user_id))
+        if self._should_use_dev_store_by_default():
+            return str(self._dev_fallback._cache_versions.get(ver_key, 0))
+        try:
+            client = self._get_redis_client()
+            raw = await client.get(ver_key)
+            return str(int(raw)) if raw is not None else "0"
+        except Exception as exc:
+            logger.warning("cache_version_read_fallback op=%s error=%s", namespace, exc)
+            return "0"
+
+    async def get_versioned_json(
+        self,
+        namespace: str,
+        user_id: str,
+        subkey: str,
+    ) -> Tuple[str, Optional[str]]:
+        """
+        Returns `(current_version, cached_json_or_none)` strictly isolated to `[user_id]`.
+        Fails open to `(ver, None)` so transient Redis errors never break endpoints.
+        """
+        ver_key = self._key("cv", namespace, str(user_id))
+        if self._should_use_dev_store_by_default():
+            ver = str(self._dev_fallback._cache_versions.get(ver_key, 0))
+            entry_key = self._key("c", namespace, str(user_id), f"v{ver}", subkey)
+            item = self._dev_fallback._cache_entries.get(entry_key)
+            if not item:
+                return ver, None
+            payload_json, exp = item
+            if time.time() >= exp:
+                self._dev_fallback._cache_entries.pop(entry_key, None)
+                return ver, None
+            return ver, payload_json
+        try:
+            client = self._get_redis_client()
+            raw_ver = await client.get(ver_key)
+            ver = str(int(raw_ver)) if raw_ver is not None else "0"
+            entry_key = self._key("c", namespace, str(user_id), f"v{ver}", subkey)
+            raw_payload = await client.get(entry_key)
+            return ver, raw_payload
+        except Exception as exc:
+            logger.warning("cache_read_fallback op=%s error=%s", namespace, exc)
+            return "0", None
+
+    async def set_versioned_json(
+        self,
+        namespace: str,
+        user_id: str,
+        version: str,
+        subkey: str,
+        payload_json: str,
+        ttl_seconds: int = 30,
+    ) -> None:
+        """Stores a cached payload under exact `[version]` captured before the DB read."""
+        entry_key = self._key("c", namespace, str(user_id), f"v{version}", subkey)
+        ttl = max(5, int(ttl_seconds))
+        if self._should_use_dev_store_by_default():
+            self._dev_fallback._cache_entries[entry_key] = (payload_json, time.time() + ttl)
+            return
+        try:
+            client = self._get_redis_client()
+            await client.set(entry_key, payload_json, ex=ttl)
+        except Exception as exc:
+            logger.warning("cache_write_fallback op=%s error=%s", namespace, exc)
+
+    async def bump_cache_version(
+        self,
+        namespace: str,
+        user_ids: Iterable[Optional[str]],
+    ) -> None:
+        """Atomically invalidates cached views for affected users after DB writes."""
+        clean_ids = sorted({str(uid).strip() for uid in user_ids if uid and str(uid).strip()})
+        if not clean_ids:
+            return
+        if self._should_use_dev_store_by_default():
+            for uid in clean_ids:
+                ver_key = self._key("cv", namespace, uid)
+                self._dev_fallback._cache_versions[ver_key] += 1
+            return
+        try:
+            client = self._get_redis_client()
+            async with client.pipeline(transaction=False) as pipe:
+                for uid in clean_ids:
+                    ver_key = self._key("cv", namespace, uid)
+                    pipe.incr(ver_key)
+                    pipe.expire(ver_key, 86400)
+                await pipe.execute()
+        except Exception as exc:
+            logger.warning("cache_invalidate_fallback op=%s error=%s", namespace, exc)
 
 
 shared_store = RedisSharedStore()

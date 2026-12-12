@@ -3,20 +3,24 @@ EvenBill Backend Application Entrypoint
 """
 
 from contextlib import asynccontextmanager
+import functools
+import inspect
+import time
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from sqlalchemy.exc import IntegrityError, DBAPIError
 
 from app.core.config import settings
 from app.core.security_headers import SecurityHeadersMiddleware
-from app.core.logging import CorrelationIdMiddleware, logger, redact_sensitive_data
+from app.core.logging import CorrelationIdMiddleware, get_request_timing, logger, redact_sensitive_data
 from app.core.redis_store import shared_store
 from app.db.session import engine, Base
 import app.models  # Ensure all ORM models are registered with Base.metadata
 from app.api.v1.router import api_router
-from app.api.v1.endpoints import health
+from app.api.v1.endpoints import health, well_known
 
 
 @asynccontextmanager
@@ -145,11 +149,56 @@ async def dbapi_exception_handler(request: Request, exc: DBAPIError):
         }
     )
 
-# Root-level health probes for load balancers / container orchestrators
+# Root-level health probes, Digital Asset Links / AASA, and /join web fallback
 app.include_router(health.router)
+app.include_router(well_known.router)
 
 # Mount API Routers
 app.include_router(api_router, prefix=settings.API_V1_STR)
+
+
+def _wrap_dependant_call_for_timing(orig_call):
+    if getattr(orig_call, "_evenbill_ser_wrapped", False):
+        return orig_call
+    if inspect.iscoroutinefunction(orig_call):
+        @functools.wraps(orig_call)
+        async def _wrapped_async(*args, _orig=orig_call, **kwargs):
+            try:
+                return await _orig(*args, **kwargs)
+            finally:
+                ctx = get_request_timing()
+                if ctx is not None:
+                    ctx.handler_done_ns = time.perf_counter_ns()
+
+        setattr(_wrapped_async, "_evenbill_ser_wrapped", True)
+        return _wrapped_async
+
+    @functools.wraps(orig_call)
+    def _wrapped_sync(*args, _orig=orig_call, **kwargs):
+        try:
+            return _orig(*args, **kwargs)
+        finally:
+            ctx = get_request_timing()
+            if ctx is not None:
+                ctx.handler_done_ns = time.perf_counter_ns()
+
+    setattr(_wrapped_sync, "_evenbill_ser_wrapped", True)
+    return _wrapped_sync
+
+
+def _install_route_serialization_timing(fastapi_app: FastAPI) -> None:
+    """Marks exact handler completion so CorrelationIdMiddleware isolates serialization time."""
+    for route in fastapi_app.routes:
+        if isinstance(route, APIRoute) and route.dependant.call is not None:
+            route.dependant.call = _wrap_dependant_call_for_timing(route.dependant.call)
+        elif hasattr(route, "effective_route_contexts"):
+            for route_ctx in route.effective_route_contexts():
+                if getattr(route_ctx, "dependant", None) is None or route_ctx.dependant.call is None:
+                    continue
+                route_ctx.dependant.call = _wrap_dependant_call_for_timing(route_ctx.dependant.call)
+
+
+_install_route_serialization_timing(app)
 
 
 @app.get("/")

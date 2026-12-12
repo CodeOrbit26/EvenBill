@@ -252,8 +252,15 @@ class AuthService:
             )
             db.add(free_sub)
 
+        if user.is_verified:
+            from app.services.notification_service import NotificationService
+            await NotificationService.materialize_pending_invitation_notifications(db, user)
+
         await db.commit()
         await db.refresh(user)
+        if user.is_verified:
+            from app.core.redis_store import shared_store
+            await shared_store.bump_cache_version("notif", [user.id])
         return user
 
     @staticmethod
@@ -544,8 +551,13 @@ class AuthService:
                 )
                 db.add(free_sub)
 
+            from app.services.notification_service import NotificationService
+            await NotificationService.materialize_pending_invitation_notifications(db, user)
+
             await db.commit()
             await db.refresh(user)
+            from app.core.redis_store import shared_store
+            await shared_store.bump_cache_version("notif", [user.id])
         else:
             if not user.is_active:
                 raise HTTPException(
@@ -553,6 +565,9 @@ class AuthService:
                     detail="This account has been deactivated"
                 )
             updated = False
+            if not user.is_verified:
+                user.is_verified = True
+                updated = True
             if data.password and not user.hashed_password:
                 user.hashed_password = SecurityUtils.hash_password(data.password)
                 updated = True
@@ -566,8 +581,12 @@ class AuthService:
                 user.full_name = full_name
                 updated = True
             if updated:
+                from app.services.notification_service import NotificationService
+                await NotificationService.materialize_pending_invitation_notifications(db, user)
                 await db.commit()
                 await db.refresh(user)
+                from app.core.redis_store import shared_store
+                await shared_store.bump_cache_version("notif", [user.id])
 
         access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
         access_token = SecurityUtils.create_access_token(

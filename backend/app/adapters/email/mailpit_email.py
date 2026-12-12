@@ -44,8 +44,7 @@ class MailpitEmailAdapter(IEmailProvider):
                 server.send_message(msg)
             return True
         except Exception:
-            # Fallback for offline test environments without active SMTP
-            return True
+            return False
 
     async def send_verification_email(self, recipient: str, verification_url: str) -> bool:
         subject = "Verify your EvenBill Account"

@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime, timezone, date
 from decimal import Decimal
 from typing import Optional
-from sqlalchemy import String, Boolean, DateTime, Date, Numeric, Text, Integer, ForeignKey, UniqueConstraint, Index
+from sqlalchemy import String, Boolean, DateTime, Date, Numeric, Text, Integer, ForeignKey, UniqueConstraint, Index, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.session import Base, UID_TYPE
 
@@ -19,6 +19,15 @@ class Expense(Base):
         Index("ix_expenses_group_deleted_date", "group_id", "is_deleted", "expense_date", "created_at"),
         Index("ix_expenses_creator_deleted_group", "created_by", "is_deleted", "group_id"),
         Index("ix_expenses_creator_daily_usage", "created_by", "is_deleted", "transaction_type", "created_at"),
+        Index(
+            "ix_expenses_direct_active",
+            "expense_date",
+            "created_at",
+            "id",
+            "currency",
+            postgresql_where=text("group_id IS NULL AND is_deleted = false"),
+            sqlite_where=text("group_id IS NULL AND is_deleted = 0"),
+        ),
     )
 
     id: Mapped[str] = mapped_column(UID_TYPE, primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -46,6 +55,10 @@ class Expense(Base):
     category: Mapped[str] = mapped_column(String(64), default="GENERAL", nullable=False)
     expense_date: Mapped[date] = mapped_column(Date, default=lambda: datetime.now(timezone.utc).date(), nullable=False)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    import_batch_id: Mapped[Optional[str]] = mapped_column(
+        UID_TYPE, ForeignKey("historical_import_batches.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    reconstruction_mode: Mapped[Optional[str]] = mapped_column(String(48), nullable=True)
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
 
@@ -74,6 +87,7 @@ class ExpensePayer(Base):
     __tablename__ = "expense_payers"
     __table_args__ = (
         UniqueConstraint("expense_id", "user_id", name="uq_expense_payer"),
+        Index("ix_expense_payers_user_expense", "user_id", "expense_id"),
     )
 
     id: Mapped[str] = mapped_column(UID_TYPE, primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -90,6 +104,7 @@ class ExpenseSplit(Base):
     __tablename__ = "expense_splits"
     __table_args__ = (
         UniqueConstraint("expense_id", "user_id", name="uq_expense_split"),
+        Index("ix_expense_splits_user_expense", "user_id", "expense_id"),
     )
 
     id: Mapped[str] = mapped_column(UID_TYPE, primary_key=True, default=lambda: str(uuid.uuid4()))

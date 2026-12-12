@@ -10,6 +10,8 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
+from app.core.config import settings
+from app.core.redis_store import shared_store
 from app.db.session import get_db
 from app.models.notification import Notification
 from app.models.user import User
@@ -66,10 +68,7 @@ async def list_notifications(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Lists in-app notifications scoped strictly to current_user."""
-    if await NotificationService.materialize_pending_invitation_notifications(db, current_user):
-        await db.commit()
-
+    """Lists in-app notifications scoped strictly to current_user (pure read-only)."""
     base_filter = [Notification.recipient_user_id == current_user.id]
     unread_stmt = select(func.count()).select_from(Notification).where(
         Notification.recipient_user_id == current_user.id,
@@ -108,14 +107,34 @@ async def get_unread_notification_count(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    if await NotificationService.materialize_pending_invitation_notifications(db, current_user):
-        await db.commit()
+    """Pure read-only unread notification counter with versioned short-lived cache."""
+    cache_ver, cached_raw = (
+        await shared_store.get_versioned_json("notif", current_user.id, "unread_count")
+        if settings.SYNC_CACHE_TTL_SECONDS > 0
+        else ("0", None)
+    )
+    if cached_raw is not None:
+        return APIResponse(
+            data=NotificationUnreadCountResponse(
+                unread_count=int(cached_raw),
+                push_configured=NotificationService.is_push_configured(),
+            )
+        )
 
     stmt = select(func.count()).select_from(Notification).where(
         Notification.recipient_user_id == current_user.id,
         Notification.is_read == False,
     )
     unread_count = int((await db.execute(stmt)).scalar() or 0)
+    if settings.SYNC_CACHE_TTL_SECONDS > 0:
+        await shared_store.set_versioned_json(
+            "notif",
+            current_user.id,
+            cache_ver,
+            "unread_count",
+            str(unread_count),
+            ttl_seconds=settings.SYNC_CACHE_TTL_SECONDS,
+        )
     return APIResponse(
         data=NotificationUnreadCountResponse(
             unread_count=unread_count,
@@ -142,6 +161,7 @@ async def mark_notification_read(
         notif.read_at = datetime.now(timezone.utc)
         await db.commit()
         await db.refresh(notif)
+        await shared_store.bump_cache_version("notif", [current_user.id])
 
     return APIResponse(data=_serialize_notification(notif))
 
@@ -162,6 +182,7 @@ async def mark_all_notifications_read(
     )
     res = await db.execute(stmt)
     await db.commit()
+    await shared_store.bump_cache_version("notif", [current_user.id])
     return APIResponse(data={"marked_read": int(res.rowcount or 0)})
 
 

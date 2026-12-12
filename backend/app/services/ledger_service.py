@@ -6,19 +6,35 @@ bilateral balances, and debt simplification with strict financial correctness.
 
 import json
 from decimal import Decimal
-from typing import List, Dict, Tuple, Optional, Any, Set
+from typing import List, Dict, Tuple, Optional, Any, Set, Iterable
 from datetime import datetime, timezone
-from sqlalchemy import select, and_, or_, func, inspect as sa_inspect
+from sqlalchemy import (
+    Numeric,
+    String,
+    and_,
+    cast,
+    exists,
+    func,
+    inspect as sa_inspect,
+    literal,
+    null,
+    or_,
+    select,
+    union,
+    union_all,
+)
 from sqlalchemy.orm import selectinload, aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException, status
 
-from app.core.money import MoneyEngine, quantize_currency, ItemizedEntry
+from app.core.money import MoneyEngine, quantize_currency, ItemizedEntry, to_minor_units, from_minor_units
+from app.core.redis_store import shared_store
 from app.core.simplification import DebtSimplifier, SimplifiedDebt, BilateralDebt
 from app.models.user import User
 from app.models.friendship import Friendship
 from app.models.group import Group, GroupMember
 from app.models.expense import Expense, ExpensePayer, ExpenseSplit, ExpenseParticipant
+from app.models.historical_import import HistoricalBalanceAdjustment, HistoricalBalanceEntry
 from app.models.settlement import Settlement
 from app.models.audit import FinancialAuditLog
 from app.schemas.expense import ExpenseCreate, ExpenseUpdate
@@ -469,6 +485,11 @@ class LedgerService:
 
         await db.commit()
         await db.refresh(expense)
+        await LedgerService._invalidate_ledger_cache(
+            db,
+            user_ids={creator.id} | referenced_uids,
+            group_id=expense.group_id,
+        )
         return expense
 
     @staticmethod
@@ -853,6 +874,14 @@ class LedgerService:
 
         await db.commit()
         await db.refresh(expense)
+        prior_uids = {p["user_id"] for p in old_state.get("payers", [])} | {
+            s["user_id"] for s in old_state.get("splits", [])
+        }
+        await LedgerService._invalidate_ledger_cache(
+            db,
+            user_ids={user.id, expense.created_by} | referenced_uids | prior_uids,
+            group_id=expense.group_id,
+        )
         return expense
 
     @staticmethod
@@ -935,6 +964,11 @@ class LedgerService:
         )
 
         await db.commit()
+        await LedgerService._invalidate_ledger_cache(
+            db,
+            user_ids=del_recipients,
+            group_id=expense.group_id,
+        )
         return True
 
     @staticmethod
@@ -961,13 +995,6 @@ class LedgerService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Suspended or inactive accounts cannot perform financial mutations.",
             )
-        """Rejects deactivated, GDPR-anonymized, or synthetic offline placeholder accounts."""
-        email = (user.email or "").strip().lower()
-        return (
-            not bool(user.is_active)
-            or email.endswith("@member.evenbill.local")
-            or email.endswith("@anonymized.evenbill.app")
-        )
 
     @staticmethod
     async def has_settlement_relationship(
@@ -1165,6 +1192,11 @@ class LedgerService:
 
         await db.commit()
         await db.refresh(settlement)
+        await LedgerService._invalidate_ledger_cache(
+            db,
+            user_ids={creator.id, payer_id, data.recipient_id},
+            group_id=settlement.group_id,
+        )
         return settlement
 
     @staticmethod
@@ -1182,12 +1214,41 @@ class LedgerService:
         return LedgerService._get_verified_rate(exp_currency, group_currency)
 
     @staticmethod
+    def _convert_zero_sum_entries(
+        entries: List[Tuple[str, Decimal]],
+        rate: Decimal,
+        target_currency: str,
+    ) -> List[Tuple[str, Decimal]]:
+        """Converts signed net entries by [rate] while preserving exact zero sum."""
+        converted: List[Tuple[str, Decimal]] = [
+            (uid, quantize_currency(amt * rate, target_currency)) for uid, amt in entries
+        ]
+        if not converted:
+            return converted
+        diff = -sum((amt for _, amt in converted), Decimal("0"))
+        if diff != Decimal("0"):
+            idx = max(range(len(converted)), key=lambda i: abs(converted[i][1]))
+            uid, amt = converted[idx]
+            converted[idx] = (uid, quantize_currency(amt + diff, target_currency))
+        return converted
+
+    @staticmethod
+    def _resolve_adjustment_group_rate(adj: HistoricalBalanceAdjustment, group_currency: str) -> Decimal:
+        adj_curr = adj.currency.upper().strip()
+        if adj_curr == group_currency:
+            return Decimal("1.0")
+        if adj.exchange_rate and adj.exchange_rate != Decimal("1.0"):
+            return adj.exchange_rate
+        return LedgerService._get_verified_rate(adj_curr, group_currency)
+
+    @staticmethod
     def _compute_group_ledger_from_records(
         group: Group,
         expenses: List[Expense],
         settlements: List[Settlement],
         include_debts: bool = True,
         preloaded_members: Optional[List[GroupMember]] = None,
+        historical_adjustments: Optional[List[HistoricalBalanceAdjustment]] = None,
     ) -> Tuple[Dict[str, Decimal], List[SimplifiedDebt], List[BilateralDebt], str]:
         """Computes group net balances (and optional debts) from preloaded ORM records."""
         currency = group.base_currency.upper().strip()
@@ -1232,11 +1293,25 @@ class LedgerService:
                     "amount": s_amt,
                 })
 
+        hist_entries_flat: List[Tuple[str, Decimal]] = []
+        hist_records: List[Dict[str, Any]] = []
+        for adj in (historical_adjustments or ()):
+            rate = LedgerService._resolve_adjustment_group_rate(adj, currency)
+            conv_entries = LedgerService._convert_zero_sum_entries(
+                [(e.user_id, e.net_amount) for e in (adj.entries or ())],
+                rate,
+                currency,
+            )
+            hist_entries_flat.extend(conv_entries)
+            if include_debts:
+                hist_records.append({"entries": conv_entries})
+
         net_balances = DebtSimplifier.calculate_group_net_balances(
             payers=payers_list,
             splits=splits_list,
             settlements=settle_list,
             currency=currency,
+            historical_adjustments=hist_entries_flat,
         )
 
         # Pad active members with 0.0000 when settled (preserve inactive former members who still have ledger entries)
@@ -1255,6 +1330,7 @@ class LedgerService:
             expense_records=expense_records,
             settlement_records=settlement_records,
             currency=currency,
+            historical_adjustments=hist_records,
         )
 
         simplified_debts: List[SimplifiedDebt] = []
@@ -1267,6 +1343,25 @@ class LedgerService:
         return net_balances, simplified_debts, bilateral_debts, currency
 
     @staticmethod
+    async def _load_group_historical_adjustments(
+        db: AsyncSession,
+        group_id: str,
+    ) -> List[HistoricalBalanceAdjustment]:
+        stmt = (
+            select(HistoricalBalanceAdjustment)
+            .where(
+                HistoricalBalanceAdjustment.group_id == group_id,
+                HistoricalBalanceAdjustment.is_deleted == False,
+            )
+            .options(selectinload(HistoricalBalanceAdjustment.entries))
+            .order_by(
+                HistoricalBalanceAdjustment.adjustment_date.desc(),
+                HistoricalBalanceAdjustment.created_at.desc(),
+            )
+        )
+        return list((await db.execute(stmt)).scalars().all())
+
+    @staticmethod
     async def _load_group_ledger_records(
         db: AsyncSession,
         group_id: str,
@@ -1277,11 +1372,21 @@ class LedgerService:
         group = preloaded_group
         preloaded_members: Optional[List[GroupMember]] = None
         if group is None:
-            group_stmt = select(Group).where(Group.id == group_id).options(selectinload(Group.members))
+            has_adj_expr = exists().where(
+                HistoricalBalanceAdjustment.group_id == Group.id,
+                HistoricalBalanceAdjustment.is_deleted == False,
+            )
+            group_stmt = (
+                select(Group, has_adj_expr)
+                .where(Group.id == group_id)
+                .options(selectinload(Group.members))
+            )
             group_res = await db.execute(group_stmt)
-            group = group_res.scalar_one_or_none()
+            group_row = group_res.one_or_none()
+            group = group_row[0] if group_row else None
             if not group:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
+            setattr(group, "_has_historical_adjustments", bool(group_row[1]))
         elif "members" in sa_inspect(group).unloaded:
             gm_res = await db.execute(
                 select(GroupMember).where(GroupMember.group_id == group_id)
@@ -1297,13 +1402,27 @@ class LedgerService:
         exp_res = await db.execute(exp_stmt)
         expenses = list(exp_res.scalars().all())
 
-        settle_stmt = select(Settlement).where(
-            Settlement.group_id == group_id,
-            Settlement.is_deleted == False,
+        settle_stmt = (
+            select(Settlement)
+            .where(
+                Settlement.group_id == group_id,
+                Settlement.is_deleted == False,
+            )
+            .order_by(Settlement.settled_at.desc())
         )
         settle_res = await db.execute(settle_stmt)
         settlements = list(settle_res.scalars().all())
         return group, expenses, settlements, preloaded_members
+
+    @staticmethod
+    async def _load_group_historical_adjustments_if_needed(
+        db: AsyncSession,
+        group_id: str,
+        group: Optional[Group],
+    ) -> List[HistoricalBalanceAdjustment]:
+        if getattr(group, "_has_historical_adjustments", None) is False:
+            return []
+        return await LedgerService._load_group_historical_adjustments(db, group_id)
 
     @staticmethod
     async def get_group_balances(
@@ -1317,12 +1436,18 @@ class LedgerService:
             group_id,
             preloaded_group=preloaded_group,
         )
+        historical_adjustments = await LedgerService._load_group_historical_adjustments_if_needed(
+            db,
+            group_id,
+            group,
+        )
         return LedgerService._compute_group_ledger_from_records(
             group=group,
             expenses=expenses,
             settlements=settlements,
             include_debts=True,
             preloaded_members=preloaded_members,
+            historical_adjustments=historical_adjustments,
         )
 
     @staticmethod
@@ -1331,6 +1456,7 @@ class LedgerService:
         expenses: List[Expense],
         settlements: List[Settlement],
         preloaded_members: Optional[List[GroupMember]] = None,
+        historical_adjustments: Optional[List[HistoricalBalanceAdjustment]] = None,
     ) -> Tuple[Dict[str, Decimal], List[SimplifiedDebt], List[BilateralDebt], str, Decimal, int]:
         net_balances, simplified_debts, bilateral_debts, currency = LedgerService._compute_group_ledger_from_records(
             group=group,
@@ -1338,6 +1464,7 @@ class LedgerService:
             settlements=settlements,
             include_debts=True,
             preloaded_members=preloaded_members,
+            historical_adjustments=historical_adjustments,
         )
 
         total_expenses_amount = Decimal("0")
@@ -1348,6 +1475,11 @@ class LedgerService:
                 continue
             rate = LedgerService._resolve_expense_group_rate(exp, currency)
             total_expenses_amount += quantize_currency(exp.total_amount * rate, currency)
+            expense_count += 1
+
+        for adj in (historical_adjustments or ()):
+            rate = LedgerService._resolve_adjustment_group_rate(adj, currency)
+            total_expenses_amount += quantize_currency(adj.original_amount * rate, currency)
             expense_count += 1
 
         return (
@@ -1375,11 +1507,17 @@ class LedgerService:
             group_id,
             preloaded_group=preloaded_group,
         )
+        historical_adjustments = await LedgerService._load_group_historical_adjustments_if_needed(
+            db,
+            group_id,
+            group,
+        )
         return LedgerService._summarize_group_from_records(
             group=group,
             expenses=expenses,
             settlements=settlements,
             preloaded_members=preloaded_members,
+            historical_adjustments=historical_adjustments,
         )
 
     @staticmethod
@@ -1403,10 +1541,66 @@ class LedgerService:
         Loads authoritative group summary AND the newest [expense_limit] expenses in one pass,
         eliminating duplicate queries on Group Details initialization.
         """
+        (
+            net_balances,
+            simplified_debts,
+            bilateral_debts,
+            currency,
+            total_expenses_amount,
+            expense_count,
+            page_expenses,
+            has_more_expenses,
+            _,
+            _,
+        ) = await LedgerService.get_group_full_dashboard_bundle(
+            db,
+            group_id,
+            preloaded_group=preloaded_group,
+            expense_limit=expense_limit,
+        )
+        return (
+            net_balances,
+            simplified_debts,
+            bilateral_debts,
+            currency,
+            total_expenses_amount,
+            expense_count,
+            page_expenses,
+            has_more_expenses,
+        )
+
+    @staticmethod
+    async def get_group_full_dashboard_bundle(
+        db: AsyncSession,
+        group_id: str,
+        *,
+        preloaded_group: Optional[Group] = None,
+        expense_limit: int = 20,
+    ) -> Tuple[
+        Dict[str, Decimal],
+        List[SimplifiedDebt],
+        List[BilateralDebt],
+        str,
+        Decimal,
+        int,
+        List[Expense],
+        bool,
+        List[Settlement],
+        List[HistoricalBalanceAdjustment],
+    ]:
+        """
+        Loads authoritative group summary, first-page expenses, group settlements, and
+        audited historical balance adjustments in one pass.
+        """
         group, expenses, settlements, preloaded_members = await LedgerService._load_group_ledger_records(
             db,
             group_id,
             preloaded_group=preloaded_group,
+        )
+        historical_adjustments = await LedgerService._load_group_historical_adjustments_if_needed(
+            db,
+            group_id,
+            group,
         )
         (
             net_balances,
@@ -1420,6 +1614,7 @@ class LedgerService:
             expenses=expenses,
             settlements=settlements,
             preloaded_members=preloaded_members,
+            historical_adjustments=historical_adjustments,
         )
         page_expenses = expenses[:expense_limit]
         has_more_expenses = len(expenses) > expense_limit
@@ -1432,69 +1627,362 @@ class LedgerService:
             expense_count,
             page_expenses,
             has_more_expenses,
+            settlements,
+            historical_adjustments,
         )
+
+    @staticmethod
+    async def _invalidate_ledger_cache(
+        db: AsyncSession,
+        *,
+        user_ids: Iterable[Optional[str]],
+        group_id: Optional[str] = None,
+    ) -> None:
+        """Invalidates cached sync/overview/notification read state after committed writes."""
+        affected: Set[str] = {str(uid) for uid in user_ids if uid}
+        if group_id:
+            gm_res = await db.execute(
+                select(GroupMember.user_id).where(
+                    GroupMember.group_id == group_id,
+                    GroupMember.is_active == True,
+                )
+            )
+            affected.update(row[0] for row in gm_res.fetchall() if row[0])
+        if affected:
+            await shared_store.bump_cache_version("sync", affected)
+            await shared_store.bump_cache_version("notif", affected)
+
+    @staticmethod
+    def _coerce_sql_decimal(raw_val: Any) -> Decimal:
+        if raw_val is None:
+            return Decimal("0")
+        if isinstance(raw_val, Decimal):
+            return raw_val
+        if isinstance(raw_val, float):
+            return Decimal(str(raw_val)).quantize(Decimal("0.0001"))
+        return Decimal(str(raw_val))
 
     @staticmethod
     async def get_groups_net_balances_batch(
         db: AsyncSession,
         groups: List[Group],
+        *,
+        preloaded_member_ids: Optional[Dict[str, Set[str]]] = None,
+        out_groups_with_adjustments: Optional[Set[str]] = None,
     ) -> Dict[str, Tuple[Dict[str, Decimal], str]]:
         """
-        Batch-computes per-member net balances and base currency for multiple [groups]
-        in 2 queries (IN group_ids) instead of N separate get_group_balances calls.
+        Batch-computes per-member net balances and base currency for multiple [groups].
+        Aggregates same-currency expenses & settlements directly in SQL (`SUM/GROUP BY`)
+        and only loads rare cross-currency rows if sentinel counts flag them.
         """
         if not groups:
             return {}
 
         group_ids = [g.id for g in groups]
-        exp_stmt = (
-            select(Expense)
-            .where(Expense.group_id.in_(group_ids), Expense.is_deleted == False)
-            .options(selectinload(Expense.payers), selectinload(Expense.splits))
-        )
-        exp_res = await db.execute(exp_stmt)
-        exps_by_group: Dict[str, List[Expense]] = {gid: [] for gid in group_ids}
-        for exp in exp_res.scalars().all():
-            if exp.group_id in exps_by_group:
-                exps_by_group[exp.group_id].append(exp)
+        _KIND_LEDGER = "LEDGER"
+        _KIND_FX_EXP = "FX_EXP"
+        _KIND_FX_STL = "FX_STL"
+        _KIND_FX_HIST = "FX_HIST"
+        _KIND_HIST_PRESENCE = "HIST_PRESENCE"
 
-        settle_stmt = select(Settlement).where(
-            Settlement.group_id.in_(group_ids),
-            Settlement.is_deleted == False,
+        payers_sel = (
+            select(
+                literal(_KIND_LEDGER).label("kind"),
+                Expense.group_id.label("group_id"),
+                ExpensePayer.user_id.label("user_id"),
+                cast(func.sum(ExpensePayer.amount_paid), Numeric(18, 4)).label("delta"),
+            )
+            .join(Expense, Expense.id == ExpensePayer.expense_id)
+            .join(Group, Group.id == Expense.group_id)
+            .where(
+                Expense.group_id.in_(group_ids),
+                Expense.is_deleted == False,
+                func.upper(Expense.currency) == func.upper(Group.base_currency),
+            )
+            .group_by(Expense.group_id, ExpensePayer.user_id)
         )
-        settle_res = await db.execute(settle_stmt)
-        settlements_by_group: Dict[str, List[Settlement]] = {gid: [] for gid in group_ids}
-        for s in settle_res.scalars().all():
-            if s.group_id in settlements_by_group:
-                settlements_by_group[s.group_id].append(s)
+        splits_sel = (
+            select(
+                literal(_KIND_LEDGER).label("kind"),
+                Expense.group_id.label("group_id"),
+                ExpenseSplit.user_id.label("user_id"),
+                cast(func.sum(-ExpenseSplit.owed_amount), Numeric(18, 4)).label("delta"),
+            )
+            .join(Expense, Expense.id == ExpenseSplit.expense_id)
+            .join(Group, Group.id == Expense.group_id)
+            .where(
+                Expense.group_id.in_(group_ids),
+                Expense.is_deleted == False,
+                func.upper(Expense.currency) == func.upper(Group.base_currency),
+            )
+            .group_by(Expense.group_id, ExpenseSplit.user_id)
+        )
+        s_payer_sel = (
+            select(
+                literal(_KIND_LEDGER).label("kind"),
+                Settlement.group_id.label("group_id"),
+                Settlement.payer_id.label("user_id"),
+                cast(func.sum(Settlement.amount), Numeric(18, 4)).label("delta"),
+            )
+            .join(Group, Group.id == Settlement.group_id)
+            .where(
+                Settlement.group_id.in_(group_ids),
+                Settlement.is_deleted == False,
+                func.upper(Settlement.currency) == func.upper(Group.base_currency),
+            )
+            .group_by(Settlement.group_id, Settlement.payer_id)
+        )
+        s_recip_sel = (
+            select(
+                literal(_KIND_LEDGER).label("kind"),
+                Settlement.group_id.label("group_id"),
+                Settlement.recipient_id.label("user_id"),
+                cast(func.sum(-Settlement.amount), Numeric(18, 4)).label("delta"),
+            )
+            .join(Group, Group.id == Settlement.group_id)
+            .where(
+                Settlement.group_id.in_(group_ids),
+                Settlement.is_deleted == False,
+                func.upper(Settlement.currency) == func.upper(Group.base_currency),
+            )
+            .group_by(Settlement.group_id, Settlement.recipient_id)
+        )
+        fx_exp_sentinel = (
+            select(
+                literal(_KIND_FX_EXP).label("kind"),
+                Expense.group_id.label("group_id"),
+                cast(null(), ExpensePayer.user_id.type).label("user_id"),
+                cast(func.count(Expense.id), Numeric(18, 4)).label("delta"),
+            )
+            .join(Group, Group.id == Expense.group_id)
+            .where(
+                Expense.group_id.in_(group_ids),
+                Expense.is_deleted == False,
+                func.upper(Expense.currency) != func.upper(Group.base_currency),
+            )
+            .group_by(Expense.group_id)
+        )
+        fx_stl_sentinel = (
+            select(
+                literal(_KIND_FX_STL).label("kind"),
+                Settlement.group_id.label("group_id"),
+                cast(null(), ExpensePayer.user_id.type).label("user_id"),
+                cast(func.count(Settlement.id), Numeric(18, 4)).label("delta"),
+            )
+            .join(Group, Group.id == Settlement.group_id)
+            .where(
+                Settlement.group_id.in_(group_ids),
+                Settlement.is_deleted == False,
+                func.upper(Settlement.currency) != func.upper(Group.base_currency),
+            )
+            .group_by(Settlement.group_id)
+        )
+        hist_sel = (
+            select(
+                literal(_KIND_LEDGER).label("kind"),
+                HistoricalBalanceAdjustment.group_id.label("group_id"),
+                HistoricalBalanceEntry.user_id.label("user_id"),
+                cast(func.sum(HistoricalBalanceEntry.net_amount), Numeric(18, 4)).label("delta"),
+            )
+            .join(
+                HistoricalBalanceAdjustment,
+                HistoricalBalanceAdjustment.id == HistoricalBalanceEntry.adjustment_id,
+            )
+            .join(Group, Group.id == HistoricalBalanceAdjustment.group_id)
+            .where(
+                HistoricalBalanceAdjustment.group_id.in_(group_ids),
+                HistoricalBalanceAdjustment.is_deleted == False,
+                func.upper(HistoricalBalanceAdjustment.currency) == func.upper(Group.base_currency),
+            )
+            .group_by(HistoricalBalanceAdjustment.group_id, HistoricalBalanceEntry.user_id)
+        )
+        fx_hist_sentinel = (
+            select(
+                literal(_KIND_FX_HIST).label("kind"),
+                HistoricalBalanceAdjustment.group_id.label("group_id"),
+                cast(null(), ExpensePayer.user_id.type).label("user_id"),
+                cast(func.count(HistoricalBalanceAdjustment.id), Numeric(18, 4)).label("delta"),
+            )
+            .join(Group, Group.id == HistoricalBalanceAdjustment.group_id)
+            .where(
+                HistoricalBalanceAdjustment.group_id.in_(group_ids),
+                HistoricalBalanceAdjustment.is_deleted == False,
+                func.upper(HistoricalBalanceAdjustment.currency) != func.upper(Group.base_currency),
+            )
+            .group_by(HistoricalBalanceAdjustment.group_id)
+        )
+        hist_presence_sentinel = (
+            select(
+                literal(_KIND_HIST_PRESENCE).label("kind"),
+                HistoricalBalanceAdjustment.group_id.label("group_id"),
+                cast(null(), ExpensePayer.user_id.type).label("user_id"),
+                cast(func.count(HistoricalBalanceAdjustment.id), Numeric(18, 4)).label("delta"),
+            )
+            .where(
+                HistoricalBalanceAdjustment.group_id.in_(group_ids),
+                HistoricalBalanceAdjustment.is_deleted == False,
+            )
+            .group_by(HistoricalBalanceAdjustment.group_id)
+        )
 
-        missing_member_gids = [
-            g.id for g in groups if "members" in sa_inspect(g).unloaded
-        ]
-        members_by_group: Dict[str, List[GroupMember]] = {}
+        combined = union_all(
+            payers_sel,
+            splits_sel,
+            s_payer_sel,
+            s_recip_sel,
+            fx_exp_sentinel,
+            fx_stl_sentinel,
+            hist_sel,
+            fx_hist_sentinel,
+            hist_presence_sentinel,
+        ).alias("group_ledger_agg")
+        agg_res = await db.execute(
+            select(
+                combined.c.kind,
+                combined.c.group_id,
+                combined.c.user_id,
+                func.sum(combined.c.delta).label("net_delta"),
+            ).group_by(combined.c.kind, combined.c.group_id, combined.c.user_id)
+        )
+
+        raw_balances: Dict[str, Dict[str, Decimal]] = {gid: {} for gid in group_ids}
+        fx_exp_group_ids: Set[str] = set()
+        fx_stl_group_ids: Set[str] = set()
+        fx_hist_group_ids: Set[str] = set()
+
+        for kind, gid, uid, net_delta in agg_res.fetchall():
+            if not gid:
+                continue
+            if kind == _KIND_FX_EXP:
+                fx_exp_group_ids.add(gid)
+            elif kind == _KIND_FX_STL:
+                fx_stl_group_ids.add(gid)
+            elif kind == _KIND_FX_HIST:
+                fx_hist_group_ids.add(gid)
+                if out_groups_with_adjustments is not None:
+                    out_groups_with_adjustments.add(gid)
+            elif kind == _KIND_HIST_PRESENCE:
+                if out_groups_with_adjustments is not None:
+                    out_groups_with_adjustments.add(gid)
+            elif uid:
+                bal_map = raw_balances.setdefault(gid, {})
+                bal_map[uid] = bal_map.get(uid, Decimal("0")) + LedgerService._coerce_sql_decimal(net_delta)
+
+        group_currency_by_id = {g.id: g.base_currency.upper().strip() for g in groups}
+
+        if fx_exp_group_ids:
+            fx_exp_stmt = (
+                select(Expense)
+                .join(Group, Group.id == Expense.group_id)
+                .where(
+                    Expense.group_id.in_(list(fx_exp_group_ids)),
+                    Expense.is_deleted == False,
+                    func.upper(Expense.currency) != func.upper(Group.base_currency),
+                )
+                .options(selectinload(Expense.payers), selectinload(Expense.splits))
+            )
+            for exp in (await db.execute(fx_exp_stmt)).scalars().all():
+                if not exp.group_id or exp.group_id not in group_currency_by_id:
+                    continue
+                g_curr = group_currency_by_id[exp.group_id]
+                rate = LedgerService._resolve_expense_group_rate(exp, g_curr)
+                converted_total = quantize_currency(exp.total_amount * rate, g_curr)
+                conv_payers = LedgerService._convert_allocations_preserving_total(
+                    [(p.user_id, p.amount_paid) for p in exp.payers],
+                    rate,
+                    converted_total,
+                    g_curr,
+                )
+                conv_splits = LedgerService._convert_allocations_preserving_total(
+                    [(s.user_id, s.owed_amount) for s in exp.splits],
+                    rate,
+                    converted_total,
+                    g_curr,
+                )
+                bal_map = raw_balances.setdefault(exp.group_id, {})
+                for p_uid, p_amt in conv_payers:
+                    bal_map[p_uid] = bal_map.get(p_uid, Decimal("0")) + p_amt
+                for s_uid, s_amt in conv_splits:
+                    bal_map[s_uid] = bal_map.get(s_uid, Decimal("0")) - s_amt
+
+        if fx_stl_group_ids:
+            fx_stl_stmt = (
+                select(Settlement)
+                .join(Group, Group.id == Settlement.group_id)
+                .where(
+                    Settlement.group_id.in_(list(fx_stl_group_ids)),
+                    Settlement.is_deleted == False,
+                    func.upper(Settlement.currency) != func.upper(Group.base_currency),
+                )
+            )
+            for s in (await db.execute(fx_stl_stmt)).scalars().all():
+                if not s.group_id or s.group_id not in group_currency_by_id:
+                    continue
+                g_curr = group_currency_by_id[s.group_id]
+                s_amt = LedgerService._convert_amount(s.amount, s.currency, g_curr)
+                bal_map = raw_balances.setdefault(s.group_id, {})
+                bal_map[s.payer_id] = bal_map.get(s.payer_id, Decimal("0")) + s_amt
+                bal_map[s.recipient_id] = bal_map.get(s.recipient_id, Decimal("0")) - s_amt
+
+        if fx_hist_group_ids:
+            fx_hist_stmt = (
+                select(HistoricalBalanceAdjustment)
+                .join(Group, Group.id == HistoricalBalanceAdjustment.group_id)
+                .where(
+                    HistoricalBalanceAdjustment.group_id.in_(list(fx_hist_group_ids)),
+                    HistoricalBalanceAdjustment.is_deleted == False,
+                    func.upper(HistoricalBalanceAdjustment.currency) != func.upper(Group.base_currency),
+                )
+                .options(selectinload(HistoricalBalanceAdjustment.entries))
+            )
+            for adj in (await db.execute(fx_hist_stmt)).scalars().all():
+                if not adj.group_id or adj.group_id not in group_currency_by_id:
+                    continue
+                g_curr = group_currency_by_id[adj.group_id]
+                rate = LedgerService._resolve_adjustment_group_rate(adj, g_curr)
+                conv_entries = LedgerService._convert_zero_sum_entries(
+                    [(e.user_id, e.net_amount) for e in (adj.entries or ())],
+                    rate,
+                    g_curr,
+                )
+                bal_map = raw_balances.setdefault(adj.group_id, {})
+                for uid, amt in conv_entries:
+                    bal_map[uid] = bal_map.get(uid, Decimal("0")) + amt
+
+        member_ids_by_group: Dict[str, Set[str]] = {}
+        missing_member_gids: List[str] = []
+        for g in groups:
+            if preloaded_member_ids is not None and g.id in preloaded_member_ids:
+                member_ids_by_group[g.id] = set(preloaded_member_ids[g.id])
+            elif "members" not in sa_inspect(g).unloaded:
+                member_ids_by_group[g.id] = {
+                    m.user_id for m in (g.members or []) if m.is_active
+                }
+            else:
+                missing_member_gids.append(g.id)
+
         if missing_member_gids:
             gm_res = await db.execute(
-                select(GroupMember).where(
+                select(GroupMember.group_id, GroupMember.user_id).where(
                     GroupMember.group_id.in_(missing_member_gids),
                     GroupMember.is_active == True,
                 )
             )
-            for gm in gm_res.scalars().all():
-                members_by_group.setdefault(gm.group_id, []).append(gm)
+            for gid, uid in gm_res.fetchall():
+                member_ids_by_group.setdefault(gid, set()).add(uid)
 
         results: Dict[str, Tuple[Dict[str, Decimal], str]] = {}
         for g in groups:
-            preloaded_members = (
-                None if "members" not in sa_inspect(g).unloaded else members_by_group.get(g.id, [])
-            )
-            net_balances, _, _, currency = LedgerService._compute_group_ledger_from_records(
-                group=g,
-                expenses=exps_by_group.get(g.id, []),
-                settlements=settlements_by_group.get(g.id, []),
-                include_debts=False,
-                preloaded_members=preloaded_members,
-            )
-            results[g.id] = (net_balances, currency)
+            currency = group_currency_by_id[g.id]
+            bal_map = dict(raw_balances.get(g.id, {}))
+            for active_uid in member_ids_by_group.get(g.id, ()):
+                if active_uid not in bal_map:
+                    bal_map[active_uid] = Decimal("0")
+            quantized = {
+                uid: quantize_currency(amt, currency)
+                for uid, amt in sorted(bal_map.items(), key=lambda x: x[0])
+            }
+            results[g.id] = (quantized, currency)
         return results
 
     @staticmethod
@@ -1506,91 +1994,259 @@ class LedgerService:
         """
         Computes per-counterparty bilateral net balances for all direct (non-group)
         expenses and settlements involving [user_id], converted to [target_currency].
+        Uses SQL CTE + aggregate queries for single-payer same-currency rows and
+        falls back to exact ORM flow allocation only for multi-payer / FX rows.
         Returns: (per_counterparty_net, you_are_owed_total, you_owe_total, counterparty_ids).
         """
         dst_currency = target_currency.upper().strip()
-        exp_stmt = (
-            select(Expense)
+
+        involved_exp_ids = union(
+            select(ExpensePayer.expense_id.label("expense_id")).where(ExpensePayer.user_id == user_id),
+            select(ExpenseSplit.expense_id.label("expense_id")).where(ExpenseSplit.user_id == user_id),
+        ).cte("u_direct_exp_ids")
+
+        payer_summary = (
+            select(
+                ExpensePayer.expense_id.label("expense_id"),
+                Expense.currency.label("currency"),
+                func.count(ExpensePayer.id).label("p_cnt"),
+                cast(func.min(cast(ExpensePayer.user_id, String)), ExpensePayer.user_id.type).label("sole_payer"),
+            )
+            .join(Expense, Expense.id == ExpensePayer.expense_id)
             .where(
                 Expense.group_id.is_(None),
                 Expense.is_deleted == False,
-                or_(
-                    Expense.created_by == user_id,
-                    Expense.payers.any(ExpensePayer.user_id == user_id),
-                    Expense.splits.any(ExpenseSplit.user_id == user_id),
-                ),
+                Expense.id.in_(select(involved_exp_ids.c.expense_id)),
             )
-            .options(selectinload(Expense.payers), selectinload(Expense.splits))
+            .group_by(ExpensePayer.expense_id, Expense.currency)
+            .cte("direct_payer_sum")
         )
-        exp_res = await db.execute(exp_stmt)
-        expenses = exp_res.scalars().all()
+
+        b_owed_by_other = (
+            select(
+                literal("OWED_BY_OTHER").label("kind"),
+                ExpenseSplit.user_id.label("ref_id"),
+                func.sum(ExpenseSplit.owed_amount).label("amount"),
+            )
+            .join(payer_summary, payer_summary.c.expense_id == ExpenseSplit.expense_id)
+            .where(
+                payer_summary.c.p_cnt == 1,
+                payer_summary.c.sole_payer == user_id,
+                func.upper(payer_summary.c.currency) == dst_currency,
+                ExpenseSplit.user_id != user_id,
+            )
+            .group_by(ExpenseSplit.user_id)
+        )
+
+        b_i_owe_other = (
+            select(
+                literal("I_OWE_OTHER").label("kind"),
+                payer_summary.c.sole_payer.label("ref_id"),
+                func.sum(ExpenseSplit.owed_amount).label("amount"),
+            )
+            .join(payer_summary, payer_summary.c.expense_id == ExpenseSplit.expense_id)
+            .where(
+                payer_summary.c.p_cnt == 1,
+                payer_summary.c.sole_payer != user_id,
+                func.upper(payer_summary.c.currency) == dst_currency,
+                ExpenseSplit.user_id == user_id,
+            )
+            .group_by(payer_summary.c.sole_payer)
+        )
+
+        b_part_payers = (
+            select(
+                literal("PARTICIPANT").label("kind"),
+                ExpensePayer.user_id.label("ref_id"),
+                cast(literal(0), Numeric(18, 4)).label("amount"),
+            )
+            .where(
+                ExpensePayer.expense_id.in_(select(payer_summary.c.expense_id)),
+                ExpensePayer.user_id != user_id,
+            )
+        )
+        b_part_splits = (
+            select(
+                literal("PARTICIPANT").label("kind"),
+                ExpenseSplit.user_id.label("ref_id"),
+                cast(literal(0), Numeric(18, 4)).label("amount"),
+            )
+            .where(
+                ExpenseSplit.expense_id.in_(select(payer_summary.c.expense_id)),
+                ExpenseSplit.user_id != user_id,
+            )
+        )
+
+        b_complex_exps = (
+            select(
+                literal("COMPLEX_EXP").label("kind"),
+                payer_summary.c.expense_id.label("ref_id"),
+                cast(literal(0), Numeric(18, 4)).label("amount"),
+            )
+            .where(
+                or_(
+                    payer_summary.c.p_cnt > 1,
+                    func.upper(payer_summary.c.currency) != dst_currency,
+                )
+            )
+        )
+
+        b_stl_sent = (
+            select(
+                literal("STL_SENT").label("kind"),
+                Settlement.recipient_id.label("ref_id"),
+                func.sum(Settlement.amount).label("amount"),
+            )
+            .where(
+                Settlement.group_id.is_(None),
+                Settlement.is_deleted == False,
+                Settlement.payer_id == user_id,
+                Settlement.recipient_id != user_id,
+                func.upper(Settlement.currency) == dst_currency,
+            )
+            .group_by(Settlement.recipient_id)
+        )
+        b_stl_recv = (
+            select(
+                literal("STL_RECV").label("kind"),
+                Settlement.payer_id.label("ref_id"),
+                func.sum(Settlement.amount).label("amount"),
+            )
+            .where(
+                Settlement.group_id.is_(None),
+                Settlement.is_deleted == False,
+                Settlement.recipient_id == user_id,
+                Settlement.payer_id != user_id,
+                func.upper(Settlement.currency) == dst_currency,
+            )
+            .group_by(Settlement.payer_id)
+        )
+
+        b_complex_stls = (
+            select(
+                literal("COMPLEX_STL").label("kind"),
+                Settlement.id.label("ref_id"),
+                cast(literal(0), Numeric(18, 4)).label("amount"),
+            )
+            .where(
+                Settlement.group_id.is_(None),
+                Settlement.is_deleted == False,
+                or_(Settlement.payer_id == user_id, Settlement.recipient_id == user_id),
+                func.upper(Settlement.currency) != dst_currency,
+            )
+        )
+
+        agg_rows = (
+            await db.execute(
+                union_all(
+                    b_owed_by_other,
+                    b_i_owe_other,
+                    b_part_payers,
+                    b_part_splits,
+                    b_complex_exps,
+                    b_stl_sent,
+                    b_stl_recv,
+                    b_complex_stls,
+                )
+            )
+        ).fetchall()
 
         counterparties: Set[str] = set()
-        shared_expenses: List[Dict[str, Any]] = []
-        for exp in expenses:
-            participant_uids = {p.user_id for p in exp.payers} | {s.user_id for s in exp.splits}
-            if user_id not in participant_uids:
+        pairwise_raw: Dict[Tuple[str, str], int] = {}
+        complex_exp_ids: List[str] = []
+        complex_stl_ids: List[str] = []
+
+        def _add_flow_minor(debtor: str, creditor: str, minor_amt: int) -> None:
+            if debtor == creditor or minor_amt <= 0:
+                return
+            key = (debtor, creditor)
+            pairwise_raw[key] = pairwise_raw.get(key, 0) + minor_amt
+
+        for kind, ref_id, raw_amt in agg_rows:
+            if not ref_id:
                 continue
-            for uid in participant_uids:
-                if uid != user_id:
-                    counterparties.add(uid)
+            if kind == "PARTICIPANT":
+                counterparties.add(ref_id)
+            elif kind == "OWED_BY_OTHER":
+                counterparties.add(ref_id)
+                dec = LedgerService._coerce_sql_decimal(raw_amt)
+                _add_flow_minor(ref_id, user_id, to_minor_units(dec, dst_currency))
+            elif kind == "I_OWE_OTHER":
+                counterparties.add(ref_id)
+                dec = LedgerService._coerce_sql_decimal(raw_amt)
+                _add_flow_minor(user_id, ref_id, to_minor_units(dec, dst_currency))
+            elif kind == "STL_SENT":
+                counterparties.add(ref_id)
+                dec = LedgerService._coerce_sql_decimal(raw_amt)
+                _add_flow_minor(ref_id, user_id, to_minor_units(dec, dst_currency))
+            elif kind == "STL_RECV":
+                counterparties.add(ref_id)
+                dec = LedgerService._coerce_sql_decimal(raw_amt)
+                _add_flow_minor(user_id, ref_id, to_minor_units(dec, dst_currency))
+            elif kind == "COMPLEX_EXP":
+                complex_exp_ids.append(ref_id)
+            elif kind == "COMPLEX_STL":
+                complex_stl_ids.append(ref_id)
 
-            exp_curr = exp.currency.upper().strip()
-            rate = LedgerService._get_verified_rate(exp_curr, dst_currency)
-            converted_total = quantize_currency(exp.total_amount * rate, dst_currency)
-            conv_payers = LedgerService._convert_allocations_preserving_total(
-                [(p.user_id, p.amount_paid) for p in exp.payers],
-                rate,
-                converted_total,
-                dst_currency,
+        if complex_exp_ids:
+            ce_stmt = (
+                select(Expense)
+                .where(Expense.id.in_(complex_exp_ids))
+                .options(selectinload(Expense.payers), selectinload(Expense.splits))
             )
-            conv_splits = LedgerService._convert_allocations_preserving_total(
-                [(s.user_id, s.owed_amount) for s in exp.splits],
-                rate,
-                converted_total,
-                dst_currency,
-            )
-            shared_expenses.append({
-                "payers": conv_payers,
-                "splits": conv_splits,
-                "total_amount": converted_total,
-            })
+            for exp in (await db.execute(ce_stmt)).scalars().all():
+                rate = LedgerService._get_verified_rate(exp.currency.upper().strip(), dst_currency)
+                converted_total = quantize_currency(exp.total_amount * rate, dst_currency)
+                if to_minor_units(converted_total, dst_currency) == 0:
+                    continue
+                conv_payers = LedgerService._convert_allocations_preserving_total(
+                    [(p.user_id, p.amount_paid) for p in exp.payers],
+                    rate,
+                    converted_total,
+                    dst_currency,
+                )
+                conv_splits = LedgerService._convert_allocations_preserving_total(
+                    [(s.user_id, s.owed_amount) for s in exp.splits],
+                    rate,
+                    converted_total,
+                    dst_currency,
+                )
+                for d_uid, c_uid, flow_minor in DebtSimplifier._allocate_expense_bilateral_flows(
+                    payers=conv_payers,
+                    splits=conv_splits,
+                    currency=dst_currency,
+                ):
+                    _add_flow_minor(d_uid, c_uid, flow_minor)
 
-        settle_stmt = select(Settlement).where(
-            Settlement.group_id.is_(None),
-            Settlement.is_deleted == False,
-            or_(Settlement.payer_id == user_id, Settlement.recipient_id == user_id),
-        )
-        settle_res = await db.execute(settle_stmt)
-        settlements = settle_res.scalars().all()
+        if complex_stl_ids:
+            cs_stmt = select(Settlement).where(Settlement.id.in_(complex_stl_ids))
+            for s in (await db.execute(cs_stmt)).scalars().all():
+                other_uid = s.recipient_id if s.payer_id == user_id else s.payer_id
+                if other_uid != user_id:
+                    counterparties.add(other_uid)
+                conv_amt = LedgerService._convert_amount(s.amount, s.currency, dst_currency)
+                _add_flow_minor(s.recipient_id, s.payer_id, to_minor_units(conv_amt, dst_currency))
 
-        settlement_records = []
-        for s in settlements:
-            other_uid = s.recipient_id if s.payer_id == user_id else s.payer_id
-            if other_uid != user_id:
-                counterparties.add(other_uid)
-            settlement_records.append({
-                "payer_id": s.payer_id,
-                "recipient_id": s.recipient_id,
-                "amount": LedgerService._convert_amount(s.amount, s.currency, dst_currency),
-            })
-
-        bilateral_list = DebtSimplifier.calculate_pairwise_bilateral_debts(
-            expense_records=shared_expenses,
-            settlement_records=settlement_records,
-            currency=dst_currency,
-        )
-
+        all_pairs: Set[Tuple[str, str]] = {
+            (min(u1, u2), max(u1, u2)) for (u1, u2) in pairwise_raw
+        }
         per_counterparty: Dict[str, Decimal] = {}
         you_are_owed = Decimal("0")
         you_owe = Decimal("0")
-        for b in bilateral_list:
-            if b.creditor_id == user_id and b.debtor_id != user_id:
-                per_counterparty[b.debtor_id] = per_counterparty.get(b.debtor_id, Decimal("0")) + b.amount
-                you_are_owed += b.amount
-            elif b.debtor_id == user_id and b.creditor_id != user_id:
-                per_counterparty[b.creditor_id] = per_counterparty.get(b.creditor_id, Decimal("0")) - b.amount
-                you_owe += b.amount
+        for u1, u2 in sorted(all_pairs):
+            net_minor = pairwise_raw.get((u1, u2), 0) - pairwise_raw.get((u2, u1), 0)
+            if net_minor == 0:
+                continue
+            debtor_id, creditor_id, abs_minor = (
+                (u1, u2, net_minor) if net_minor > 0 else (u2, u1, -net_minor)
+            )
+            amt = from_minor_units(abs_minor, dst_currency)
+            if creditor_id == user_id and debtor_id != user_id:
+                per_counterparty[debtor_id] = per_counterparty.get(debtor_id, Decimal("0")) + amt
+                you_are_owed += amt
+            elif debtor_id == user_id and creditor_id != user_id:
+                per_counterparty[creditor_id] = per_counterparty.get(creditor_id, Decimal("0")) - amt
+                you_owe += amt
 
         return (
             per_counterparty,

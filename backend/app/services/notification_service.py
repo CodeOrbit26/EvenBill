@@ -57,6 +57,7 @@ class NotificationType:
     FRIEND_REQUEST_ACCEPTED = "FRIEND_REQUEST_ACCEPTED"
     PRO_GRANTED = "PRO_GRANTED"
     ADMIN_NOTICE = "ADMIN_NOTICE"
+    HISTORICAL_IMPORT_COMPLETED = "HISTORICAL_IMPORT_COMPLETED"
 
 
 class NotificationService:
@@ -735,3 +736,44 @@ class NotificationService:
             },
             dedupe_key=dedupe_key,
         )
+
+    @classmethod
+    async def notify_historical_import_completed(
+        cls,
+        db: AsyncSession,
+        *,
+        batch_id: str,
+        group_id: str,
+        group_name: str,
+        actor: User,
+        recipient_user_ids: List[str],
+        expense_count: int,
+        payment_count: int,
+        currency: str,
+    ) -> None:
+        unique_recipients = {uid for uid in recipient_user_ids if uid and uid != actor.id}
+        if not unique_recipients:
+            return
+        body = (
+            f"{actor.full_name} imported {expense_count} historical expenses and "
+            f"{payment_count} payments into {group_name} ({currency})."
+        )
+        for uid in unique_recipients:
+            await cls.create_notification(
+                db,
+                recipient_user_id=uid,
+                actor_user_id=actor.id,
+                group_id=group_id,
+                notification_type=NotificationType.HISTORICAL_IMPORT_COMPLETED,
+                title=f"Group history imported: {group_name}",
+                body=body,
+                deep_link=f"/groups/{group_id}",
+                metadata={
+                    "batch_id": batch_id,
+                    "group_id": group_id,
+                    "expense_count": expense_count,
+                    "payment_count": payment_count,
+                    "currency": currency,
+                },
+                dedupe_key=f"hist_import:{batch_id}:{uid}",
+            )

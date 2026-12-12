@@ -427,6 +427,7 @@ class EntitlementService:
             Expense.created_by == user_id,
             Expense.is_deleted == False,
             Expense.transaction_type == "EXPENSE",
+            Expense.import_batch_id.is_(None),
             Expense.created_at >= q_start,
             Expense.created_at < q_end,
         ]

@@ -22,7 +22,7 @@ class Settlement(Base):
     )
 
     id: Mapped[str] = mapped_column(UID_TYPE, primary_key=True, default=lambda: str(uuid.uuid4()))
-    idempotency_key: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, unique=True, index=True)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, unique=True, index=True)
     group_id: Mapped[Optional[str]] = mapped_column(UID_TYPE, ForeignKey("groups.id", ondelete="CASCADE"), nullable=True, index=True)
     payer_id: Mapped[str] = mapped_column(UID_TYPE, ForeignKey("profiles.id"), nullable=False, index=True)
     recipient_id: Mapped[str] = mapped_column(UID_TYPE, ForeignKey("profiles.id"), nullable=False, index=True)
@@ -31,6 +31,10 @@ class Settlement(Base):
     payment_method: Mapped[str] = mapped_column(String(32), default="CASH", nullable=False)  # CASH, UPI, PAYPAL, VENMO, WISE, IN_APP
     transaction_reference: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    import_batch_id: Mapped[Optional[str]] = mapped_column(
+        UID_TYPE, ForeignKey("historical_import_batches.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    reconstruction_mode: Mapped[Optional[str]] = mapped_column(String(48), nullable=True)
     created_by: Mapped[str] = mapped_column(UID_TYPE, ForeignKey("profiles.id"), nullable=False)
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 

@@ -117,6 +117,9 @@ def serialize_expense(
         version=exp.version,
         created_at=exp.created_at,
         updated_at=exp.updated_at,
+        import_batch_id=exp.import_batch_id,
+        reconstruction_mode=exp.reconstruction_mode,
+        is_historical_import=bool(exp.import_batch_id),
         payers=payers_resp,
         splits=splits_resp,
         has_receipt=has_receipt

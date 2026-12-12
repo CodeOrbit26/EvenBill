@@ -30,6 +30,12 @@ from app.models.support import (
     SupportReport,
     SupportReportAttachment,
 )
+from app.models.historical_import import (
+    HistoricalImportBatch,
+    HistoricalImportRow,
+    HistoricalBalanceAdjustment,
+    HistoricalBalanceEntry,
+)
 
 __all__ = [
     "Base",
@@ -67,4 +73,8 @@ __all__ = [
     "SupportReport",
     "SupportReportAttachment",
     "AccountDeletionJob",
+    "HistoricalImportBatch",
+    "HistoricalImportRow",
+    "HistoricalBalanceAdjustment",
+    "HistoricalBalanceEntry",
 ]

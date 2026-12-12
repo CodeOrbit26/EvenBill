@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.api.deps import get_current_user
+from app.core.redis_store import shared_store
 from app.models.friendship import Friendship
 from app.models.user import User
 from app.models.group import Group, GroupMember
@@ -313,6 +314,8 @@ async def add_friend(
                 requester_id=friend.id,
             )
             await db.commit()
+            await shared_store.bump_cache_version("sync", [current_user.id, friend.id])
+            await shared_store.bump_cache_version("notif", [current_user.id, friend.id])
             effective_status = "ACCEPTED"
         else:
             effective_status = existing.status
@@ -332,6 +335,7 @@ async def add_friend(
             recipient=friend,
         )
         await db.commit()
+        await shared_store.bump_cache_version("notif", [friend.id])
         effective_status = "PENDING"
 
     item = await _build_friend_item(
@@ -417,6 +421,8 @@ async def accept_friend_request(
             requester_id=requester.id,
         )
         await db.commit()
+        await shared_store.bump_cache_version("sync", [current_user.id, requester.id])
+        await shared_store.bump_cache_version("notif", [current_user.id, requester.id])
 
     item = await _build_friend_item(
         db,
@@ -444,6 +450,8 @@ async def decline_friend_request(
             detail="Friend request not found.",
         )
     if row.status == "PENDING":
+        other_uid = row.user_id if row.friend_id == current_user.id else row.friend_id
         await db.delete(row)
         await db.commit()
+        await shared_store.bump_cache_version("notif", [current_user.id, other_uid])
     return APIResponse(data={"declined": True})

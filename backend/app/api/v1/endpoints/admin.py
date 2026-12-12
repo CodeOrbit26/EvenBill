@@ -33,6 +33,7 @@ from app.schemas.admin import (
 )
 from app.schemas.common import APIResponse
 from app.services.admin_service import AdminService
+from app.services.push_service import PushService
 from app.services.voice_diagnostics import run_gemini_network_diagnostics
 
 router = APIRouter(
@@ -364,4 +365,26 @@ async def get_admin_voice_diagnostics(
     """Super-Admin read-only Render network, IPv4/IPv6 geolocation, and Gemini Live/REST probe."""
     _ = admin_user
     data = await run_gemini_network_diagnostics()
+    return APIResponse(data=data)
+
+
+@router.get(
+    "/notifications/push-diagnostics",
+    dependencies=[
+        Depends(
+            rate_limit(
+                max_requests=15,
+                window_seconds=60,
+                scope="admin_push_diagnostics",
+            )
+        )
+    ],
+)
+async def get_admin_push_diagnostics(
+    admin_user: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Super-Admin-only zero-secret Firebase Admin SDK & FCM diagnostics."""
+    _ = admin_user
+    data = await PushService.get_admin_push_diagnostics(db)
     return APIResponse(data=data)

@@ -136,6 +136,9 @@ class ExpenseResponse(BaseModel):
     version: int = 1
     created_at: datetime
     updated_at: Optional[datetime] = None
+    import_batch_id: Optional[str] = None
+    reconstruction_mode: Optional[str] = None
+    is_historical_import: bool = False
     payers: List[PayerResponse] = []
     splits: List[SplitResponse] = []
     has_receipt: bool = False

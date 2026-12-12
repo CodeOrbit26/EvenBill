@@ -182,6 +182,37 @@ async def list_settlement_partners(
     return APIResponse(data=items)
 
 
+def serialize_settlement(
+    s: Settlement,
+    *,
+    user_names: Optional[dict[str, str]] = None,
+) -> SettlementResponse:
+    payer_name = (user_names.get(s.payer_id) if user_names else None) or (
+        s.payer.full_name if s.__dict__.get("payer") else None
+    )
+    recipient_name = (user_names.get(s.recipient_id) if user_names else None) or (
+        s.recipient.full_name if s.__dict__.get("recipient") else None
+    )
+    return SettlementResponse(
+        id=s.id,
+        idempotency_key=s.idempotency_key,
+        group_id=s.group_id,
+        payer_id=s.payer_id,
+        payer_name=payer_name,
+        recipient_id=s.recipient_id,
+        recipient_name=recipient_name,
+        amount=s.amount,
+        currency=s.currency,
+        payment_method=s.payment_method,
+        transaction_reference=s.transaction_reference,
+        notes=s.notes,
+        import_batch_id=s.import_batch_id,
+        reconstruction_mode=s.reconstruction_mode,
+        is_historical_import=bool(s.import_batch_id),
+        settled_at=s.settled_at,
+    )
+
+
 @router.post("/", response_model=APIResponse[SettlementResponse], status_code=status.HTTP_201_CREATED)
 async def create_settlement(
     data: SettlementCreate,
@@ -202,21 +233,7 @@ async def create_settlement(
     res = await db.execute(stmt)
     loaded = res.scalar_one()
 
-    resp = SettlementResponse(
-        id=loaded.id,
-        group_id=loaded.group_id,
-        payer_id=loaded.payer_id,
-        payer_name=loaded.payer.full_name if loaded.payer else None,
-        recipient_id=loaded.recipient_id,
-        recipient_name=loaded.recipient.full_name if loaded.recipient else None,
-        amount=loaded.amount,
-        currency=loaded.currency,
-        payment_method=loaded.payment_method,
-        transaction_reference=loaded.transaction_reference,
-        notes=loaded.notes,
-        settled_at=loaded.settled_at
-    )
-    return APIResponse(data=resp)
+    return APIResponse(data=serialize_settlement(loaded))
 
 
 @router.get("/group/{group_id}", response_model=APIResponse[List[SettlementResponse]])
@@ -246,21 +263,4 @@ async def list_group_settlements(
     res = await db.execute(stmt)
     settlements = res.scalars().all()
 
-    resp_list = [
-        SettlementResponse(
-            id=s.id,
-            group_id=s.group_id,
-            payer_id=s.payer_id,
-            payer_name=s.payer.full_name if s.payer else None,
-            recipient_id=s.recipient_id,
-            recipient_name=s.recipient.full_name if s.recipient else None,
-            amount=s.amount,
-            currency=s.currency,
-            payment_method=s.payment_method,
-            transaction_reference=s.transaction_reference,
-            notes=s.notes,
-            settled_at=s.settled_at
-        )
-        for s in settlements
-    ]
-    return APIResponse(data=resp_list)
+    return APIResponse(data=[serialize_settlement(s) for s in settlements])

@@ -900,6 +900,8 @@ class AdminService:
             is_lifetime=is_lifetime,
         )
         await db.commit()
+        from app.core.redis_store import shared_store
+        await shared_store.bump_cache_version("notif", [target_user.id])
 
         sub_detail = await cls.get_user_subscription_detail(db, target_user.id)
         return AdminSubscriptionActionResponse(
@@ -1071,6 +1073,8 @@ class AdminService:
             dedupe_suffix=audit_log.id,
         )
         await db.commit()
+        from app.core.redis_store import shared_store
+        await shared_store.bump_cache_version("notif", [target_user.id])
 
         sub_detail = await cls.get_user_subscription_detail(db, target_user.id)
         return AdminSubscriptionActionResponse(

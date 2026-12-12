@@ -6,7 +6,7 @@ import uuid
 import secrets
 from datetime import datetime, timezone, timedelta
 from typing import Optional
-from sqlalchemy import String, Boolean, DateTime, ForeignKey, UniqueConstraint, Text, Index
+from sqlalchemy import String, Boolean, DateTime, ForeignKey, UniqueConstraint, Text, Index, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.session import Base, UID_TYPE
 
@@ -75,6 +75,7 @@ class GroupInvitation(Base):
     __tablename__ = "invitations"
     __table_args__ = (
         Index("ix_invitations_email_status", "email", "status"),
+        Index("ix_invitations_lower_email_status", text("lower(email)"), "status"),
         Index("ix_invitations_group_status", "group_id", "status"),
     )
 

@@ -122,6 +122,8 @@ async def update_user_profile(
 
     await db.commit()
     await db.refresh(current_user)
+    from app.core.redis_store import shared_store
+    await shared_store.bump_cache_version("sync", [current_user.id])
 
     return APIResponse(data=build_user_response(current_user))
 

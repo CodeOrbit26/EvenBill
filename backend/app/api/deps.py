@@ -5,6 +5,7 @@ Handles token extraction, Supabase JWKS cryptographic verification, and user res
 
 from datetime import datetime, timezone
 import hashlib
+import time
 from typing import AsyncGenerator, List, Optional
 import logging
 from fastapi import Depends, HTTPException, status
@@ -14,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
+from app.core.logging import get_request_timing, record_timing_auth
 from app.core.supabase_jwt import SupabaseJWTVerifier
 from app.db.session import get_db
 from app.models.notification_preference import NotificationPreference
@@ -185,7 +187,12 @@ async def authenticate_user_from_token(
     Validates a raw JWT Bearer token and resolves the active authenticated User.
     Shared across both HTTP REST endpoints and authenticated WebSocket streams.
     """
+    auth_start_ns = time.perf_counter_ns()
+    timing_ctx = get_request_timing()
+    sql_ms_before = timing_ctx.sql_ms if timing_ctx else 0.0
+
     payload = await SupabaseJWTVerifier.verify_token_async(token)
+    jwt_verify_ms = (time.perf_counter_ns() - auth_start_ns) / 1_000_000
 
     # Reject refresh tokens presented as access tokens
     if payload.get("type") == "refresh":
@@ -382,7 +389,13 @@ async def authenticate_user_from_token(
                 async with db.begin_nested():
                     db.add(new_user)
                     await db.flush()
+                    if new_user.is_verified:
+                        from app.services.notification_service import NotificationService
+                        await NotificationService.materialize_pending_invitation_notifications(db, new_user)
                 await db.commit()
+                if new_user.is_verified:
+                    from app.core.redis_store import shared_store
+                    await shared_store.bump_cache_version("notif", [new_user.id])
             except IntegrityError:
                 await db.rollback()
                 # Check if a concurrent request created the colliding email under a different UUID
@@ -459,6 +472,8 @@ async def authenticate_user_from_token(
         if verified_for_sync and not user.is_verified and user.email.lower().strip() == clean_token_email:
             user.is_verified = True
             needs_sync = True
+            from app.services.notification_service import NotificationService
+            await NotificationService.materialize_pending_invitation_notifications(db, user)
         if clean_google_avatar and user.google_avatar_url != clean_google_avatar:
             user.google_avatar_url = clean_google_avatar
             needs_sync = True
@@ -470,6 +485,9 @@ async def authenticate_user_from_token(
             needs_sync = True
         if needs_sync:
             await db.commit()
+            from app.core.redis_store import shared_store
+            await shared_store.bump_cache_version("notif", [user.id])
+            await shared_store.bump_cache_version("sync", [user.id])
             reloaded = await _load_user_with_claims(db, user_id)
             if reloaded is not None:
                 user = reloaded
@@ -528,6 +546,9 @@ async def authenticate_user_from_token(
         token_exp=token_exp,
     )
     setattr(user, "_is_super_admin", is_user_super_admin(user))
+    auth_total_ms = (time.perf_counter_ns() - auth_start_ns) / 1_000_000
+    auth_db_ms = max(0.0, (timing_ctx.sql_ms - sql_ms_before) if timing_ctx else 0.0)
+    record_timing_auth(auth_total_ms, jwt_verify_ms=jwt_verify_ms, auth_db_ms=auth_db_ms)
     return user
 
 

@@ -4,11 +4,12 @@ EvenBill Group Pydantic Schemas
 
 import re
 from typing import Any, List, Optional
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from pydantic import BaseModel, Field, ConfigDict, EmailStr, field_validator
 
 from app.schemas.expense import ExpenseResponse
+from app.schemas.settlement import SettlementResponse
 
 
 ALLOWED_GROUP_ICON_KEYS = {
@@ -234,9 +235,57 @@ class GroupInvitationResponse(BaseModel):
     group_name: Optional[str] = None
     group_type: Optional[str] = None
     base_currency: Optional[str] = None
+    invite_code: Optional[str] = None
+    invite_link: Optional[str] = None
+    email_delivered: Optional[bool] = None
+    email_delivery_status: Optional[str] = None
+    email_delivery_message: Optional[str] = None
     status: str  # PENDING, ACCEPTED, EXPIRED, REVOKED
     created_at: datetime
     expires_at: datetime
+
+
+class GroupJoinPreviewResponse(BaseModel):
+    group_id: str
+    group_name: str
+    group_type: str
+    base_currency: str
+    invite_code: str
+    member_count: int
+    inviter_name: Optional[str] = None
+    already_member: bool = False
+    can_join: bool = True
+    invitation_status: str = "VALID"  # VALID | ALREADY_MEMBER | EXPIRED | REVOKED | ACCEPTED | EMAIL_MISMATCH | EMAIL_UNVERIFIED
+    invitation_id: Optional[str] = None
+    expires_at: Optional[datetime] = None
+    message: str
+
+
+class HistoricalAdjustmentEntryResponse(BaseModel):
+    user_id: str
+    full_name: str
+    net_amount: Decimal
+
+
+class HistoricalAdjustmentResponse(BaseModel):
+    id: str
+    idempotency_key: Optional[str] = None
+    batch_id: Optional[str] = None
+    group_id: str
+    created_by: str
+    creator_name: Optional[str] = None
+    description: str
+    category: str
+    original_amount: Decimal
+    currency: str
+    base_currency_amount: Decimal
+    exchange_rate: Decimal
+    adjustment_date: date
+    source_provider: str = "SPLITWISE_CSV"
+    notes: Optional[str] = None
+    is_historical_import: bool = True
+    created_at: datetime
+    entries: List[HistoricalAdjustmentEntryResponse] = []
 
 
 class GroupDashboardResponse(BaseModel):
@@ -244,6 +293,10 @@ class GroupDashboardResponse(BaseModel):
     expenses: List[ExpenseResponse] = []
     has_more_expenses: bool = False
     pending_invitations: List[GroupInvitationResponse] = []
+    settlements: List[SettlementResponse] = []
+    historical_adjustments: List[HistoricalAdjustmentResponse] = []
+    settlement_count: int = 0
+    total_settlements_amount: Decimal = Decimal("0")
 
 
 GroupMemberResponse.model_rebuild()

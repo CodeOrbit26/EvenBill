@@ -275,7 +275,8 @@ class DebtSimplifier:
     def calculate_pairwise_bilateral_debts(
         expense_records: List[Dict],
         settlement_records: List[Dict],
-        currency: str
+        currency: str,
+        historical_adjustments: Optional[List[Dict]] = None,
     ) -> List[BilateralDebt]:
         """
         Calculates exact bilateral pairwise debts without simplification.
@@ -308,6 +309,19 @@ class DebtSimplifier:
             for d_uid, c_uid, flow_minor in DebtSimplifier._allocate_expense_bilateral_flows(
                 payers=exp["payers"],
                 splits=exp["splits"],
+                currency=currency,
+            ):
+                add_raw_debt(debtor=d_uid, creditor=c_uid, minor_amt=flow_minor)
+
+        for adj in (historical_adjustments or ()):
+            entries = adj.get("entries") or ()
+            pos_flows = [(uid, net) for uid, net in entries if net > Decimal("0")]
+            neg_flows = [(uid, -net) for uid, net in entries if net < Decimal("0")]
+            if not pos_flows or not neg_flows:
+                continue
+            for d_uid, c_uid, flow_minor in DebtSimplifier._allocate_expense_bilateral_flows(
+                payers=pos_flows,
+                splits=neg_flows,
                 currency=currency,
             ):
                 add_raw_debt(debtor=d_uid, creditor=c_uid, minor_amt=flow_minor)
@@ -362,7 +376,8 @@ class DebtSimplifier:
         payers: List[Tuple[str, Decimal]],
         splits: List[Tuple[str, Decimal]],
         settlements: List[Tuple[str, str, Decimal]],
-        currency: str
+        currency: str,
+        historical_adjustments: Optional[List[Tuple[str, Decimal]]] = None,
     ) -> Dict[str, Decimal]:
         """
         Calculates the net balance for each user in a group:
@@ -370,6 +385,7 @@ class DebtSimplifier:
             - (Sum of amounts owed in expense splits)
             + (Settlements paid out as payer)
             - (Settlements received as recipient)
+            + (Audited historical balance adjustment signed net entries)
         """
         balances: Dict[str, Decimal] = {}
 
@@ -385,6 +401,9 @@ class DebtSimplifier:
         for payer_id, recipient_id, amt in settlements:
             add(payer_id, amt)
             add(recipient_id, -amt)
+
+        for uid, net_amt in (historical_adjustments or ()):
+            add(uid, net_amt)
 
         return {
             uid: quantize_currency(amt, currency)

@@ -37,4 +37,7 @@ class SettlementResponse(BaseModel):
     payment_method: str
     transaction_reference: Optional[str] = None
     notes: Optional[str] = None
+    import_batch_id: Optional[str] = None
+    reconstruction_mode: Optional[str] = None
+    is_historical_import: bool = False
     settled_at: datetime

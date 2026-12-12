@@ -6,14 +6,18 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional, Set
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select, text
+from pydantic import TypeAdapter
+from sqlalchemy import and_, exists, func, select, text
 from sqlalchemy.exc import IntegrityError, DBAPIError
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.api.v1.endpoints.expenses import serialize_expense
+from app.api.v1.endpoints.settlements import serialize_settlement
+from app.core.config import settings
 from app.core.rate_limit import rate_limit
+from app.core.redis_store import shared_store
 from app.core.security import SecurityUtils
 from app.db.session import get_db
 from app.models.expense import Expense, Receipt
@@ -28,6 +32,7 @@ from app.schemas.group import (
     GroupDetailResponse,
     GroupInvitationCreate,
     GroupInvitationResponse,
+    GroupJoinPreviewResponse,
     GroupMemberAdd,
     GroupMemberResolveRequest,
     GroupMemberResolveResponse,
@@ -35,13 +40,36 @@ from app.schemas.group import (
     GroupOwnershipTransferRequest,
     GroupResponse,
     GroupUpdate,
+    HistoricalAdjustmentEntryResponse,
+    HistoricalAdjustmentResponse,
     NetBalanceItem,
     SimplifiedDebtItem,
 )
+from app.services.email_service import EmailService
 from app.services.ledger_service import LedgerService
 from app.services.notification_service import NotificationService
 
 router = APIRouter(prefix="/groups", tags=["Groups"])
+_GROUP_LIST_ADAPTER = TypeAdapter(List[GroupResponse])
+
+
+async def _invalidate_group_sync_and_notif_cache(
+    db: AsyncSession,
+    group_id: Optional[str],
+    *,
+    extra_user_ids: Set[str] | tuple[str, ...] = (),
+    bump_notif: bool = True,
+) -> None:
+    affected: Set[str] = {str(uid) for uid in extra_user_ids if uid}
+    if group_id:
+        gm_res = await db.execute(
+            select(GroupMember.user_id).where(GroupMember.group_id == group_id)
+        )
+        affected.update(row[0] for row in gm_res.fetchall() if row[0])
+    if affected:
+        await shared_store.bump_cache_version("sync", affected)
+        if bump_notif:
+            await shared_store.bump_cache_version("notif", affected)
 
 
 def _build_group_response(
@@ -116,7 +144,19 @@ def _serialize_invitation(
     group_name: Optional[str] = None,
     group_type: Optional[str] = None,
     base_currency: Optional[str] = None,
+    invite_code: Optional[str] = None,
+    email_delivered: Optional[bool] = None,
+    email_delivery_status: Optional[str] = None,
+    email_delivery_message: Optional[str] = None,
 ) -> GroupInvitationResponse:
+    resolved_code = invite_code or (
+        inv.group.invite_code if getattr(inv, "group", None) else None
+    )
+    resolved_link = (
+        EmailService.build_group_invite_url(invite_code=resolved_code)
+        if resolved_code
+        else None
+    )
     return GroupInvitationResponse(
         id=inv.id,
         group_id=inv.group_id,
@@ -126,6 +166,11 @@ def _serialize_invitation(
         group_name=group_name or (inv.group.name if getattr(inv, "group", None) else None),
         group_type=group_type or (inv.group.group_type if getattr(inv, "group", None) else None),
         base_currency=base_currency or (inv.group.base_currency if getattr(inv, "group", None) else None),
+        invite_code=resolved_code,
+        invite_link=resolved_link,
+        email_delivered=email_delivered,
+        email_delivery_status=email_delivery_status,
+        email_delivery_message=email_delivery_message,
         status=status_override or inv.status,
         created_at=inv.created_at,
         expires_at=inv.expires_at,
@@ -167,6 +212,7 @@ async def create_group(
     db.add(member)
     await db.commit()
     await db.refresh(group)
+    await shared_store.bump_cache_version("sync", [current_user.id])
 
     return APIResponse(data=_build_group_response(group, member_count=1))
 
@@ -177,33 +223,63 @@ async def list_groups(
     db: AsyncSession = Depends(get_db),
 ):
     """Fetch all non-archived groups where the authenticated user is an active member."""
+    cache_ver, cached_raw = (
+        await shared_store.get_versioned_json("sync", current_user.id, "groups:list")
+        if settings.SYNC_CACHE_TTL_SECONDS > 0
+        else ("0", None)
+    )
+    if cached_raw:
+        return APIResponse(data=_GROUP_LIST_ADAPTER.validate_json(cached_raw))
+
+    my_group_ids_sq = select(GroupMember.group_id).where(
+        GroupMember.user_id == current_user.id,
+        GroupMember.is_active == True,
+    )
     stmt = (
-        select(Group)
-        .join(GroupMember, GroupMember.group_id == Group.id)
-        .where(
-            GroupMember.user_id == current_user.id,
-            GroupMember.is_active == True,
-            Group.is_archived == False,
+        select(Group, GroupMember.user_id)
+        .join(
+            GroupMember,
+            and_(GroupMember.group_id == Group.id, GroupMember.is_active == True),
         )
-        .options(selectinload(Group.members))
+        .where(Group.id.in_(my_group_ids_sq), Group.is_archived == False)
         .order_by(Group.created_at.desc())
     )
     result = await db.execute(stmt)
-    groups = result.scalars().all()
+    groups_by_id: Dict[str, Group] = {}
+    groups: List[Group] = []
+    member_ids_by_group: Dict[str, Set[str]] = {}
+    for g, mem_uid in result.fetchall():
+        if g.id not in groups_by_id:
+            groups_by_id[g.id] = g
+            groups.append(g)
+        member_ids_by_group.setdefault(g.id, set()).add(mem_uid)
 
-    batch_balances = await LedgerService.get_groups_net_balances_batch(db, list(groups))
+    batch_balances = await LedgerService.get_groups_net_balances_batch(
+        db,
+        groups,
+        preloaded_member_ids=member_ids_by_group,
+    )
 
     resp_list: List[GroupResponse] = []
     for g in groups:
         net_bals, _ = batch_balances.get(g.id, ({}, g.base_currency))
         my_net = net_bals.get(current_user.id, Decimal("0"))
-        active_member_count = sum(1 for m in g.members if m.is_active)
+        active_member_count = len(member_ids_by_group.get(g.id, ()))
         resp_list.append(
             _build_group_response(
                 g,
                 member_count=active_member_count,
                 net_balance=my_net,
             )
+        )
+    if settings.SYNC_CACHE_TTL_SECONDS > 0:
+        await shared_store.set_versioned_json(
+            "sync",
+            current_user.id,
+            cache_ver,
+            "groups:list",
+            _GROUP_LIST_ADAPTER.dump_json(resp_list).decode("utf-8"),
+            ttl_seconds=settings.SYNC_CACHE_TTL_SECONDS,
         )
     return APIResponse(data=resp_list)
 
@@ -216,9 +292,6 @@ async def list_my_pending_invitations(
     """Lists active pending group invitations addressed to the authenticated verified user's email."""
     if not current_user.is_verified or current_user.email.endswith("@member.evenbill.local"):
         return APIResponse(data=[])
-
-    if await NotificationService.materialize_pending_invitation_notifications(db, current_user):
-        await db.commit()
 
     now = datetime.now(timezone.utc)
     stmt = (
@@ -255,13 +328,22 @@ async def _load_authorized_group(
     current_user: User,
 ) -> Group:
     """Loads [group_id] with member profiles in one query and verifies active membership."""
+    from app.models.historical_import import HistoricalBalanceAdjustment
+
+    has_adj_expr = exists().where(
+        HistoricalBalanceAdjustment.group_id == Group.id,
+        HistoricalBalanceAdjustment.is_deleted == False,
+    )
     stmt = (
-        select(Group)
+        select(Group, has_adj_expr.label("has_historical_adjustments"))
         .where(Group.id == group_id)
         .options(joinedload(Group.members).joinedload(GroupMember.user))
     )
     result = await db.execute(stmt)
-    group = result.unique().scalar_one_or_none()
+    row = result.unique().one_or_none()
+    group = row[0] if row else None
+    if group is not None:
+        setattr(group, "_has_historical_adjustments", bool(row[1]))
 
     is_active_member = bool(
         group
@@ -391,7 +473,9 @@ async def get_group_dashboard(
         expense_count,
         page_expenses,
         has_more_expenses,
-    ) = await LedgerService.get_group_dashboard_bundle(
+        settlements,
+        historical_adjustments,
+    ) = await LedgerService.get_group_full_dashboard_bundle(
         db,
         group_id,
         preloaded_group=group,
@@ -433,6 +517,13 @@ async def get_group_dashboard(
             required_uids.add(p.user_id)
         for s in exp.splits or []:
             required_uids.add(s.user_id)
+    for stl in settlements:
+        required_uids.add(stl.payer_id)
+        required_uids.add(stl.recipient_id)
+    for adj in historical_adjustments:
+        required_uids.add(adj.created_by)
+        for e in adj.entries or []:
+            required_uids.add(e.user_id)
     for inv in pending_invitations:
         required_uids.add(inv.invited_by)
     await _resolve_missing_user_names(db, user_names, required_uids)
@@ -458,6 +549,45 @@ async def get_group_dashboard(
         for exp in page_expenses
     ]
 
+    settlement_items = [
+        serialize_settlement(stl, user_names=user_names) for stl in settlements
+    ]
+    total_settlements_amount = sum(
+        (LedgerService._convert_amount(stl.amount, stl.currency, currency) for stl in settlements),
+        Decimal("0"),
+    )
+
+    adjustment_items = [
+        HistoricalAdjustmentResponse(
+            id=adj.id,
+            idempotency_key=adj.idempotency_key,
+            batch_id=adj.batch_id,
+            group_id=adj.group_id,
+            created_by=adj.created_by,
+            creator_name=user_names.get(adj.created_by, "User"),
+            description=adj.description,
+            category=adj.category,
+            original_amount=adj.original_amount,
+            currency=adj.currency,
+            base_currency_amount=adj.base_currency_amount,
+            exchange_rate=adj.exchange_rate,
+            adjustment_date=adj.adjustment_date,
+            source_provider=adj.source_provider,
+            notes=adj.notes,
+            is_historical_import=True,
+            created_at=adj.created_at,
+            entries=[
+                HistoricalAdjustmentEntryResponse(
+                    user_id=entry.user_id,
+                    full_name=user_names.get(entry.user_id, "User"),
+                    net_amount=entry.net_amount,
+                )
+                for entry in (adj.entries or ())
+            ],
+        )
+        for adj in historical_adjustments
+    ]
+
     invitation_items = [
         _serialize_invitation(
             inv,
@@ -475,6 +605,10 @@ async def get_group_dashboard(
             expenses=expense_items,
             has_more_expenses=has_more_expenses,
             pending_invitations=invitation_items,
+            settlements=settlement_items,
+            historical_adjustments=adjustment_items,
+            settlement_count=len(settlement_items),
+            total_settlements_amount=total_settlements_amount,
         )
     )
 
@@ -517,9 +651,181 @@ async def get_group_details(
     )
 
 
+async def _validate_token_invitation_state(
+    db: AsyncSession,
+    *,
+    group: Group,
+    invite_token: str,
+    current_user: User,
+    already_member: bool,
+) -> tuple[GroupInvitation, str, str, bool, int]:
+    """
+    Validates a personal GroupInvitation.token bound to [group] for [current_user].
+    Returns (invitation, status_code_str, message, can_join, http_status_if_rejected).
+    """
+    inv = (
+        await db.execute(
+            select(GroupInvitation)
+            .where(
+                GroupInvitation.token == invite_token.strip(),
+                GroupInvitation.group_id == group.id,
+            )
+            .options(joinedload(GroupInvitation.inviter))
+        )
+    ).scalar_one_or_none()
+    if not inv:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Invalid or expired invitation link.",
+        )
+
+    now = datetime.now(timezone.utc)
+    if inv.status == "REVOKED":
+        return inv, "REVOKED", "This invitation has been revoked.", False, status.HTTP_400_BAD_REQUEST
+    if inv.status == "ACCEPTED":
+        if already_member:
+            return inv, "ALREADY_MEMBER", f"You are already a member of {group.name}.", True, status.HTTP_409_CONFLICT
+        return inv, "ACCEPTED", "This invitation has already been used.", False, status.HTTP_409_CONFLICT
+    if _is_invitation_expired(inv, now):
+        if inv.status != "EXPIRED":
+            inv.status = "EXPIRED"
+            await db.commit()
+        return inv, "EXPIRED", "This invitation has expired.", False, status.HTTP_400_BAD_REQUEST
+
+    if current_user.email.lower().strip() != inv.email.lower().strip():
+        return (
+            inv,
+            "EMAIL_MISMATCH",
+            "This invitation was issued to a different email address.",
+            False,
+            status.HTTP_403_FORBIDDEN,
+        )
+    if not current_user.is_verified:
+        return (
+            inv,
+            "EMAIL_UNVERIFIED",
+            "Please verify your email address before accepting this invitation.",
+            False,
+            status.HTTP_403_FORBIDDEN,
+        )
+    if already_member:
+        return inv, "ALREADY_MEMBER", f"You are already a member of {group.name}.", True, status.HTTP_409_CONFLICT
+    return inv, "VALID", f"You have been invited to join {group.name}.", True, status.HTTP_200_OK
+
+
+@router.get(
+    "/join/{invite_code}/preview",
+    response_model=APIResponse[GroupJoinPreviewResponse],
+    dependencies=[Depends(rate_limit(max_requests=30, window_seconds=60, scope="group_join_preview"))],
+)
+async def preview_group_join_by_code(
+    invite_code: str,
+    invite_token: Optional[str] = Query(default=None, max_length=128),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Returns verified preview metadata for an invite link/code before joining."""
+    clean_code = invite_code.upper().strip()
+    group = (
+        await db.execute(
+            select(Group).where(Group.invite_code == clean_code, Group.is_archived == False)
+        )
+    ).scalar_one_or_none()
+    if not group:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invalid or expired invite code")
+
+    active_mem = (
+        await db.execute(
+            select(GroupMember).where(
+                GroupMember.group_id == group.id,
+                GroupMember.user_id == current_user.id,
+                GroupMember.is_active == True,
+            )
+        )
+    ).scalar_one_or_none()
+    already_member = active_mem is not None
+
+    member_count = int(
+        (
+            await db.execute(
+                select(func.count())
+                .select_from(GroupMember)
+                .where(
+                    GroupMember.group_id == group.id,
+                    GroupMember.is_active == True,
+                )
+            )
+        ).scalar()
+        or 0
+    )
+
+    creator_res = await db.execute(select(User.full_name).where(User.id == group.created_by))
+    inviter_name = creator_res.scalar_one_or_none()
+
+    inv_status = "ALREADY_MEMBER" if already_member else "VALID"
+    can_join = True
+    message = (
+        f"You are already a member of {group.name}."
+        if already_member
+        else f"Join {group.name} to track and split shared expenses."
+    )
+    invitation_id: Optional[str] = None
+    expires_at: Optional[datetime] = None
+
+    if invite_token and invite_token.strip():
+        inv, inv_status, message, can_join, _ = await _validate_token_invitation_state(
+            db,
+            group=group,
+            invite_token=invite_token,
+            current_user=current_user,
+            already_member=already_member,
+        )
+        invitation_id = inv.id
+        expires_at = inv.expires_at
+        if inv.inviter and inv.inviter.full_name:
+            inviter_name = inv.inviter.full_name
+    elif current_user.is_verified and current_user.email and not already_member:
+        matched = (
+            await db.execute(
+                select(GroupInvitation)
+                .where(
+                    GroupInvitation.group_id == group.id,
+                    func.lower(GroupInvitation.email) == current_user.email.lower().strip(),
+                    GroupInvitation.status == "PENDING",
+                )
+                .options(joinedload(GroupInvitation.inviter))
+            )
+        ).scalar_one_or_none()
+        if matched and not _is_invitation_expired(matched, datetime.now(timezone.utc)):
+            invitation_id = matched.id
+            expires_at = matched.expires_at
+            if matched.inviter and matched.inviter.full_name:
+                inviter_name = matched.inviter.full_name
+
+    return APIResponse(
+        data=GroupJoinPreviewResponse(
+            group_id=group.id,
+            group_name=group.name,
+            group_type=group.group_type,
+            base_currency=group.base_currency,
+            invite_code=group.invite_code,
+            member_count=member_count,
+            inviter_name=inviter_name,
+            already_member=already_member,
+            can_join=can_join,
+            invitation_status=inv_status,
+            invitation_id=invitation_id,
+            expires_at=expires_at,
+            message=message,
+        )
+    )
+
+
 @router.post("/join/{invite_code}", response_model=APIResponse[GroupResponse])
 async def join_group_by_code(
     invite_code: str,
+    invite_token: Optional[str] = Query(default=None, max_length=128),
+    idempotent: bool = Query(default=False),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -535,9 +841,39 @@ async def join_group_by_code(
     )
     mem_res = await db.execute(mem_stmt)
     existing_member = mem_res.scalar_one_or_none()
+    already_active = bool(existing_member and existing_member.is_active)
+
+    token_inv: Optional[GroupInvitation] = None
+    if invite_token and invite_token.strip():
+        token_inv, inv_status, inv_msg, can_join, http_err = await _validate_token_invitation_state(
+            db,
+            group=group,
+            invite_token=invite_token,
+            current_user=current_user,
+            already_member=already_active,
+        )
+        if not can_join:
+            raise HTTPException(status_code=http_err, detail=inv_msg)
+
+    if already_active:
+        if idempotent:
+            net_bals, _, _, _ = await LedgerService.get_group_balances(db, group.id)
+            members_res = await db.execute(
+                select(GroupMember).where(
+                    GroupMember.group_id == group.id,
+                    GroupMember.is_active == True,
+                )
+            )
+            return APIResponse(
+                data=_build_group_response(
+                    group,
+                    member_count=len(members_res.scalars().all()),
+                    net_balance=net_bals.get(current_user.id, Decimal("0")),
+                )
+            )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="You are already a member of this group")
+
     if existing_member:
-        if existing_member.is_active:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="You are already a member of this group")
         existing_member.is_active = True
     else:
         db.add(
@@ -549,8 +885,10 @@ async def join_group_by_code(
         )
 
     # Mark matching pending email invitation accepted when verified user joins
-    matched_inv: Optional[GroupInvitation] = None
-    if current_user.is_verified and current_user.email:
+    matched_inv: Optional[GroupInvitation] = token_inv
+    if matched_inv is not None:
+        matched_inv.status = "ACCEPTED"
+    elif current_user.is_verified and current_user.email:
         inv_res = await db.execute(
             select(GroupInvitation).where(
                 GroupInvitation.group_id == group.id,
@@ -562,6 +900,19 @@ async def join_group_by_code(
         if matched_inv:
             matched_inv.status = "ACCEPTED"
 
+    if matched_inv is not None:
+        notif_res = await db.execute(
+            select(Notification).where(
+                Notification.recipient_user_id == current_user.id,
+                Notification.invitation_id == matched_inv.id,
+                Notification.is_read == False,
+            )
+        )
+        now_utc = datetime.now(timezone.utc)
+        for n in notif_res.scalars().all():
+            n.is_read = True
+            n.read_at = now_utc
+
     try:
         await db.flush()
         await NotificationService.notify_invitation_accepted(
@@ -571,6 +922,9 @@ async def join_group_by_code(
             accepted_user=current_user,
         )
         await db.commit()
+        await _invalidate_group_sync_and_notif_cache(
+            db, group.id, extra_user_ids=(current_user.id,)
+        )
     except (IntegrityError, DBAPIError):
         await db.rollback()
         raise HTTPException(
@@ -773,6 +1127,9 @@ async def add_group_member(
             )
             await db.commit()
             await db.refresh(member_row)
+            await _invalidate_group_sync_and_notif_cache(
+                db, group.id, extra_user_ids=(target_user.id, current_user.id)
+            )
         except (IntegrityError, DBAPIError):
             await db.rollback()
             raise HTTPException(
@@ -810,6 +1167,23 @@ async def add_group_member(
         )
     await db.commit()
     await db.refresh(invitation)
+    delivery = await EmailService.send_group_invitation(
+        recipient=clean_email,
+        inviter_name=current_user.full_name,
+        group_name=group.name,
+        invite_code=group.invite_code,
+        invite_url=EmailService.build_group_invite_url(
+            invite_code=group.invite_code,
+            invite_token=invitation.token,
+        ),
+        expires_at=invitation.expires_at,
+    )
+    invited_user = await _find_verified_user_by_email(db, clean_email)
+    await _invalidate_group_sync_and_notif_cache(
+        db,
+        group.id,
+        extra_user_ids=((invited_user.id,) if invited_user else ()),
+    )
 
     inv_resp = _serialize_invitation(
         invitation,
@@ -817,6 +1191,10 @@ async def add_group_member(
         group_name=group.name,
         group_type=group.group_type,
         base_currency=group.base_currency,
+        invite_code=group.invite_code,
+        email_delivered=delivery.delivered,
+        email_delivery_status=delivery.status,
+        email_delivery_message=delivery.message,
     )
     return APIResponse(
         data=GroupMemberResponse(
@@ -829,7 +1207,11 @@ async def add_group_member(
             joined_at=None,
             membership_status="INVITATION_PENDING",
             invitation=inv_resp,
-            message="Invitation sent. They can accept and join after verifying or registering this email.",
+            message=(
+                f"Invitation email sent to {clean_email}."
+                if delivery.delivered
+                else "Pending invitation created. Share the group invite link or code so they can join."
+            ),
         )
     )
 
@@ -898,6 +1280,9 @@ async def transfer_group_ownership(
 
     caller_mem.role = data.demote_current_owner_to
     await db.commit()
+    await _invalidate_group_sync_and_notif_cache(
+        db, group_id, extra_user_ids=(current_user.id, data.new_owner_user_id), bump_notif=False
+    )
     return APIResponse(
         data={
             "transferred": True,
@@ -1001,6 +1386,9 @@ async def remove_group_member(
             actor=current_user,
         )
     await db.commit()
+    await _invalidate_group_sync_and_notif_cache(
+        db, group_id, extra_user_ids=(member_user_id, current_user.id)
+    )
     return APIResponse(data={"removed": True, "group_id": group_id, "user_id": member_user_id})
 
 
@@ -1056,6 +1444,7 @@ async def update_group(
 
     await db.commit()
     await db.refresh(group)
+    await _invalidate_group_sync_and_notif_cache(db, group.id, bump_notif=bool(changed))
 
     net_bals, _, _, _ = await LedgerService.get_group_balances(db, group.id, preloaded_group=group)
     return APIResponse(
@@ -1091,6 +1480,7 @@ async def delete_group(
 
     group.is_archived = True
     await db.commit()
+    await _invalidate_group_sync_and_notif_cache(db, group.id)
     return APIResponse(data={"deleted": True, "group_id": group_id})
 
 
@@ -1155,6 +1545,20 @@ async def create_invitation(
         )
     await db.commit()
     await db.refresh(invitation)
+    delivery = await EmailService.send_group_invitation(
+        recipient=clean_email,
+        inviter_name=current_user.full_name,
+        group_name=group.name,
+        invite_code=group.invite_code,
+        invite_url=EmailService.build_group_invite_url(
+            invite_code=group.invite_code,
+            invite_token=invitation.token,
+        ),
+        expires_at=invitation.expires_at,
+    )
+    invited_user = await _find_verified_user_by_email(db, clean_email)
+    if invited_user:
+        await shared_store.bump_cache_version("notif", [invited_user.id])
 
     return APIResponse(
         data=_serialize_invitation(
@@ -1163,6 +1567,10 @@ async def create_invitation(
             group_name=group.name,
             group_type=group.group_type,
             base_currency=group.base_currency,
+            invite_code=group.invite_code,
+            email_delivered=delivery.delivered,
+            email_delivery_status=delivery.status,
+            email_delivery_message=delivery.message,
         )
     )
 
@@ -1264,12 +1672,14 @@ async def decline_invitation(
             n.is_read = True
             n.read_at = datetime.now(timezone.utc)
         await db.commit()
+        await shared_store.bump_cache_version("notif", [current_user.id])
     return APIResponse(data={"declined": True, "invitation_id": invitation_id})
 
 
 @router.post("/invitations/{invitation_id}/accept", response_model=APIResponse[dict])
 async def accept_invitation(
     invitation_id: str,
+    idempotent: bool = Query(default=False),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1279,14 +1689,14 @@ async def accept_invitation(
     if not inv:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation not found")
 
-    if inv.status == "ACCEPTED":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This invitation has already been accepted")
+    if not inv.group or inv.group.is_archived:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This group is no longer active")
 
     if inv.status == "REVOKED":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This invitation has been revoked")
 
     now = datetime.now(timezone.utc)
-    if _is_invitation_expired(inv, now):
+    if inv.status != "ACCEPTED" and _is_invitation_expired(inv, now):
         inv.status = "EXPIRED"
         await db.commit()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This invitation has expired")
@@ -1309,6 +1719,13 @@ async def accept_invitation(
     )
     mem_res = await db.execute(mem_stmt)
     existing_mem = mem_res.scalar_one_or_none()
+
+    if inv.status == "ACCEPTED":
+        if idempotent and existing_mem and existing_mem.is_active:
+            return APIResponse(
+                data={"accepted": True, "already_member": True, "group_id": inv.group_id}
+            )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This invitation has already been accepted")
     if not existing_mem:
         db.add(GroupMember(group_id=inv.group_id, user_id=current_user.id, role="MEMBER"))
     elif not existing_mem.is_active:
@@ -1338,6 +1755,9 @@ async def accept_invitation(
                 accepted_user=current_user,
             )
         await db.commit()
+        await _invalidate_group_sync_and_notif_cache(
+            db, inv.group_id, extra_user_ids=(current_user.id,)
+        )
     except (IntegrityError, DBAPIError):
         await db.rollback()
         raise HTTPException(
