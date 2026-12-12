@@ -160,9 +160,10 @@ void main() {
 
       // Verify friendly shareable URL without passwords or tokens
       expect(
-        find.textContaining('https://evenbill.app/join/APT404EB'),
+        find.textContaining('https://evenbill-api.onrender.com/join/APT404EB'),
         findsOneWidget,
       );
+      expect(find.textContaining('evenbill.app/'), findsNothing);
       expect(find.text('Copy Link'), findsOneWidget);
 
       // Enter email and send direct invite
@@ -440,18 +441,18 @@ void main() {
       expect(mockAuth.currentUser.fullName, 'Abhay S.');
       expect(mockAuth.currentUser.phoneNumber, '+14155550123');
 
-      // Push Notifications is shown honestly as disabled/not configured when pushConfigured=false
+      // Notifications master toggle reflects unavailable backend honestly without exposing diagnostics
+      final masterSwitchFinder = find.byKey(
+        const Key('master_notifications_switch'),
+      );
       await tester.scrollUntilVisible(
-        find.text('Push Notifications'),
+        masterSwitchFinder,
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      final pushSwitch = tester.widget<SwitchListTile>(
-        find.widgetWithText(SwitchListTile, 'Push Notifications'),
-      );
+      final pushSwitch = tester.widget<SwitchListTile>(masterSwitchFinder);
       expect(pushSwitch.value, isFalse);
-      expect(pushSwitch.onChanged, isNull);
 
       // Sign out dialog
       await tester.scrollUntilVisible(

@@ -155,28 +155,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('System'), findsOneWidget);
 
-      // Notification toggles map directly to backend preference flags
+      // Single master Notifications toggle (no individual category switches)
+      final notifFinder = find.byKey(const Key('master_notifications_switch'));
       await tester.scrollUntilVisible(
-        find.text('Expense Updates'),
+        notifFinder,
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(SwitchListTile, 'Expense Updates'));
-      await tester.pumpAndSettle();
-      expect(mockNotification.prefs.expenseAdded, isFalse);
-
-      await tester.scrollUntilVisible(
-        find.text('Settlement Updates'),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.widgetWithText(SwitchListTile, 'Settlement Updates'),
-      );
-      await tester.pumpAndSettle();
-      expect(mockNotification.prefs.settlementRecorded, isFalse);
+      expect(notifFinder, findsOneWidget);
+      expect(find.text('Group Activity'), findsNothing);
+      expect(find.text('Expense Updates'), findsNothing);
+      expect(find.text('Settlement Updates'), findsNothing);
 
       expect(find.text('Bank Transaction Import'), findsNothing);
       expect(find.text('Sandbox Preview'), findsNothing);

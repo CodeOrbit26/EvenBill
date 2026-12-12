@@ -581,8 +581,46 @@ class MockGroupRepository extends GroupRepository {
     return true;
   }
 
+  final Map<String, GroupJoinPreviewModel> customJoinPreviews = {};
+  Exception? previewError;
+
   @override
-  Future<GroupModel> joinGroupByCode(String inviteCode) async {
+  Future<GroupJoinPreviewModel> previewGroupJoin(
+    String inviteCode, {
+    String? inviteToken,
+  }) async {
+    if (previewError != null) {
+      throw previewError!;
+    }
+    final cleanCode = inviteCode.trim().toUpperCase();
+    if (customJoinPreviews.containsKey(cleanCode)) {
+      return customJoinPreviews[cleanCode]!;
+    }
+    final found = groups.firstWhere(
+      (g) => g.inviteCode.toUpperCase() == cleanCode,
+      orElse: () => groups.first,
+    );
+    return GroupJoinPreviewModel(
+      groupId: found.id,
+      groupName: found.name,
+      groupType: found.groupType,
+      baseCurrency: found.currency,
+      inviteCode: found.inviteCode,
+      memberCount: found.memberCount,
+      inviterName: 'Abhay Gupta',
+      alreadyMember: false,
+      canJoin: true,
+      invitationStatus: 'VALID',
+      message: 'Join ${found.name} to track and split shared expenses.',
+    );
+  }
+
+  @override
+  Future<GroupModel> joinGroupByCode(
+    String inviteCode, {
+    String? inviteToken,
+    bool idempotent = false,
+  }) async {
     final found = groups.firstWhere(
       (g) => g.inviteCode == inviteCode.toUpperCase(),
       orElse: () => groups.first,
@@ -1273,7 +1311,10 @@ class MockSubscriptionRepository extends SubscriptionRepository {
   }
 
   @override
-  Future<EntitlementModel> getEntitlements() async => currentEntitlement;
+  Future<EntitlementModel> getEntitlements() async {
+    Injection.dataCache.setEntitlement(currentEntitlement);
+    return currentEntitlement;
+  }
 
   @override
   Future<EntitlementModel> mockUpgrade({required String tier}) async {
@@ -1290,6 +1331,8 @@ class MockSubscriptionRepository extends SubscriptionRepository {
       voiceEnabled: isPro,
       scanAndPayEnabled: isPro,
     );
+    Injection.dataCache.setEntitlement(currentEntitlement);
+    Injection.dataCache.invalidateProfile();
     return currentEntitlement;
   }
 }
@@ -1759,13 +1802,13 @@ class MockNotificationRepository extends NotificationRepository {
       'device_token_registered': tokenReg,
       'push_operational': prefs.pushConfigured && prefs.pushEnabled && tokenReg,
       'push_enabled_on_server': true,
-      'credential_source': prefs.pushConfigured ? 'FIREBASE_SERVICE_ACCOUNT_PATH' : 'NONE',
+      'credential_source': null,
       'credential_file_readable': prefs.pushConfigured,
       'project_id_match': prefs.pushConfigured,
       'fcm_auth_initialized': prefs.pushConfigured,
       'initialization_error': prefs.pushConfigured
           ? null
-          : 'No valid Firebase service-account credentials found.',
+          : 'Push notifications are currently unavailable on this server.',
     };
   }
 }

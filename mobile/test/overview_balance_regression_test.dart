@@ -542,8 +542,8 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('group_members_row_button')));
       await tester.pumpAndSettle();
-      expect(find.text('Overall -₹500.00'), findsOneWidget);
-      expect(find.textContaining('-₹500.00'), findsWidgets);
+      expect(find.text('Owes ₹500.00'), findsOneWidget);
+      expect(find.textContaining('₹500.00'), findsWidgets);
     },
   );
 

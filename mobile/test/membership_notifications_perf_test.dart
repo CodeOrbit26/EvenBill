@@ -284,18 +284,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Group Activity'), findsOneWidget);
-      expect(find.text('Not configured'), findsOneWidget);
-      final groupSwitch = find.widgetWithText(SwitchListTile, 'Group Activity');
+      final masterSwitch = find.byKey(const Key('master_notifications_switch'));
       await tester.scrollUntilVisible(
-        groupSwitch,
+        masterSwitch,
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      await tester.tap(groupSwitch);
-      await tester.pumpAndSettle();
-      expect(mockNotification.prefs.groupInvitations, isFalse);
+      expect(masterSwitch, findsOneWidget);
+      expect(find.text('Group Activity'), findsNothing);
     },
   );
 

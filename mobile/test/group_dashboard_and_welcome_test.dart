@@ -621,7 +621,7 @@ void main() {
         await tester.tap(find.text('Leave Group'));
         await tester.pumpAndSettle();
         expect(find.text('Cannot Leave Group Yet'), findsOneWidget);
-        expect(find.textContaining('40.00'), findsOneWidget);
+        expect(find.textContaining('You currently owe USD 40.00'), findsOneWidget);
         await tester.tap(find.widgetWithText(ElevatedButton, 'Got it'));
         await tester.pumpAndSettle();
         expect(wentBack, isFalse);

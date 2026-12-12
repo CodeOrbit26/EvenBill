@@ -807,28 +807,17 @@ void main() {
         expect(find.text('NOTIFICATIONS'), findsOneWidget);
 
         await tester.scrollUntilVisible(
-          find.text('Device Notification Permission'),
+          find.byKey(const Key('master_notifications_switch')),
           180,
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
-        expect(find.text('Blocked in Settings'), findsOneWidget);
         expect(
           find.byKey(const Key('open_notification_settings_button')),
           findsOneWidget,
         );
-
-        await tester.scrollUntilVisible(
-          find.text('Friend Requests'),
-          180,
-          scrollable: find.byType(Scrollable).first,
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.widgetWithText(SwitchListTile, 'Friend Requests'),
-        );
-        await tester.pumpAndSettle();
-        expect(mockNotification.prefs.friendRequests, isFalse);
+        expect(find.text('Friend Requests'), findsNothing);
+        expect(find.text('Group Activity'), findsNothing);
 
         // Privacy & Security card opens dedicated PrivacySecurityScreen
         await tester.scrollUntilVisible(

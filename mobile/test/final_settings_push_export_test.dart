@@ -273,7 +273,7 @@ void main() {
     );
 
     testWidgets(
-      'ProfileSettingsScreen displays active push status pill and accurate toggle enablement',
+      'ProfileSettingsScreen displays single master Notifications switch and toggles cleanly',
       (tester) async {
         setSmallScreen(tester);
         mockNotification.prefs = const NotificationPreferenceModel(
@@ -310,23 +310,30 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        final masterFinder = find.byKey(
+          const Key('master_notifications_switch'),
+        );
         await tester.scrollUntilVisible(
-          find.text('Push delivery active'),
+          masterFinder,
           200,
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
 
-        final pushSwitch = tester.widget<SwitchListTile>(
-          find.widgetWithText(SwitchListTile, 'Push Notifications'),
-        );
+        final pushSwitch = tester.widget<SwitchListTile>(masterFinder);
         expect(pushSwitch.value, isTrue);
         expect(pushSwitch.onChanged, isNotNull);
+        expect(find.text('Notifications'), findsWidgets);
+        expect(find.text('Group Activity'), findsNothing);
+        expect(find.text('Expense Updates'), findsNothing);
+        expect(find.text('Settlement Updates'), findsNothing);
+        expect(find.text('Friend Requests'), findsNothing);
+        expect(find.text('Weekly Balance Digest'), findsNothing);
       },
     );
 
     testWidgets(
-      'Granted OS notification permission never shows Push Notifications as configured when backend credentials are inactive',
+      'Granted OS notification permission never enables notifications or exposes backend paths when unavailable',
       (tester) async {
         setSmallScreen(tester);
         mockNotification.prefs = const NotificationPreferenceModel(
@@ -374,41 +381,30 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        final masterFinder = find.byKey(
+          const Key('master_notifications_switch'),
+        );
         await tester.scrollUntilVisible(
-          find.byKey(const Key('push_readiness_checklist')),
+          masterFinder,
           200,
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Granted'), findsOneWidget);
-        expect(find.text('Not configured'), findsOneWidget);
+        expect(find.byKey(const Key('push_readiness_checklist')), findsNothing);
+        expect(find.text('Device Notification Permission'), findsNothing);
+        expect(find.text('Auth inactive'), findsNothing);
+        expect(find.text('Not registered'), findsNothing);
+        expect(find.textContaining('FIREBASE_SERVICE_ACCOUNT_PATH'), findsNothing);
         expect(
           find.textContaining(
-            'backend push delivery credentials are not active',
+            'Push notifications are currently unavailable on this device',
           ),
           findsOneWidget,
         );
-        expect(find.text('OS permission'), findsOneWidget);
-        expect(find.text('Allowed'), findsOneWidget);
-        expect(find.text('FCM registration'), findsOneWidget);
-        expect(find.text('Token ready'), findsOneWidget);
-        expect(find.text('Backend credentials'), findsOneWidget);
-        expect(find.text('Auth inactive'), findsOneWidget);
-        expect(find.text('Device token'), findsOneWidget);
-        expect(find.text('Not registered'), findsOneWidget);
-        expect(find.text('Push delivery'), findsOneWidget);
-        expect(find.text('Inactive'), findsOneWidget);
-        expect(
-          find.textContaining('FIREBASE_SERVICE_ACCOUNT_PATH: file was not found'),
-          findsOneWidget,
-        );
 
-        final pushSwitch = tester.widget<SwitchListTile>(
-          find.widgetWithText(SwitchListTile, 'Push Notifications'),
-        );
+        final pushSwitch = tester.widget<SwitchListTile>(masterFinder);
         expect(pushSwitch.value, isFalse);
-        expect(pushSwitch.onChanged, isNull);
       },
     );
 
