@@ -604,6 +604,9 @@ async def test_active_membership_filtering_and_batched_cross_group_overview(
     assert sum1["active_friends_count"] == 2
 
     # Verify list_groups and activity/summary execute constant O(1) batched queries regardless of group count
+    # (clear read cache before baseline miss measurement, then confirm post-mutation invalidation + O(1) miss)
+    from app.core.redis_store import shared_store
+    shared_store._dev_fallback.reset()
     sync_engine = db_session.bind.sync_engine if hasattr(db_session.bind, "sync_engine") else db_session.get_bind()
     query_counts = []
 
@@ -662,6 +665,7 @@ async def test_active_membership_filtering_and_batched_cross_group_overview(
     ).scalar_one()
     gm_u3.is_active = False
     await db_session.commit()
+    shared_store._dev_fallback.reset()
 
     assert (await client.get(f"/api/v1/groups/{g_ids[0]}", headers=_headers(tok3))).status_code == 403
     assert (await client.get(f"/api/v1/expenses/group/{g_ids[0]}", headers=_headers(tok3))).status_code == 403

@@ -348,3 +348,48 @@ async def test_push_service_deduplicates_secret_file_aliases_and_reloads_on_repl
         assert diag["loaded_source"] == "FIREBASE_SERVICE_ACCOUNT_PATH"
         assert diag["resolved_project_id"] == "evenbill-5728f"
         assert diag["fcm_auth_initialized"] is True
+
+
+@pytest.mark.asyncio
+async def test_push_service_prevents_repeated_startup_initialization_and_rejects_bad_email(tmp_path):
+    sa = _ephemeral_sa("evenbill-5728f")
+    valid_file = tmp_path / "sa_once.json"
+    valid_file.write_text(json.dumps(sa), encoding="utf-8")
+
+    token_calls = 0
+
+    def _count_oauth(request: httpx.Request) -> httpx.Response:
+        nonlocal token_calls
+        token_calls += 1
+        return httpx.Response(200, json={"access_token": "tok_single_init", "expires_in": 3600})
+
+    PushService.reset_for_testing()
+    with (
+        patch("app.services.push_service.settings.PUSH_NOTIFICATIONS_ENABLED", True),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_PATH", str(valid_file)),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_JSON", ""),
+        patch("app.services.push_service.settings.FCM_PROJECT_ID", "evenbill-5728f"),
+        patch.object(PushService, "_WELL_KNOWN_SECRET_FILES", ()),
+    ):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_count_oauth)) as client:
+            d1 = await PushService.initialize_on_startup(client=client)
+            d2 = await PushService.initialize_on_startup(client=client)
+            assert d1["active"] is True
+            assert d2["active"] is True
+            assert token_calls == 1
+
+    # Invalid client_email format rejected
+    bad_email_file = tmp_path / "bad_email.json"
+    bad_email_file.write_text(json.dumps({**sa, "client_email": "not-an-email"}), encoding="utf-8")
+    PushService.reset_for_testing()
+    with (
+        patch("app.services.push_service.settings.PUSH_NOTIFICATIONS_ENABLED", True),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_PATH", str(bad_email_file)),
+        patch("app.services.push_service.settings.FIREBASE_SERVICE_ACCOUNT_JSON", ""),
+        patch("app.services.push_service.settings.FCM_PROJECT_ID", "evenbill-5728f"),
+        patch.object(PushService, "_WELL_KNOWN_SECRET_FILES", ()),
+    ):
+        diag_bad = PushService.diagnose_configuration()
+        assert diag_bad["active"] is False
+        assert "client_email" in (diag_bad["initialization_error"] or "")
+    PushService.reset_for_testing()

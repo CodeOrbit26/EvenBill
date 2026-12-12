@@ -51,11 +51,14 @@ async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
     app.dependency_overrides[get_db] = override_get_db
 
     from app.core.rate_limit import limiter
+    from app.core.redis_store import shared_store
     limiter.reset()
+    shared_store._dev_fallback.reset()
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
 
     limiter.reset()
+    shared_store._dev_fallback.reset()
     app.dependency_overrides.clear()
