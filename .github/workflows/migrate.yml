@@ -1,0 +1,67 @@
+name: Database Migrations
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/alembic/**'
+      - 'backend/alembic.ini'
+      - 'backend/scripts/run_migrations.py'
+      - 'backend/app/**'
+      - '.github/workflows/migrate.yml'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Migration mode (apply or verify-only)'
+        required: true
+        default: 'verify-only'
+        type: choice
+        options:
+          - apply
+          - verify-only
+
+permissions:
+  contents: read
+
+jobs:
+  alembic-migrations:
+    name: Run / Verify Alembic Migrations
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Execute safe migration runner
+        env:
+          # Configure SUPABASE_MIGRATION_DB_URL (direct/session port 5432 + ?sslmode=require).
+          # Never hardcode database credentials here.
+          MIGRATION_DB_URL: ${{ secrets.SUPABASE_MIGRATION_DB_URL || secrets.DATABASE_URL }}
+          SECRET_KEY: "ci-migration-placeholder-not-used-for-auth"
+          ENVIRONMENT: "production"
+          RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.mode || 'apply' }}
+        run: |
+          if [ -z "$MIGRATION_DB_URL" ]; then
+            echo "::error::Missing SUPABASE_MIGRATION_DB_URL or DATABASE_URL secret. Configure a direct/session PostgreSQL port-5432 SSL URL in GitHub Repository Secrets before deploying."
+            exit 1
+          fi
+          export DATABASE_URL="$MIGRATION_DB_URL"
+          if [ "$RUN_MODE" = "verify-only" ]; then
+            python -m scripts.run_migrations --require-direct-ssl --verify-only
+          else
+            python -m scripts.run_migrations --require-direct-ssl
+            python -m scripts.run_migrations --require-direct-ssl --verify-only
+          fi

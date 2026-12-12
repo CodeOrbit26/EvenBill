@@ -43,11 +43,12 @@ USER evenbill
 # Expose internal port
 EXPOSE 8000
 
-# Orchestrator container healthcheck
-HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=3 \
-    CMD sh -c "curl -f http://localhost:${PORT:-8000}/health/live || exit 1"
+# Orchestrator container healthcheck (zero-DB liveness endpoint)
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+    CMD sh -c "curl -f http://localhost:${PORT:-8000}/api/v1/health/live || exit 1"
 
-# Production WSGI/ASGI entrypoint: run migrations then start uvicorn
-# Bounded per-worker DB pool + Redis connections support 4 workers safely while allowing
-# UVICORN_WORKERS override (e.g. 1 or 2) on memory-constrained environments.
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers ${UVICORN_WORKERS:-4} --proxy-headers --forwarded-allow-ips=*"]
+# Production ASGI entrypoint: skips blocking `alembic upgrade head` on every cold wake-up
+# by default (set RUN_MIGRATIONS_ON_STARTUP=true in self-hosted Compose or one-off rollouts;
+# Render deployments apply migrations in `.github/workflows/migrate.yml`).
+# Default UVICORN_WORKERS=1 fits Render Free (512 MB RAM / 0.1 CPU) at ~100 MB idle RSS.
+CMD ["sh", "/app/scripts/start.sh"]

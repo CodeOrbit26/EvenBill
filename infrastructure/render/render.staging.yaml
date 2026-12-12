@@ -21,7 +21,7 @@ services:
     branch: main
     rootDir: backend
     dockerfilePath: ./Dockerfile
-    healthCheckPath: /api/v1/health
+    healthCheckPath: /api/v1/health/live
     autoDeploy: true
     envVars:
       - key: ENVIRONMENT
@@ -31,7 +31,9 @@ services:
       - key: PORT
         value: "8000"
       - key: UVICORN_WORKERS
-        value: "2"
+        value: "1"
+      - key: RUN_MIGRATIONS_ON_STARTUP
+        value: "false"
       - key: SECRET_KEY
         generateValue: true
       - key: CORS_ORIGINS

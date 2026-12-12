@@ -51,6 +51,9 @@ flutter_*.png
 !.env.example
 !.env.production.example
 *.local
+*firebase-service-account*.json
+*-firebase-adminsdk-*.json
+service-account*.json
 
 # Database Backups & Dumps
 backups/

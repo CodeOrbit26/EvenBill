@@ -9,6 +9,8 @@ services:
     environment:
       - ENVIRONMENT=production
       - PROJECT_NAME=EvenBill
+      - RUN_MIGRATIONS_ON_STARTUP=${RUN_MIGRATIONS_ON_STARTUP:-true}
+      - UVICORN_WORKERS=${UVICORN_WORKERS:-1}
       - SECRET_MANAGER_PROVIDER=${SECRET_MANAGER_PROVIDER:-ENV}
       - SECRET_KEY=${SECRET_KEY}
       - DATABASE_URL=postgresql+asyncpg://evenbill_user:${DB_PASSWORD}@postgres:5432/evenbill_prod

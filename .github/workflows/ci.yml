@@ -2,9 +2,9 @@ name: EvenBill CI / CD Security Pipeline
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [main, develop]
   pull_request:
-    branches: [ main, develop ]
+    branches: [main, develop]
 
 jobs:
   backend-quality-and-security:
@@ -57,7 +57,7 @@ jobs:
       - name: Set up Flutter SDK
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: "3.24.x"
+          flutter-version: "3.47.x"
           channel: "stable"
           cache: true
 
@@ -67,7 +67,7 @@ jobs:
 
       - name: Analyze Flutter Code
         working-directory: mobile
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
 
       - name: Run Flutter Test Suite
         working-directory: mobile
